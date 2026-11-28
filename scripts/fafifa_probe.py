@@ -79,10 +79,18 @@ for url in urls:
         for token in ("__NEXT_DATA__", "__nuxt", "application/ld+json", "api/"):
             print("TOKEN", token, "POS", body.find(token))
         if "/player/" in url or "/team/" in url:
-            visible = re.sub(r"(?is)<(script|style|svg|noscript).*?</\\1>", " ", body)
+            main_match = re.search(r"(?is)<main\\b[^>]*>(.*?)</main>", body)
+            main_html = main_match.group(1) if main_match else body
+            visible = re.sub(r"(?is)<(script|style|svg|noscript).*?</\\1>", " ", main_html)
             visible = re.sub(r"(?s)<[^>]+>", " ", visible)
             visible = re.sub(r"\\s+", " ", visible)
-            print("VISIBLE_TEXT", visible[:8500])
+            print("PROFILE_MAIN_TEXT", visible[:12000])
+            if "/player/" in url:
+                for marker in ("Sprint speed", "34 stats", "Acceleration", "Potential", "Contract"):
+                    i = body.find(marker)
+                    print("MARKER", marker, "POS", i, "HTML", body[max(0,i-300):i+700] if i >= 0 else "")
+            if "/team/" in url:
+                print("TEAM_PLAYER_LINKS", sorted(set(x for x in p.links if x.startswith("/player/"))))
         print("HTML_HEAD", re.sub(r"\\s+", " ", body[:1600]))
     except Exception as exc:
         print("ERROR", type(exc).__name__, str(exc)[:500])
