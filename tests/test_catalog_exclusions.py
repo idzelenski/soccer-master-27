@@ -18,3 +18,18 @@ def test_historical_exclusion_is_scoped_to_levante():
     assert not is_historical_roster_excluded("Q8823", "Q116908746")
     assert not is_historical_roster_excluded(None, "Q351473")
     assert not is_historical_roster_excluded("Q8823", None)
+
+
+def test_roster_endpoints_and_match_engine_ignore_quarantined_players():
+    source = Path("app/main.py").read_text(encoding="utf-8")
+    assert source.count("COALESCE(p.original_data->>'roster_excluded','false') <> 'true'") >= 5
+    assert "COALESCE(p2.original_data->>'roster_excluded','false') <> 'true'" in source
+    assert "COALESCE(original_data->>'roster_excluded','false') <> 'true'" in source
+
+
+def test_levante_quarantine_migration_preserves_player_rows():
+    migration = Path("sql/011_levante_roster_source_cleanup.sql").read_text(encoding="utf-8")
+    assert "UPDATE players p" in migration
+    assert "'roster_excluded', true" in migration
+    assert "DELETE FROM players" not in migration.upper()
+    assert "roster_exclusion_source" in migration

@@ -615,7 +615,7 @@ def ensure_demo_roster(
     country: str = "",
 ) -> None:
     existing = conn.execute(
-        "SELECT count(*) AS n FROM players WHERE game_state_id=%s AND club_id=%s",
+        "SELECT count(*) AS n FROM players WHERE game_state_id=%s AND club_id=%s AND COALESCE(original_data->>'roster_excluded','false') <> 'true'",
         (game_state_id, club_id),
     ).fetchone()["n"]
     positions = ["GK", "GK", "RB", "CB", "CB", "LB", "CB", "RB", "CDM", "CM", "CM", "CAM", "CM", "CM", "RW", "LW", "ST", "CF"]
@@ -911,6 +911,7 @@ def refresh_ai_lineups() -> int:
                    JOIN players p ON p.game_state_id=c.game_state_id AND p.club_id=c.id
                    LEFT JOIN tactics t ON t.game_state_id=c.game_state_id AND t.club_id=c.id
                    WHERE c.game_state_id=%s AND c.id<>%s
+                     AND COALESCE(p.original_data->>'roster_excluded','false') <> 'true'
                    ORDER BY c.id,p.overall DESC,p.id""",
                 (save["id"], save["managed_club_id"]),
             ).fetchall()
@@ -1471,6 +1472,7 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
     existing_counts = conn.execute(
         """SELECT club_id,count(*)::int AS player_count
            FROM players WHERE game_state_id=%s AND club_id=ANY(%s)
+             AND COALESCE(original_data->>'roster_excluded','false') <> 'true'
            GROUP BY club_id""",
         (game_state_id, club_ids),
     ).fetchall()
@@ -1521,6 +1523,7 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
         """SELECT id,club_id,position,secondary_positions,overall
            FROM players
            WHERE game_state_id=%s AND club_id=ANY(%s)
+             AND COALESCE(original_data->>'roster_excluded','false') <> 'true'
            ORDER BY club_id,overall DESC,name""",
         (game_state_id, club_ids),
     ).fetchall()
@@ -1604,7 +1607,7 @@ def dashboard(manager: dict = Depends(manager_dep), conn: Connection = Depends(d
         (game_state_id, save["season"], game_state_id, save["season"], club_id),
     ).fetchall()
     squad = conn.execute(
-        "SELECT count(*) AS players, coalesce(round(avg(overall)),0)::int AS avg_overall, coalesce(sum(market_value),0)::bigint AS squad_value FROM players WHERE game_state_id=%s AND club_id=%s",
+        "SELECT count(*) AS players, coalesce(round(avg(overall)),0)::int AS avg_overall, coalesce(sum(market_value),0)::bigint AS squad_value FROM players WHERE game_state_id=%s AND club_id=%s AND COALESCE(original_data->>'roster_excluded','false') <> 'true'",
         (game_state_id, club_id),
     ).fetchone()
     my_position = next((index + 1 for index, row in enumerate(standings) if str(row["id"]) == club_id), None)
@@ -1649,6 +1652,7 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
            FROM players p
            LEFT JOIN fc27_player_catalog fc ON fc.ea_player_id=p.fc27_player_id
            WHERE p.game_state_id=%s AND p.club_id=%s
+             AND COALESCE(p.original_data->>'roster_excluded','false') <> 'true'
            ORDER BY CASE p.position WHEN 'GK' THEN 0
                      WHEN 'CB' THEN 1 WHEN 'RB' THEN 1 WHEN 'LB' THEN 1 WHEN 'RWB' THEN 1 WHEN 'LWB' THEN 1
                      WHEN 'CDM' THEN 2 WHEN 'CM' THEN 2 WHEN 'CAM' THEN 2
@@ -1685,7 +1689,8 @@ def start_position_training(
     save = require_save(conn, str(manager["id"]))
     player = conn.execute(
         """SELECT id,position,secondary_positions,position_training_target
-           FROM players WHERE id=%s AND game_state_id=%s AND club_id=%s""",
+           FROM players WHERE id=%s AND game_state_id=%s AND club_id=%s
+             AND COALESCE(original_data->>'roster_excluded','false') <> 'true'""",
         (player_id, save["id"], save["managed_club_id"]),
     ).fetchone()
     if not player:
@@ -1720,7 +1725,9 @@ def get_tactics(manager: dict = Depends(manager_dep), conn: Connection = Depends
                   GREATEST(40,LEAST(100,overall + GREATEST(-4,LEAST(2,
                     ROUND((coalesce(morale,70)-70)*0.06)::int
                   )))) AS overall
-           FROM players WHERE game_state_id=%s AND club_id=%s ORDER BY overall DESC""",
+           FROM players WHERE game_state_id=%s AND club_id=%s
+              AND COALESCE(original_data->>'roster_excluded','false') <> 'true'
+            ORDER BY overall DESC""",
         (save["id"], save["managed_club_id"]),
     ).fetchall()
     starters, bench, roles = best_lineup([dict(row) for row in squad], "4-3-3")
@@ -1738,7 +1745,7 @@ def update_tactics(body: TacticIn, manager: dict = Depends(manager_dep), conn: C
     save = require_save(conn, str(manager["id"]))
     valid_ids = {
         str(row["id"]) for row in conn.execute(
-            "SELECT id FROM players WHERE game_state_id=%s AND club_id=%s", (save["id"], save["managed_club_id"])
+            "SELECT id FROM players WHERE game_state_id=%s AND club_id=%s AND COALESCE(original_data->>'roster_excluded','false') <> 'true'", (save["id"], save["managed_club_id"])
         ).fetchall()
     }
     if len(body.starting_xi) != 11:
@@ -1853,7 +1860,8 @@ def update_player_condition(
              updated_at=now()
            FROM (SELECT p2.id,coalesce(played.minutes_played,0) AS minutes_played
                  FROM players p2 LEFT JOIN played ON played.player_id=p2.id
-                 WHERE p2.game_state_id=%s AND p2.club_id=%s) participation
+                 WHERE p2.game_state_id=%s AND p2.club_id=%s
+                    AND COALESCE(p2.original_data->>'roster_excluded','false') <> 'true') participation
            WHERE p.id=participation.id""",
         (
             fixture_id,
@@ -1886,7 +1894,8 @@ def advance_position_training(conn: Connection, game_state_id: str, club_id: str
                  ELSE position_training_target
                END,
                updated_at=now()
-           WHERE game_state_id=%s AND club_id=%s AND position_training_target IS NOT NULL""",
+           WHERE game_state_id=%s AND club_id=%s AND position_training_target IS NOT NULL
+              AND COALESCE(original_data->>'roster_excluded','false') <> 'true'""",
         (game_state_id,club_id),
     )
 
@@ -1930,6 +1939,7 @@ def update_player_season_development(
            LEFT JOIN season_stats ss ON ss.player_id=p.id
            LEFT JOIN team_matches tm ON tm.club_id=p.club_id
            WHERE p.game_state_id=%s
+             AND COALESCE(p.original_data->>'roster_excluded','false') <> 'true'
            ORDER BY p.id""",
         (game_state_id, season, game_state_id, season, game_state_id, season, game_state_id),
     ).fetchall()
@@ -2095,6 +2105,7 @@ def _match_lineups(
              LIMIT 1
            ) role ON true
            WHERE p.game_state_id=%s AND p.club_id IN (%s,%s)
+             AND COALESCE(p.original_data->>'roster_excluded','false') <> 'true'
            ORDER BY p.club_id,p.overall DESC,p.name""",
         (tournament_id, season, game_state_id, home_club_id, away_club_id),
     ).fetchall()

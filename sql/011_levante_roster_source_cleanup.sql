@@ -143,11 +143,18 @@ WHERE club_source_id = 'Q8823'
       'name:974b50e71a1251377260'
   ]::text[]);
 
--- These records have no completed-match events, player stats, disciplinary rows,
--- offers or tactical references. Delete only their instances from the one
--- verified active save; preserve all global catalog data and all fixtures.
-DELETE FROM players p
-USING clubs c
+-- Soft-quarantine the 14 historical Levante records in the active save.
+-- Player rows and all related data remain intact; roster and match queries ignore
+-- rows carrying original_data.roster_excluded=true.
+UPDATE players p
+SET original_data = COALESCE(p.original_data, '{}'::jsonb) || jsonb_build_object(
+        'roster_excluded', true,
+        'roster_exclusion_reason', 'Historical Levante squad rows present in OpenFootballBase revision 176236998; not in the official 2026/27 Levante squad list',
+        'roster_exclusion_source', 'https://www.levanteud.com/en/news/list-of-squad-numbers-for-levante-uds-roster-for-the-current-season',
+        'roster_exclusion_revision', 176236998
+    ),
+    updated_at = now()
+FROM clubs c
 WHERE p.club_id = c.id
   AND p.game_state_id = '502b41a2-68f1-4a36-b766-41a00c947cca'
   AND c.game_state_id = p.game_state_id
@@ -168,16 +175,4 @@ WHERE p.club_id = c.id
       'Q2531122',
       'name:974b50e71a1251377260'
   ]::text[])
-  AND NOT EXISTS (
-      SELECT 1 FROM match_events e
-      WHERE e.player_id = p.id OR e.related_player_id = p.id OR e.assist_player_id = p.id
-  )
-  AND NOT EXISTS (SELECT 1 FROM fixture_player_stats s WHERE s.player_id = p.id)
-  AND NOT EXISTS (SELECT 1 FROM match_player_stats s WHERE s.player_id = p.id)
-  AND NOT EXISTS (SELECT 1 FROM player_competition_discipline d WHERE d.player_id = p.id)
-  AND NOT EXISTS (SELECT 1 FROM transfer_offers o WHERE o.player_id = p.id)
-  AND NOT EXISTS (
-      SELECT 1 FROM tactics t
-      WHERE t.captain_id = p.id OR t.corner_taker_id = p.id
-         OR t.free_kick_taker_id = p.id OR t.penalty_taker_id = p.id
-  );
+  AND COALESCE(p.original_data->>'roster_excluded','false') <> 'true';
