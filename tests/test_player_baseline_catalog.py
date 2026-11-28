@@ -40,3 +40,48 @@ def test_baseline_migration_preserves_fede_valverde_official_starting_data():
     assert "baseline_overall=87" in migration
     assert "baseline_potential=90" in migration
     assert "baseline_market_value=120000000" in migration
+
+
+def test_jose_gimenez_short_name_matches_the_exact_ea_catalog_record():
+    from scripts.import_fc27_ratings import choose_match, match_candidates
+
+    record = {
+        "ea_player_id": 216460,
+        "display_name": "José María Giménez",
+        "name_key": "josemariagimenez",
+        "first_name": "José María",
+        "last_name": "Giménez",
+        "nationality_code": "URY",
+        "club_name": "Atlético de Madrid",
+        "position": "CB",
+        "overall": 82,
+    }
+    matched = choose_match(
+        "José Giménez", "Uruguay", "Deportivo de La Coruña", "DF",
+        match_candidates([record]),
+    )
+    assert matched is not None
+    assert matched["ea_player_id"] == 216460
+    assert matched["overall"] == 82
+
+
+def test_fc27_career_reconciliation_has_verified_profiles_and_preserves_manual_rows():
+    migration = Path("sql/007_fc27_career_mode_reconciliation.sql").read_text(encoding="utf-8")
+    expected = {
+        "Q127452": ("82", "86"),
+        "Q16972254": ("79", "81"),
+        "Q644989": ("75", "80"),
+        "Q13634114": ("82", "85"),
+        "name:f27dfdcb96eb0bfb5288": ("67", "82"),
+        "Q139073564": ("69", "78"),
+        "Q116213056": ("72", "77"),
+        "Q15221199": ("74", "79"),
+        "Q116908746": ("72", "80"),
+    }
+    for source_id, (overall, potential) in expected.items():
+        assert source_id in migration
+        assert overall in migration and potential in migration
+    assert "AND b.baseline_model_version='sm27-fc27-attribute-regression-2026-11-v1'" in migration
+    assert "world_player_catalog SET fc27_player_id=216460" in migration
+    assert "baseline_attributes=COALESCE(b.baseline_attributes,'{}'::jsonb) || v.attributes" in migration
+    assert "Nathan" in migration or "Nathan Saliba" in migration

@@ -308,6 +308,9 @@ def match_candidates(records: list[dict[str, Any]]) -> dict[str, list[dict[str, 
         # while the club roster uses the accepted short form "Ben White".
         if normalise_name(first_name + " " + first_surname) == "benjaminwhite":
             keys.add("benwhite")
+        # World Player Catalog shortens José María Giménez to José Giménez.
+        if normalise_name(first_name + " " + first_surname) == "josemariagimenez":
+            keys.add("josegimenez")
         for key in keys:
             if key:
                 candidates = index.setdefault(key, [])
