@@ -77,8 +77,10 @@ for url in urls:
             print("SECTIONS", re.findall(r'<section\\b[^>]*>', body)[:80])
             print("HEADINGS", re.findall(r'<h[1-3]\\b[^>]*>.*?</h[1-3]>', body, flags=re.I|re.S)[:100])
             for marker in ("Squad", "First team", "Goalkeepers", "Players", "Roster"):
-                i = body.find(marker)
+                i = body.lower().find(marker.lower(), 18000)
                 print("TEAM_MARKER", marker, i, body[max(0,i-500):i+1800] if i >= 0 else "")
+            for match in list(re.finditer(r'<a\\b[^>]*href="(/player/[^"]+)"[^>]*>', body, flags=re.I))[:8]:
+                print("ANCHOR_CONTEXT", re.sub(r"\\s+", " ", body[max(0,match.start()-1200):match.end()+500])[:1700])
             for match in re.finditer(r'<a\\b[^>]*href="/player/[^"]+"[^>]*>.*?</a>', body, flags=re.I|re.S):
                 snippet = match.group(0)
                 if len(snippet) < 1500:
