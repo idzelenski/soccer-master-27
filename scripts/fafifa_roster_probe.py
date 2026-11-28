@@ -35,7 +35,7 @@ def get(url: str) -> str:
 
 def jsonld(html: str) -> list[dict]:
     found = []
-    for raw in re.findall(r'<script[^>]+type="application/ld\\+json"[^>]*>(.*?)</script>', html, re.I | re.S):
+    for raw in re.findall(r'<script[^>]+type="application/ld\+json"[^>]*>(.*?)</script>', html, re.I | re.S):
         try:
             value = json.loads(unescape(raw))
             if isinstance(value, dict):
@@ -48,7 +48,7 @@ def jsonld(html: str) -> list[dict]:
 
 def league_teams(route: str) -> list[str]:
     html = get(f"{BASE}/league/{route}")
-    links = re.findall(r'<a\\b[^>]*href="(/team/[^"#?]+)"', html, re.I)
+    links = re.findall(r'<a\b[^>]*href="(/team/[^"#?]+)"', html, re.I)
     return list(dict.fromkeys(url for url in links if url.count("/") == 2))
 
 def parse_rows(html: str) -> list[dict]:
@@ -60,7 +60,7 @@ def parse_rows(html: str) -> list[dict]:
         if not link:
             continue
         slug, short_name = link.groups()
-        image = re.search(r'/players/27/(\\d+)\\.webp', inside)
+        image = re.search(r'/players/27/(\d+)\.webp', inside)
         flag = re.search(r'data-flag="([^"]+)"[^>]*title="([^"]+)"', inside)
         pos = re.search(r'class="posb"[^>]*>([^<]+)</span>', inside)
         face = re.findall(r'<span class="sq-st(?: [^"]*)?">([0-9]{1,2})</span>', inside, re.I)
