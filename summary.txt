@@ -15,3 +15,10 @@ undefined
 - Final active-save audit found one catalog inconsistency: Fede Valverde's immutable baseline row held only the six face attributes, while the active career already had the complete 40-field FC-style attribute profile. Restored the same complete detailed profile into `sm27_player_baseline_catalog` and refreshed the active save's `original_data.sm27_baseline` snapshot.
 - OVR 87, POT 90, position CM, market value €120m, nationality Uruguay and all non-attribute baseline fields were left unchanged. Detailed attribute provenance remains the 2026-09-12 `LakshmiKanth11/EA_FC_ANALYSIS` dataset as already recorded in baseline research.
 - Migration `sql/009_valverde_detailed_baseline_attributes.sql` is guarded by source ID, EA ID, expected OVR/POT, and the known six-field baseline shape; it cannot overwrite a later corrected/manual baseline.
+
+
+
+## 66. ADDITIONAL FIFACM PLAYER RECONCILIATION — 2026-11-29
+- Asier Hierro (Athletic Club) matched to the 23 Nov FC 27 team listing: OVR 60, POT 74, ST, in-game value €600K, wage €4.6K/week, contract through 2028. WPC DOB yields age 21 at the 1 July career start, while FIFACM lists age 20 in its squad snapshot; retained DOB-derived age and documented the mismatch.
+- José Antonio Morante Antúnez (Real Betis) matched to the 12 Nov FC 27 Career Mode player page: 66 OVR, 83 POT, LW, €2.2M in-game value, €6.4K/week, contract through 2030. 35 published detailed attributes were imported; five goalkeeper-only fields remain labelled SM27 estimates because the source does not publish them.
+- Both profiles are stored with source dates and links; neither is falsely assigned an EA public Ratings API player ID. Career values and immutable baselines updated together. Migration: `sql/010_fifacm_asier_morante_profiles.sql`.

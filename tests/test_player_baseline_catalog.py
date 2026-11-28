@@ -117,3 +117,22 @@ def test_valverde_frozen_baseline_contains_the_complete_fc27_detailed_attribute_
     assert "attributes_count',40" in migration
     assert "baseline_attributes=" in migration
     assert "LakshmiKanth11/EA_FC_ANALYSIS" in migration
+
+
+def test_asier_hierro_fifacm_baseline_uses_verified_team_listing():
+    migration = Path("sql/010_fifacm_asier_morante_profiles.sql").read_text(encoding="utf-8")
+    assert "source_id='Q123738735'" in migration
+    assert "baseline_overall=60" in migration
+    assert "baseline_potential=74" in migration
+    assert "baseline_position='ST'" in migration
+    assert "baseline_weekly_wage=4600" in migration
+
+
+def test_jose_antonio_morante_fifacm_profile_has_source_attributes():
+    migration = Path("sql/010_fifacm_asier_morante_profiles.sql").read_text(encoding="utf-8")
+    assert "source_id='Q138993965'" in migration
+    assert "baseline_overall=66" in migration
+    assert "baseline_potential=83" in migration
+    assert "baseline_position='LW'" in migration
+    assert "baseline_weekly_wage=6400" in migration
+    assert "attributes_are_modelled',true" in migration
