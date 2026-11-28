@@ -35,3 +35,11 @@ def test_levante_quarantine_migration_preserves_player_rows():
     assert "'roster_excluded', true" in migration
     assert "DELETE FROM players" not in migration.upper()
     assert "roster_exclusion_source" in migration
+
+
+def test_jorge_domínguez_position_correction_keeps_rating_modelled():
+    migration = Path("sql/012_jorge_dominguez_position_correction.sql").read_text(encoding="utf-8")
+    assert "baseline_position = 'CB'" in migration
+    assert "position = 'CB'" in migration
+    assert "'fc27_exact_match_found', false" in migration
+    assert "'rating_is_official', false" in migration

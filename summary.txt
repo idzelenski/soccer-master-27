@@ -30,3 +30,9 @@ undefined
 - Migration sql/011_levante_roster_source_cleanup.sql annotates the 14 baseline rows and soft-quarantines the matching player instances in active save 502b41a2-68f1-4a36-b766-41a00c947cca using original_data.roster_excluded=true. Player rows are preserved, not deleted. All 14 were verified to have zero match events, fixture/match stats, disciplinary records, transfer offers, or tactical references; fixtures and played progress remain untouched. Squad, tactics, season progression, AI lineup and match-simulation queries now ignore quarantined rows.
 - Corrected Izei Hernández Cañas: DOB 2007-02-02, age 19 at the 2026-07-01 career start, primary position LW, Transfermarkt market value EUR 200,000 (source date 2026-06-08). The 68 OVR / 73 POT and detailed attributes remain clearly identified as SM27 estimates because no exact EA FC 27 rating profile was found. Identity/position/value sources: LaLiga, Transfermarkt, Opta Analyst, FotMob and La Preferente.
 - Added tests for the exact 14-entry, club-scoped exclusion list.
+
+
+## 68. JORGE DOMÍNGUEZ POSITION SOURCE RECONCILIATION — 2026-11-29
+- Matched the Atlético record by exact DOB (21 Dec 2009), full name Jorge Domínguez Lituba and club. The official Atlético profile confirms his identity/DOB; Transfermarkt identifies his natural position as centre-back and lists him at 192 cm, right-footed.
+- Corrected the primary position from LB to CB in the immutable baseline, world catalogue and active career. OVR 68, POT 69, market value €2.02m and detailed attributes were not represented as official: all remain explicitly marked SM27 estimates because no exact EA FC 27 player profile was found.
+- Added idempotent migration sql/012_jorge_dominguez_position_correction.sql and a regression test. Source URLs are stored with the player record.
