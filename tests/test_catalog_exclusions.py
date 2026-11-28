@@ -43,3 +43,9 @@ def test_jorge_domínguez_position_correction_keeps_rating_modelled():
     assert "position = 'CB'" in migration
     assert "'fc27_exact_match_found', false" in migration
     assert "'rating_is_official', false" in migration
+
+
+def test_izei_secondary_positions_are_not_invented():
+    migration = Path("sql/011_levante_roster_source_cleanup.sql").read_text(encoding="utf-8")
+    assert "secondary_positions = ARRAY[]::text[]" in migration
+    assert "ARRAY['LM','ST']" not in migration

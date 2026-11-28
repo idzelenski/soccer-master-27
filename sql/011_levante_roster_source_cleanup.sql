@@ -64,7 +64,7 @@ UPDATE players p
 SET birth_date = DATE '2007-02-02',
     age = 19,
     position = 'LW',
-    secondary_positions = ARRAY['LM','ST']::text[],
+    secondary_positions = ARRAY[]::text[],
     market_value = 200000,
     market_value_source = 'Transfermarkt',
     profile_source = 'SM27 model estimate · no exact EA FC 27 player match; identity, DOB and position researched',
