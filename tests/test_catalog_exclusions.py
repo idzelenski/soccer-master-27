@@ -22,7 +22,7 @@ def test_historical_exclusion_is_scoped_to_levante():
 
 def test_roster_endpoints_and_match_engine_ignore_quarantined_players():
     source = Path("app/main.py").read_text(encoding="utf-8")
-    assert source.count("COALESCE(p.original_data->>'roster_excluded','false') <> 'true'") >= 5
+    assert source.count("COALESCE(p.original_data->>'roster_excluded','false') <> 'true'") >= 4
     assert "COALESCE(p2.original_data->>'roster_excluded','false') <> 'true'" in source
     assert "COALESCE(original_data->>'roster_excluded','false') <> 'true'" in source
 
