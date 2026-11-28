@@ -73,6 +73,17 @@ for url in urls:
         for href in p.links[:100]:
             if any(x in href for x in ("/player/", "/league/", "/club/", "/team/", "page=", "offset=", "sort=")):
                 print("LINK", href)
+        if "/team/" in url:
+            print("SECTIONS", re.findall(r'<section\\b[^>]*>', body)[:80])
+            print("HEADINGS", re.findall(r'<h[1-3]\\b[^>]*>.*?</h[1-3]>', body, flags=re.I|re.S)[:100])
+            for marker in ("Squad", "First team", "Goalkeepers", "Players", "Roster"):
+                i = body.find(marker)
+                print("TEAM_MARKER", marker, i, body[max(0,i-500):i+1800] if i >= 0 else "")
+            for match in re.finditer(r'<a\\b[^>]*href="/player/[^"]+"[^>]*>.*?</a>', body, flags=re.I|re.S):
+                snippet = match.group(0)
+                if len(snippet) < 1500:
+                    print("ANCHOR_SAMPLE", re.sub(r"\\s+", " ", snippet[:1000]))
+                    break
         print("SCRIPTS", p.scripts[:30])
         print("FORMS", p.forms[:10])
         print("INPUTS", p.inputs[:30])
