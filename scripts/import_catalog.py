@@ -17,6 +17,7 @@ from typing import Any
 
 import duckdb
 
+from app.catalog_exclusions import is_historical_roster_excluded
 from app.config import settings
 from app.data_policy import is_reusable_license
 from app.db import connection, migrate
@@ -385,6 +386,9 @@ def main() -> None:
                 continue
             qid = str(row.get("player_qid") or "").strip()
             source_id = qid or "name:" + hashlib.sha1(f"{club_source_id}|{name}".encode()).hexdigest()[:20]
+            if is_historical_roster_excluded(club_source_id, source_id):
+                print(f"[INFO] Excluded historical roster record: {name} ({club_source_id}/{source_id})")
+                continue
             club_row = source_to_club[club_source_id]
             tm_club_id = str(club_row.get("transfermarkt_id") or "").strip()
             market = values.get((tm_club_id, normalise_name(name)), {}) if tm_club_id else {}

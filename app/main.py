@@ -27,6 +27,7 @@ from app.auth import (
     issue_session,
     verify_password,
 )
+from app.catalog_exclusions import HISTORICAL_ROSTER_EXCLUSIONS
 from app.config import settings
 from app.db import close_pool, connection, migrate
 from app.engine import (
@@ -1250,8 +1251,9 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
                   b.baseline_source_url,b.baseline_research,b.baseline_wage_source
            FROM sm27_player_baseline_catalog b
            WHERE b.club_source_id=ANY(%s)
+             AND NOT (b.club_source_id=%s AND b.source_id=ANY(%s))
            ORDER BY b.club_source_id,b.market_value_eur DESC,b.name""",
-        (source_ids,),
+        (source_ids, "Q8823", list(HISTORICAL_ROSTER_EXCLUSIONS.get("Q8823", ()))),
     ).fetchall()
     players_by_source: dict[str, list[dict]] = {}
     for row in player_rows:
