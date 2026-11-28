@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "scripts/fafifa_probe.py"
+      - "scripts/fafifa_roster_probe.py"
       - ".github/workflows/fafifa-probe.yml"
 
 permissions:
@@ -20,4 +21,4 @@ jobs:
         with:
           python-version: "3.12"
       - name: Inspect public player database endpoints
-        run: python scripts/fafifa_probe.py
+        run: python scripts/fafifa_roster_probe.py
