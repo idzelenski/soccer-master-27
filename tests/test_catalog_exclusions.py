@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from app.catalog_exclusions import (
     HISTORICAL_ROSTER_EXCLUSIONS,
     is_historical_roster_excluded,
