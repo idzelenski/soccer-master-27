@@ -106,3 +106,14 @@ def test_six_additional_fc27_career_profiles_are_reconciled_without_overwriting_
     assert "attributes_are_modelled" in migration
     assert "baseline_attributes=COALESCE(b.baseline_attributes,'{}'::jsonb) || v.attributes" in migration
     assert "name:4b0e79e0dac39ceefb52" in migration
+
+
+def test_valverde_frozen_baseline_contains_the_complete_fc27_detailed_attribute_profile():
+    migration = Path("sql/009_valverde_detailed_baseline_attributes.sql").read_text(encoding="utf-8")
+    assert "source_id='Q19509544'" in migration
+    assert "fc27_player_id=239053" in migration
+    assert "baseline_overall=87" in migration
+    assert "baseline_potential=90" in migration
+    assert "attributes_count',40" in migration
+    assert "baseline_attributes=" in migration
+    assert "LakshmiKanth11/EA_FC_ANALYSIS" in migration

@@ -8,3 +8,10 @@ undefined
 - Filled Yanis Musuayi's missing DOB from the matched Career Mode profile (2007-06-26). Jonathan's WPC nationality Belgium differs from FIFACM's Spain label; the WPC value is retained until a primary nationality source is resolved. Swiderski DOB remains unknown.
 - The six baseline rows are updated only while they still carry the previous regression model version, so manual/frozen baselines are not overwritten. The active Real Madrid save is restored from these immutable rows without changing fixtures, results, table standings, or other careers. Migration: `sql/008_fc27_career_additional_profiles.sql`.
 - Do not interpret these six community-database career profiles as EA public Ratings API entries; public `fc27_player_catalog` links remain NULL unless a separate exact EA player ID is independently verified.
+
+
+
+## 65. VALVERDE FULL DETAILED BASELINE CONSISTENCY — 2026-11-29
+- Final active-save audit found one catalog inconsistency: Fede Valverde's immutable baseline row held only the six face attributes, while the active career already had the complete 40-field FC-style attribute profile. Restored the same complete detailed profile into `sm27_player_baseline_catalog` and refreshed the active save's `original_data.sm27_baseline` snapshot.
+- OVR 87, POT 90, position CM, market value €120m, nationality Uruguay and all non-attribute baseline fields were left unchanged. Detailed attribute provenance remains the 2026-09-12 `LakshmiKanth11/EA_FC_ANALYSIS` dataset as already recorded in baseline research.
+- Migration `sql/009_valverde_detailed_baseline_attributes.sql` is guarded by source ID, EA ID, expected OVR/POT, and the known six-field baseline shape; it cannot overwrite a later corrected/manual baseline.
