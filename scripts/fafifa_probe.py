@@ -50,6 +50,9 @@ urls = [
     BASE + "/sitemap_index.xml",
     BASE + "/players",
     BASE + "/league/premier-league",
+    BASE + "/team/manchester-city",
+    BASE + "/player/joao-pedro-goncalves-neves",
+    BASE + "/sitemaps/players-1.xml",
 ]
 for url in urls:
     print("\n=== URL", url, "===")
@@ -57,8 +60,11 @@ for url in urls:
         status, headers, raw = get(url)
         body = raw.decode("utf-8", "replace")
         print("STATUS", status, "TYPE", headers.get("Content-Type"), "BYTES", len(raw), "FINAL", headers.get("Location", ""))
-        if url.endswith(".txt") or url.endswith(".xml"):
+        if url.endswith(".txt"):
             print(body[:6000])
+            continue
+        if url.endswith(".xml"):
+            print(body[:9000])
             continue
         p = Links()
         p.feed(body)
@@ -72,6 +78,11 @@ for url in urls:
         print("INPUTS", p.inputs[:30])
         for token in ("__NEXT_DATA__", "__nuxt", "application/ld+json", "api/"):
             print("TOKEN", token, "POS", body.find(token))
+        if "/player/" in url or "/team/" in url:
+            visible = re.sub(r"(?is)<(script|style|svg|noscript).*?</\\1>", " ", body)
+            visible = re.sub(r"(?s)<[^>]+>", " ", visible)
+            visible = re.sub(r"\\s+", " ", visible)
+            print("VISIBLE_TEXT", visible[:8500])
         print("HTML_HEAD", re.sub(r"\\s+", " ", body[:1600]))
     except Exception as exc:
         print("ERROR", type(exc).__name__, str(exc)[:500])
