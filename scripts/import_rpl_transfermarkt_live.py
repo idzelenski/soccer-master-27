@@ -526,7 +526,7 @@ def import_rpl_transfermarkt() -> dict:
         conn.execute(
             """UPDATE world_player_catalog w
                SET raw_data=coalesce(w.raw_data,'{}'::jsonb)||jsonb_build_object(
-                     'rpl_roster_current',false,'rpl_roster_season',%s
+                     'rpl_roster_current',false,'rpl_roster_season',%s::text
                    ),
                    updated_at=now()
                FROM sm27_club_pool c
@@ -536,7 +536,7 @@ def import_rpl_transfermarkt() -> dict:
         conn.execute(
             """UPDATE sm27_player_baseline_catalog b
                SET raw_data=coalesce(b.raw_data,'{}'::jsonb)||jsonb_build_object(
-                     'rpl_roster_current',false,'rpl_roster_season',%s
+                     'rpl_roster_current',false,'rpl_roster_season',%s::text
                    )
                FROM sm27_club_pool c
                WHERE c.source_id=b.club_source_id AND c.league_code='RUS-L1'""",
