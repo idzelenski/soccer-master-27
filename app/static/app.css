@@ -1114,3 +1114,174 @@ button:disabled {
   }
   body.calendar-scrubbing { overscroll-behavior: none; }
 }
+
+
+/* TacticOn 27 — original Career Mode presentation inspired by modern football sims. */
+:root {
+  --bg: #080f1c;
+  --bg-soft: #0c1728;
+  --panel: #111f34;
+  --panel-raised: #172941;
+  --panel-hover: #203652;
+  --line: rgba(205,222,255,.10);
+  --line-strong: rgba(205,222,255,.18);
+  --text: #f3f6fc;
+  --muted: #9eacc2;
+  --muted-2: #6f819d;
+  --green: #63e3d2;
+  --green-bright: #7ef4e2;
+  --lime: #c4d2ff;
+  --radius: 16px;
+  --shadow: 0 24px 70px rgba(0,0,0,.34);
+}
+html { background: var(--bg); }
+body {
+  background:
+    radial-gradient(ellipse at 68% -12%, rgba(31,119,140,.22), transparent 42%),
+    radial-gradient(ellipse at 8% 30%, rgba(62,76,134,.10), transparent 36%),
+    var(--bg);
+}
+.brand-mark span { color: var(--green); }
+.boot-loader { background: linear-gradient(90deg, var(--green), transparent); }
+.auth-hero {
+  background: radial-gradient(circle at 65% 42%,rgba(91,225,214,.18),transparent 40%),linear-gradient(145deg,#162e4a,#091323 68%);
+}
+.auth-hero:before { border-color: rgba(171,235,246,.42); }
+.auth-hero:after { content: 'T27'; color: rgba(184,218,255,.055); }
+.brand-icon {
+  background: linear-gradient(135deg,#6be6d6,#a5baff);
+  color: #0b1927;
+  box-shadow: 0 9px 30px rgba(82,212,219,.20);
+}
+.eyebrow { color: var(--green); }
+.auth-copy h1 em { color: var(--green); }
+.auth-tabs { background: #0a1626; }
+.auth-tabs button.active { background: #203952; }
+.form-field input, .search-input, .select-input { background: #0b1728; }
+.form-field input:focus, .search-input:focus, .select-input:focus {
+  border-color: rgba(99,227,210,.72);
+  box-shadow: 0 0 0 3px rgba(99,227,210,.10);
+}
+.btn-primary {
+  background: linear-gradient(115deg,#58dfd0,#9fb6ff);
+  color: #081522;
+  box-shadow: 0 8px 26px rgba(78,195,207,.16);
+}
+.btn-secondary { color: var(--green-bright); background: rgba(99,227,210,.10); border-color: rgba(99,227,210,.20); }
+.game-shell { display: block; max-width: 1920px; margin: auto; }
+.sidebar {
+  position: sticky; top: 0; width: 100%; height: auto; min-height: 78px;
+  padding: 12px clamp(16px,3vw,48px);
+  border-right: 0; border-bottom: 1px solid var(--line-strong);
+  background: rgba(7,15,28,.94); backdrop-filter: blur(18px);
+  display: flex; flex-direction: row; align-items: center; gap: clamp(12px,2vw,28px);
+}
+.sidebar-brand { padding: 0; flex: 0 0 auto; }
+.sidebar-brand .brand-icon { background: linear-gradient(135deg,#63e3d2,#a5b7ff); }
+.nav-label, .sidebar-bottom { display: none; }
+.nav-list { display: flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 5px; }
+.nav-list.account-nav { flex: 0 0 auto; margin-left: auto; }
+.nav-item { width: auto; padding: 12px clamp(10px,1.3vw,18px); border-radius: 9px; color: #a7b5ca; font-size: 11px; white-space: nowrap; }
+.nav-item.active {
+  color: #e6fffb;
+  background: linear-gradient(105deg,rgba(89,222,208,.16),rgba(122,150,232,.10));
+  border-color: rgba(118,223,224,.20);
+  box-shadow: inset 0 -2px 0 rgba(112,234,221,.72);
+}
+.nav-item:hover { background: rgba(255,255,255,.055); }
+.nav-ico { color: var(--green-bright); }
+.main-area { max-width: 1920px; margin: auto; padding: 0 clamp(16px,3vw,52px) 64px; }
+.topbar { height: 72px; border-bottom-color: var(--line); }
+.breadcrumb { color: var(--muted-2); }
+.season-pill { color: #b6d4e4; background: rgba(255,255,255,.025); }
+.avatar { color: #0b1828; background: linear-gradient(135deg,#75eadb,#b2c3ff); }
+.page-head { margin: 28px 0 20px; }
+.page-head h1 { letter-spacing: -.045em; }
+.panel {
+  background: linear-gradient(145deg,rgba(18,33,54,.97),rgba(11,23,40,.97));
+  border-color: rgba(194,215,255,.11);
+  box-shadow: 0 13px 36px rgba(0,0,0,.10);
+}
+.hero-match {
+  background: radial-gradient(circle at 50% 82%,rgba(77,201,202,.18),transparent 42%),linear-gradient(135deg,#1a3856,#10243d 58%,#0c192c);
+}
+.hero-match:after { border-color: rgba(150,228,239,.13); }
+.live-tag { color: #a8fff1; background: rgba(92,224,213,.10); border-color: rgba(92,224,213,.22); }
+.match-date { color: #a9bbd0; }
+.match-crest { background: linear-gradient(145deg,#335d7a,#162c46); color: #9bf7e9; border-color: rgba(184,227,255,.22); }
+.stat-card { background: rgba(255,255,255,.026); }
+.stat-card small { color: var(--green); }
+.club-card { background: rgba(16,31,51,.92); }
+.club-card:hover { border-color: rgba(99,227,210,.42); background: #182b44; }
+.club-card em { color: var(--green); }
+.position-tag, .mini-meter { color: #abfff2; background: rgba(99,227,210,.11); }
+.rating { color: var(--green-bright); }
+.value { color: #cad9ec; }
+.squad-table tbody tr:hover { background: rgba(99,227,210,.06); }
+.player-modal-backdrop { background: rgba(2,8,17,.86); }
+.player-modal {
+  width: min(940px,100%);
+  border-color: rgba(184,218,255,.18);
+  background: linear-gradient(145deg,rgba(19,37,61,.99),rgba(8,19,34,.99));
+}
+.player-modal-head {
+  grid-template-columns: 90px minmax(0,1fr) auto;
+  gap: 20px;
+  padding: 10px 40px 24px 0;
+  background: radial-gradient(ellipse at 8% 30%,rgba(94,210,216,.12),transparent 60%);
+}
+.player-modal-ratings { min-width: 190px; }
+.player-modal-ratings b { color: var(--green-bright); font-size: 29px; }
+.player-modal-ratings span { letter-spacing: .05em; }
+.player-metric { background: rgba(255,255,255,.027); border-color: var(--line); }
+.player-metric b { color: #f1f6ff; }
+.player-metric em { display:block; margin-top:5px; color:var(--muted-2); font-size:9px; font-style:normal; font-weight:500; }
+.dynamic-ovr-breakdown, .player-season-stats {
+  display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; margin: 14px 0;
+}
+.dynamic-ovr-breakdown > div, .player-season-stats > div {
+  padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.025);
+}
+.dynamic-ovr-breakdown small, .player-season-stats small {
+  display: block; color: var(--muted); font-size: 9px; margin-bottom: 5px;
+}
+.dynamic-ovr-breakdown b, .player-season-stats b { font: 800 17px Manrope; color: var(--text); }
+.dynamic-ovr-breakdown b.positive { color: #7df2d9; }
+.dynamic-ovr-breakdown b.negative { color: #ff8a9b; }
+.player-season-stats b { font-size: 19px; }
+.player-extra-stats { margin: 0 0 14px; color: #aebdd2; font-size: 10px; line-height: 1.6; }
+.potential-explanation { margin: -4px 0 18px; color: #aebdd2; font-size: 10px; line-height: 1.55; }
+.player-state-grid { margin: 16px 0 23px; }
+.player-state-grid > div { padding: 13px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255,255,255,.025); }
+.player-state-grid i span, .attribute-item i span { background: linear-gradient(90deg,#55dcca,#9cafff); }
+.attribute-item b { color: var(--green-bright); }
+.attribute-item span { color: #aab8ce; }
+.player-modal .position-training-panel { background: rgba(255,255,255,.025); border-color: var(--line); }
+.rating-adjustment.up { color: #79efd9; }
+.rating-adjustment.down { color: #ff8798; }
+@media (max-width: 1100px) {
+  .game-shell { display: block; }
+  .sidebar { min-height: 72px; padding: 10px 18px; gap: 10px; }
+  .main-area { padding: 0 22px 50px; }
+  .nav-item { padding: 10px; font-size: 10px; }
+}
+@media (max-width: 760px) {
+  .sidebar {
+    position: fixed; top: auto; bottom: 0; left: 0; right: 0; z-index: 20;
+    min-height: 66px; height: 66px;
+    padding: 5px 7px calc(5px + env(safe-area-inset-bottom));
+    display: block; border-bottom: 0; border-top: 1px solid var(--line-strong);
+    background: rgba(7,15,28,.97);
+  }
+  .sidebar-brand, .nav-label, .sidebar-bottom, .account-nav { display: none; }
+  .nav-list { height: 100%; justify-content: space-around; gap: 2px; }
+  .nav-item { flex: 1; flex-direction: column; justify-content: center; gap: 3px; padding: 5px 2px; font-size: 8px; }
+  .nav-ico { font-size: 16px; }
+  .main-area { padding: 0 14px 86px; }
+  .topbar { height: 64px; }
+  .player-modal { padding: 20px 16px; }
+  .player-modal-head { grid-template-columns: 58px minmax(0,1fr); gap: 12px; }
+  .player-modal-ratings { grid-column: 1 / -1; display: flex; justify-content: flex-start; gap: 8px; align-items: baseline; }
+  .dynamic-ovr-breakdown, .player-season-stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .player-modal-grid, .attribute-grid, .player-state-grid { grid-template-columns: 1fr; }
+}
