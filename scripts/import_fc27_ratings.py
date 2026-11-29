@@ -547,6 +547,7 @@ def sync_player_baseline_catalog(conn: psycopg.Connection) -> int:
     return cursor.rowcount
 
 
+# Keep captured baselines aligned with newly verified EA identities without changing careers.
 def refresh_verified_ea_baselines(conn: psycopg.Connection) -> int:
     """Refresh captured model-only baselines when their players gain exact EA matches."""
     rows = conn.execute("""
