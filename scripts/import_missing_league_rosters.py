@@ -60,19 +60,11 @@ def _match_fc27_player(player: dict, index: dict[str, list[dict]]) -> dict | Non
     if not candidates:
         return None
     nationality = _name_key(player.get("nationality"))
-    dob = _as_date(player.get("date_of_birth"))
     if nationality:
         same_nationality = [
             row for row in candidates
             if _name_key(row.get("nationality")) == nationality
         ]
-        if dob:
-            same_nationality_and_dob = [
-                row for row in same_nationality
-                if _as_date(row.get("raw_data", {}).get("date_of_birth")) == dob
-            ]
-            if len(same_nationality_and_dob) == 1:
-                return same_nationality_and_dob[0]
         if len(same_nationality) == 1:
             return same_nationality[0]
     if len(candidates) == 1:
@@ -145,7 +137,6 @@ def _player_record(
         "transfermarkt_shirt_number": shirt_number,
         "transfermarkt_is_captain": bool(membership["squad_row"].get("isCaptain")),
         "roster_source": "Transfermarkt current squad API 2026/27",
-        "rpl_roster_current": None,
     }
     raw_data = {**tm_data}
     baseline_input = {
@@ -180,9 +171,6 @@ def _player_record(
         values["baseline_market_value"] = market_value
         values["baseline_market_value_source"] = "Transfermarkt"
         values["baseline_market_value_as_of"] = market_value_as_of
-    values["baseline_source_name"] = "Transfermarkt API 2026/27"
-    values["baseline_source_url"] = source_url
-    values["baseline_captured_at"] = None
     return {
         "source_id": baseline_input["source_id"],
         "club_source_id": str(club["source_id"]),
@@ -202,6 +190,20 @@ def _player_record(
         "fc27_attributes": fc_attributes,
         "baseline": values,
     }
+
+
+def _mark_import_attempt(conn, club: dict, status: str, note: str) -> None:
+    metadata = Jsonb({
+        "sm27_missing_roster_attempted_at": date.today().isoformat(),
+        "sm27_missing_roster_import_status": status,
+        "sm27_missing_roster_import_note": str(note)[:400],
+    })
+    conn.execute(
+        """UPDATE world_club_catalog
+           SET raw_data=coalesce(raw_data,'{}'::jsonb)||%s,updated_at=now()
+           WHERE source_id=%s""",
+        (metadata, club["source_id"]),
+    )
 
 
 def import_missing_league_rosters() -> dict:
@@ -310,6 +312,7 @@ def import_missing_league_rosters() -> dict:
     }
 
     records: list[dict] = []
+    used_source_ids: set[str] = set()
     current_membership_counts: dict[str, int] = defaultdict(int)
     for player_id, memberships in roster_memberships.items():
         player = player_by_id.get(player_id)
@@ -339,8 +342,9 @@ def import_missing_league_rosters() -> dict:
         record = _player_record(player, membership, countries, positions, fc27_index)
         if not record["name"]:
             continue
-        if record["source_id"] in {row["source_id"] for row in records}:
+        if record["source_id"] in used_source_ids:
             continue
+        used_source_ids.add(record["source_id"])
         records.append(record)
         current_membership_counts[str(membership["club"]["source_id"])] += 1
 
@@ -364,16 +368,7 @@ def import_missing_league_rosters() -> dict:
         with connection() as conn:
             for club in clubs:
                 error = errors[club["club_name"]]
-                conn.execute(
-                    """UPDATE world_club_catalog
-                       SET raw_data=coalesce(raw_data,'{}'::jsonb)||jsonb_build_object(
-                           'sm27_missing_roster_attempted_at',%s::text,
-                           'sm27_missing_roster_import_status','skipped',
-                           'sm27_missing_roster_import_note',%s::text
-                       ),updated_at=now()
-                       WHERE source_id=%s""",
-                    (date.today().isoformat(), error[:400], club["source_id"]),
-                )
+                _mark_import_attempt(conn, club, "skipped", error)
         return {
             "candidate_clubs": len(clubs), "imported_clubs": 0, "players": 0,
             "market_values": 0, "ea_matches": 0, "skipped_clubs": len(clubs),
@@ -467,16 +462,7 @@ def import_missing_league_rosters() -> dict:
             else:
                 status = "skipped"
                 note = club_errors.get(source_id, "Current registered players below 18")
-            conn.execute(
-                """UPDATE world_club_catalog
-                   SET raw_data=coalesce(raw_data,'{}'::jsonb)||jsonb_build_object(
-                       'sm27_missing_roster_attempted_at',%s::text,
-                       'sm27_missing_roster_import_status',%s::text,
-                       'sm27_missing_roster_import_note',%s::text
-                   ),updated_at=now()
-                   WHERE source_id=%s""",
-                (date.today().isoformat(), status, note[:400], source_id),
-            )
+            _mark_import_attempt(conn, club, status, note)
             club_results.append({
                 "club": club["club_name"],
                 "league": club["league_code"],
