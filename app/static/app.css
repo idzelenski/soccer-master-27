@@ -1285,3 +1285,19 @@ body {
   .dynamic-ovr-breakdown, .player-season-stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .player-modal-grid, .attribute-grid, .player-state-grid { grid-template-columns: 1fr; }
 }
+
+/* Compact condition bars in the squad list */
+.condition-progress {
+  height: 3px;
+  margin-top: 5px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: rgba(255,255,255,.09);
+}
+.condition-progress i { display:block; height:100%; }
+.condition-progress span {
+  display:block;
+  height:100%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #55dcca, #9cafff);
+}
