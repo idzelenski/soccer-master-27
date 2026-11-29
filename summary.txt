@@ -163,3 +163,9 @@ undefined
 - The only club left without a squad is FK Riteriai (Lithuanian Toplyga). Transfermarkt's 2026 Toplyga record says its licence was revoked on 2026-06-15 and its remaining fixtures were annulled; the current-squad API returned no active roster, so no historical players were inserted. Keep has_squad=false and squad_count=0 for this club.
 - Synchronized has_squad/squad_count to actual world_player_catalog row counts for 150 non-RPL clubs. RPL squad counts were not altered.
 - All data changes are catalog-only. Existing career players, saves, fixtures, played match stats, events, and standings remain untouched. Neon counts and final field-completeness checks succeeded.
+
+
+## 81. LOGO AND NATIONALITY DISPLAY FIX — 2026-11-29
+- Updated FC Barcelona (Q7156) and FC Annecy (Q1140695) catalog logo URLs in Neon. Barcelona now uses a Wikimedia SVG-derived transparent PNG thumbnail; Annecy uses the SVG logo.
+- Added nationality display normalization for common non-English country labels and ISO/EA codes in the player-profile UI, including Armenia/Armenie and Belarus/Belorusie, plus common French, Spanish, Turkish, and abbreviated labels. This is display-only; stored player nationality/catalog data and active careers are unchanged.
+- Frontend commit: 1da9a0cf80ea36679ae90ef482ebea9cf26386f0. Live deploy verification pending.
