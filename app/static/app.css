@@ -1452,3 +1452,7 @@ body {
   .office-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .office-danger-zone { align-items:flex-start; flex-direction:column; }
 }
+
+.auth-hero:after { content:'SM27'; }
+.office-reset-button { display:inline-flex; align-items:center; gap:9px; white-space:nowrap; }
+.office-reset-button .nav-ico { width:auto; font-size:14px; }

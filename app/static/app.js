@@ -418,7 +418,7 @@ function shell(content, title = 'Обзор') {
           <span class="manager-info"><b>${esc(name)}</b><small>Главный тренер</small></span>
           <div class="profile-menu" id="profile-menu" hidden>
             <button type="button" id="profile-hard-refresh"><span>⟳</span>Обновить игру</button>
-            <button type="button" id="profile-restart-career"><span>↻</span>Сбросить карьеру</button>
+            <button type="button" id="profile-restart-career"><span>↻</span>Сброс карьеры</button>
             <button type="button" id="profile-logout"><span>↪</span>Выйти</button>
           </div>
         </div>
@@ -1660,7 +1660,7 @@ function renderOffice(data) {
       </section>
       <section class="panel office-danger-zone">
         <div><div class="eyebrow">УПРАВЛЕНИЕ СОХРАНЕНИЕМ</div><h3>Начать новую карьеру</h3><p>Сброс удалит игровые данные карьеры. Базовые профили каталога останутся нетронутыми.</p></div>
-        <button class="btn-danger" id="office-restart-career">Сбросить карьеру</button>
+        <button type="button" class="btn-danger office-reset-button" id="restart-career"><span class="nav-ico">↻</span>Сброс карьеры</button>
       </section>
     </div>`;
 }
@@ -1754,7 +1754,7 @@ async function renderCurrent() {
       const data = await loadTabData('home', () => api('/api/dashboard'));
       state.save = data.save;
       shell(renderOffice(data), 'Клуб');
-      document.getElementById('office-restart-career')?.addEventListener('click', restartCareer);
+      document.getElementById('restart-career')?.addEventListener('click', restartCareer);
     }
     if (state.save && !state.preloadStarted) void preloadCareerTabs();
   } catch (err) {
