@@ -694,7 +694,7 @@ def make_club(conn: Connection, game_state_id: str, pool_row: dict) -> str:
             game_state_id,
             pool_row["source_id"],
             display_club_name(pool_row["club_name"]),
-            (display_club_name(pool_row["club_name"]) or "SM27")[:20],
+            (display_club_name(pool_row["club_name"]) or "T27")[:20],
             pool_row.get("country") or "—",
             pool_row.get("league_name") or "Лига",
             pool_row.get("league_name") or "Лига",
@@ -1084,12 +1084,12 @@ def health() -> dict | JSONResponse:
     if not settings.database_url:
         return JSONResponse(
             status_code=503,
-            content={"status": "degraded", "database": "not_configured", "app": "SM27"},
+            content={"status": "degraded", "database": "not_configured", "app": "TacticOn 27"},
         )
     try:
         with connection() as conn:
             conn.execute("SELECT 1").fetchone()
-        return {"status": "ok", "database": "connected", "app": "SM27"}
+        return {"status": "ok", "database": "connected", "app": "TacticOn 27"}
     except Exception as exc:  # pragma: no cover - platform health response
         LOGGER.warning("Health check could not reach Neon: %s", type(exc).__name__)
         return JSONResponse(
@@ -1242,7 +1242,7 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
         teams.append(selected)
     log_stage(f"catalogue clubs={len(teams)}")
 
-    league_name = selected.get("league_name") or "SM27 League"
+    league_name = selected.get("league_name") or "TacticOn League"
     calendar_year_season = league_code in {"USA-MLS", "BRA-SA", "ARG-PD"}
     season_label = "2026" if calendar_year_season else "2026/27"
     career_start_date = (
@@ -1299,7 +1299,7 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
         display_name = display_club_name(pool_row["club_name"])
         club_insert_rows.append((
             game_state_id, str(pool_row["source_id"]), display_name,
-            (display_name or "SM27")[:20], pool_row.get("country") or "—",
+            (display_name or "T27")[:20], pool_row.get("country") or "—",
             pool_row.get("league_name") or "Лига", pool_row.get("league_name") or "Лига",
             pool_row.get("continent") or "UEFA", stars, budget, pool_row.get("stadium"),
             capacity, pool_row.get("logo_url"), colors[0] or "#16A36A",
