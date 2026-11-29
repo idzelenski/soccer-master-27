@@ -5,6 +5,10 @@ from app.engine import (
     develop_attributes_for_season,
     morale_overall_modifier,
     player_match_fitness_modifier,
+    apply_match_attribute_progress,
+    overall_from_attribute_delta,
+    calculate_team_hype_percentage,
+    player_market_performance_multiplier,
 )
 from app.main import player_baseline_snapshot
 
@@ -99,3 +103,44 @@ def test_career_reset_recreates_players_from_catalogs_without_mutating_sources()
     assert "UPDATE players" in progression
     assert "UPDATE world_player_catalog" not in progression
     assert "UPDATE fc27_player_catalog" not in progression
+
+
+
+def test_match_stats_immediately_change_attributes_and_base_ovr():
+    before = {
+        "PAC": 80, "SHO": 78, "PAS": 72, "DRI": 76, "DEF": 40, "PHY": 70,
+        "FIN": 78, "POS": 77, "VIS": 72, "COM": 70, "ACC": 81, "SPR": 80,
+    }
+    updated = apply_match_attribute_progress(
+        "ST", before,
+        {"minutes_played": 90, "rating": 8.5, "goals": 2, "assists": 1,
+         "shots": 5, "shots_on_target": 4, "is_mvp": True},
+        growth_multiplier=1.05,
+    )
+    assert updated["SHO"] > before["SHO"]
+    assert updated["FIN"] > before["FIN"]
+    assert updated["PAS"] > before["PAS"]
+    assert overall_from_attribute_delta("ST", 78, before, updated) >= 78
+
+
+def test_ovr_can_exceed_potential_but_never_exceeds_game_scale():
+    before = {"PAC": 70, "SHO": 70, "PAS": 70, "DRI": 70, "DEF": 35, "PHY": 65}
+    after = {**before, "PAC": 99, "SHO": 99, "PAS": 95, "DRI": 99, "PHY": 95}
+    assert overall_from_attribute_delta("ST", 75, before, after) > 78
+    assert overall_from_attribute_delta("ST", 75, before, after) <= 100
+
+
+def test_team_results_only_add_small_market_hype():
+    assert calculate_team_hype_percentage(0, 0) == 0
+    assert calculate_team_hype_percentage(5, 0) <= 0.02
+    assert calculate_team_hype_percentage(0, 5) < calculate_team_hype_percentage(5, 0)
+
+
+def test_individual_stats_change_market_multiplier():
+    neutral = player_market_performance_multiplier(6.5)
+    strong = player_market_performance_multiplier(7.7, goals=4, assists=2)
+    poor = player_market_performance_multiplier(5.5)
+    assert strong > neutral
+    assert poor < neutral
+    assert 0.97 <= poor <= 1.05
+    assert 0.97 <= strong <= 1.05
