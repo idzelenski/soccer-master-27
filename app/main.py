@@ -2774,6 +2774,11 @@ def update_players_after_matchday(
            )
            SELECT p.id,p.overall,p.potential,p.age,p.position,p.attributes,
                   p.market_value,p.market_value_source,p.original_data,p.growth_progress,
+                  b.baseline_overall AS catalog_baseline_overall,
+                  b.baseline_potential AS catalog_baseline_potential,
+                  b.baseline_market_value AS catalog_baseline_market_value,
+                  b.baseline_attributes AS catalog_baseline_attributes,
+                  b.baseline_market_value_source AS catalog_baseline_market_value_source,
                   c.league,c.country,
                   coalesce(cs.minutes_played,0)::int AS minutes_played,
                   cs.average_rating,coalesce(cs.goals,0)::int AS goals,
@@ -2799,6 +2804,8 @@ def update_players_after_matchday(
            FROM players p
            JOIN clubs c ON c.id=p.club_id AND c.game_state_id=p.game_state_id
            JOIN relevant_clubs rc ON rc.club_id=p.club_id
+           LEFT JOIN sm27_player_baseline_catalog b
+             ON b.source_id=p.external_id AND b.club_source_id=c.external_id
            LEFT JOIN current_stats cs ON cs.player_id=p.id
            LEFT JOIN recent_player_form rpf ON rpf.player_id=p.id
            LEFT JOIN team_hype th ON th.club_id=p.club_id
@@ -2825,12 +2832,30 @@ def update_players_after_matchday(
         potential = int(player.get("potential") or overall)
         age = int(player.get("age") or 24)
         baseline = dict(original_data.get("sm27_baseline") or {})
-        baseline_overall = int(baseline.get("overall") or overall)
-        baseline_potential = int(baseline.get("potential") or potential)
-        baseline_attributes = dict(baseline.get("attributes") or attributes)
-        baseline_value = int(baseline.get("market_value") or player.get("market_value") or 0)
+        baseline_overall = int(
+            baseline.get("overall")
+            or player.get("catalog_baseline_overall")
+            or overall
+        )
+        baseline_potential = int(
+            baseline.get("potential")
+            or player.get("catalog_baseline_potential")
+            or potential
+        )
+        baseline_attributes = dict(
+            baseline.get("attributes")
+            or player.get("catalog_baseline_attributes")
+            or attributes
+        )
+        baseline_value = int(
+            baseline.get("market_value")
+            or player.get("catalog_baseline_market_value")
+            or player.get("market_value")
+            or 0
+        )
         baseline_source = str(
             original_data.get("market_value_source")
+            or player.get("catalog_baseline_market_value_source")
             or player.get("market_value_source")
             or "TacticOn estimate"
         )
@@ -2918,14 +2943,16 @@ def update_players_after_matchday(
         else:
             new_value_source = "TacticOn live estimate"
 
-        # Only initialize a missing snapshot; never replace the immutable start values.
-        original_data.setdefault("sm27_baseline", {
-            "overall": baseline_overall,
-            "potential": baseline_potential,
-            "market_value": baseline_value,
-            "attributes": baseline_attributes,
-            "captured_at_creation": True,
-        })
+        # Fill missing snapshot fields from the immutable baseline catalog. Existing
+        # saved baseline values are preserved; generated players fall back to their
+        # original career-start values because they have no catalogue row.
+        baseline_snapshot = dict(original_data.get("sm27_baseline") or {})
+        baseline_snapshot.setdefault("overall", baseline_overall)
+        baseline_snapshot.setdefault("potential", baseline_potential)
+        baseline_snapshot.setdefault("market_value", baseline_value)
+        baseline_snapshot.setdefault("attributes", baseline_attributes)
+        baseline_snapshot.setdefault("captured_at_creation", True)
+        original_data["sm27_baseline"] = baseline_snapshot
         original_data.setdefault("market_value_source", baseline_source)
         original_data["sm27_last_match_development"] = {
             "minutes": minutes,
