@@ -75,3 +75,9 @@ undefined
 - A previously mentioned €857m comparison came from an early-season indexed Transfermarkt page with stale August match data; it is not a verified 29-Nov-2026 benchmark and must not be used to claim a current valuation gap or calibrate player values.
 - No RPL catalogue rows, career saves, fixtures, played matches, player statistics or historical academy placeholders were modified in this read-only audit. The 576 historical fictional academy placeholders remain protected.
 - RPL remains incomplete. Next work is to import the seven current rosters with verified identity/provenance, repair the 12 missing DOBs, reconcile every existing baseline against reliable EA/research/value sources, and correct the Akhmat pool flags without touching career history.
+
+
+## 66. CAREER RESET UI — 2026-11-29
+- Renamed the career-clearing action and profile-menu action from “Новая карьера” to “Сброс карьеры”. Updated confirmation wording to clearly warn that this manager's saves and career-scoped data will be deleted and the next career will be initialized from the SM27 baseline catalog. Updated success toast. Commit: 7b14e03940ba2d8feec767db849c52a7a30d35a5.
+- Reset endpoint inspected: POST /api/saves/restart deletes this manager's game_states; career data is scoped/cascade-linked to game_states. New save creation uses immutable baseline catalog values when available. This was code-inspection only, not a destructive end-to-end reset test.
+- RPL Transfermarkt page checked for 2026/27; teams/squad counts differ across page snapshots, so source-specific roster imports still require reconciliation. No RPL data was changed in this commit.
