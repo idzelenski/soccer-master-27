@@ -54,6 +54,7 @@ def test_live_transfermarkt_import_is_catalog_only_and_validates_all_rpl_clubs()
     assert "MIN_TOTAL_PLAYERS = 350" in source
     assert "MIN_CLUB_PLAYERS = 18" in source
     assert "marketValueDetails" in source
+    assert source.count("'rpl_roster_current',false,'rpl_roster_season','2026/27'::text") == 2
     assert "Transfermarkt — no published value" in source
     assert "transfermarkt_player_id" in source
     assert "UPDATE players" not in source
