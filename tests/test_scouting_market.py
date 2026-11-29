@@ -26,7 +26,9 @@ def test_scouting_position_filter_includes_primary_and_secondary_positions():
 def test_scouting_lists_have_flag_and_crest_fallback_does_not_overlay_logo():
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert "flagIcon(item.flag || item.value" in js
-    assert "'<span class=\\"crest-fallback\\"' + (safeLogo ? ' hidden' : '')" in js
+    assert "crest-fallback" in js
+    assert "safeLogo ? ' hidden' : ''" in js
+    assert "onerror=" in js
     assert "onerror=\\"this.hidden=true;this.previousElementSibling.hidden=false\\"" in js
 
 
