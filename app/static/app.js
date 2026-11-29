@@ -1,6 +1,6 @@
 const app = document.getElementById('app');
 const toastRoot = document.getElementById('toast-root');
-const state = { manager: null, save: null, summary: null, clubs: [], leagues: [], tab: 'home', squad: [], fixtures: [], tactics: null, search: '', league: '', clubTotal: 0, clubOffset: 0, calendarMonth: null, calendarRefreshPending: false, selectedCalendarDate: null, selectedTournamentId: null, tacticSlots: [], tacticBench: [], selectedTacticSlot: null, selectedTacticPlayer: null, tacticReserve: [], tacticSettings: {}, tacticFormation: '4-3-3', tabCache: {}, tabLoads: {}, cacheEpoch: 0, preloadStarted: false, creatingSave: false, marketSearch: '', marketPosition: '' };
+const state = { manager: null, save: null, summary: null, clubs: [], leagues: [], tab: 'home', squad: [], fixtures: [], tactics: null, search: '', league: '', clubTotal: 0, clubOffset: 0, calendarMonth: null, calendarRefreshPending: false, selectedCalendarDate: null, selectedTournamentId: null, tacticSlots: [], tacticBench: [], selectedTacticSlot: null, selectedTacticPlayer: null, tacticReserve: [], tacticSettings: {}, tacticFormation: '4-3-3', tabCache: {}, tabLoads: {}, cacheEpoch: 0, preloadStarted: false, creatingSave: false, marketSearch: '', marketPosition: '', marketFilters: {name:'',nationality:'',club:'',league:'',position:'',ageMin:16,ageMax:50,valueMin:0,valueMax:1000000000,overallMin:40,overallMax:99,potentialMin:40,potentialMax:99}, marketFilterLabels:{}, marketOptions:null, marketSubmitted:false, marketResults:{items:[],total:0} };
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const initials = (value) => String(value || 'SM').split(/[\s-]+/).slice(0,2).map((part) => part[0] || '').join('').toUpperCase();
@@ -220,7 +220,10 @@ function marketValueSourceLabel(player) {
 function crest(name, logo, size = 'normal') {
   const fallback = esc(initials(name));
   const safeLogo = typeof logo === 'string' && /^https:\/\//i.test(logo) ? logo : '';
-  return `<span class="crest ${size === 'large' ? 'crest-large' : ''}" role="img" aria-label="Эмблема ${esc(name)}"><span class="crest-fallback">${fallback}</span>${safeLogo ? `<img src="${esc(safeLogo)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.previousElementSibling.hidden=false">` : ''}</span>`;
+  return '<span class="crest ' + (size === 'large' ? 'crest-large' : '') + '" role="img" aria-label="Эмблема ' + esc(name) + '">' +
+    '<span class="crest-fallback"' + (safeLogo ? ' hidden' : '') + '>' + fallback + '</span>' +
+    (safeLogo ? '<img src="' + esc(safeLogo) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.previousElementSibling.hidden=false">' : '') +
+    '</span>';
 }
 function pageHead(kicker, title, description, action = '') {
   return `<div class="page-head"><div><div class="eyebrow">${esc(kicker)}</div><h1>${esc(title)}</h1><p>${esc(description || '')}</p></div>${action}</div>`;
@@ -378,10 +381,10 @@ async function selectClub(sourceId) {
   }
 }
 const CAREER_NAV_GROUPS = [
-  {id:'central',label:'Центр',icon:'⌂',tabs:[['home','Обзор'],['fixtures','Календарь'],['table','Турнирная таблица']]},
+  {id:'central',label:'Центр',icon:'⌂',tabs:[['home','Обзор'],['fixtures','Календарь'],['table','Турнирная таблица'],['news','Новости СМИ']]},
   {id:'squad',label:'Состав',icon:'♟',tabs:[['squad','Команда'],['tactics','Тактика']]},
-  {id:'transfers',label:'Трансферы',icon:'⇄',tabs:[['transfers','Скаутинг']]},
-  {id:'office',label:'Офис',icon:'▤',tabs:[['office','Клуб']]}
+  {id:'transfers',label:'Трансферы',icon:'⇄',tabs:[['transfers','Скаутинг'],['market-transfers','Трансферы']]},
+  {id:'office',label:'Офис',icon:'▤',tabs:[['office','Клуб'],['watchlist','Список отслеживания']]}
 ];
 function navItems() { return CAREER_NAV_GROUPS; }
 function careerGroupForTab(tab) {
@@ -1300,7 +1303,8 @@ function setupCalendarInteractions() {
 
 function tournamentMark(name, logo) {
   const safe = typeof logo === 'string' && /^https:\/\//i.test(logo) ? logo : '';
-  return `<span class="tournament-mark"><span>${esc(initials(name))}</span>${safe ? `<img src="${esc(safe)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</span>`;
+  return '<span class="tournament-mark"><span' + (safe ? ' hidden' : '') + '>' + esc(initials(name)) + '</span>' +
+    (safe ? '<img src="' + esc(safe) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.previousElementSibling.hidden=false">' : '') + '</span>';
 }
 function matchStatRow(label, homeValue, awayValue, suffix = '') {
   const left = Number(homeValue || 0), right = Number(awayValue || 0);
@@ -1585,42 +1589,317 @@ function renderTable(tournaments, detail = null, detailError = '') {
     </div>`;
 }
 
+
+function marketOptionIcon(kind, item) {
+  if (kind === 'nationality') return flagIcon(item.flag || item.value, item.label || item.value);
+  if (kind === 'club') return crest(item.label, item.logo_url);
+  return tournamentMark(item.label, item.logo_url);
+}
+function marketComboMarkup(kind, label, placeholder) {
+  const value = state.marketFilters[kind] || '';
+  const shown = state.marketFilterLabels[kind] || value;
+  return '<div class="market-combo" data-market-combo="' + kind + '">' +
+    '<label><span>' + label + '</span><input id="market-' + kind + '" class="search-input market-combo-input" data-market-combo-input="' + kind + '" value="' + esc(shown) + '" placeholder="' + placeholder + '" autocomplete="off"></label>' +
+    '<div class="market-combo-menu" data-market-combo-menu="' + kind + '" hidden></div></div>';
+}
+function marketRangeMarkup(key, title, min, max, low, high, step, formatter) {
+  return '<div class="market-range" data-market-range="' + key + '">' +
+    '<div class="market-range-head"><b>' + title + '</b><span id="market-' + key + '-label">' + formatter(low) + ' — ' + formatter(high) + '</span></div>' +
+    '<div class="market-range-inputs">' +
+      '<label><small>От</small><input type="range" id="market-' + key + '-min" min="' + min + '" max="' + max + '" step="' + step + '" value="' + low + '"></label>' +
+      '<label><small>До</small><input type="range" id="market-' + key + '-max" min="' + min + '" max="' + max + '" step="' + step + '" value="' + high + '"></label>' +
+    '</div></div>';
+}
 function renderTransfers(payload) {
+  payload = payload || {items:[],total:0};
   const players = payload.items || [];
-  const rows = players.map(player => {
-    const ovr = Number(player.overall || 0);
-    const pot = Number(player.potential || ovr);
-    const value = Number(player.market_value || 0);
-    return `<tr>
-      <td><span class="rating">${ovr}</span></td>
-      <td><span class="potential-rating">${pot}</span></td>
-      <td><b class="player-name-text">${esc(player.name)}</b><small class="market-player-nationality">${esc(nationalityLabel(player.nationality || ''))}</small></td>
-      <td><div class="team-cell">${crest(player.club_name || 'Свободный игрок',player.logo_url)}<span>${esc(player.club_name || 'Клуб не указан')}</span></div></td>
-      <td>${esc(player.league_name || '—')}</td>
-      <td class="value">${value > 0 ? money(value) : '—'}</td>
-    </tr>`;
+  const rows = players.map(function(player) {
+    const secondary = (player.secondary_positions || []).join(' · ');
+    return '<tr class="market-player-row" data-market-player="' + esc(player.source_id) + '">' +
+      '<td><span class="rating">' + Number(player.overall || 0) + '</span></td>' +
+      '<td><span class="potential-rating">' + Number(player.potential || 0) + '</span></td>' +
+      '<td><div class="market-player-name-cell">' + flagIcon(player.nationality_flag || player.nationality, player.nationality) +
+        '<span><b class="player-name-text">' + esc(player.name) + '</b><small class="market-player-nationality">' +
+        esc(nationalityLabel(player.nationality || '')) + ' · ' + Number(player.age || 0) + ' лет · ' + esc(player.position || '—') +
+        (secondary ? ' / ' + esc(secondary) : '') + '</small></span></div></td>' +
+      '<td><div class="team-cell">' + crest(player.club_name || 'Клуб не указан',player.logo_url) + '<span>' + esc(player.club_name || 'Клуб не указан') + '</span></div></td>' +
+      '<td><div class="market-league-cell">' + tournamentMark(player.league_name || 'Лига',player.league_logo_url) + '<span>' + esc(player.league_name || '—') + '</span></div></td>' +
+      '<td class="value">' + money(player.market_value) + '</td></tr>';
   }).join('');
-  const positions = ['GK','RB','LB','CB','RWB','LWB','CDM','CM','CAM','RM','LM','RW','LW','ST','CF'];
-  const positionOptions = ['<option value="">Все позиции</option>', ...positions.map(position =>
-    '<option value="' + position + '" ' + (state.marketPosition === position ? 'selected' : '') + '>' + position + '</option>'
-  )].join('');
-  return `${pageHead('ТРАНСФЕРНЫЙ ЦЕНТР','Скаутинг','Ищи футболистов во всём игровом каталоге. Здесь показаны стартовые значения, а не изменённые данные карьеры.')}
-    <section class="panel scouting-panel">
-      <div class="panel-head"><h3>Глобальный поиск игроков</h3><span>${Number(payload.total || 0).toLocaleString('ru-RU')} профилей</span></div>
-      <form class="market-filters" id="market-search-form">
-        <label class="market-search-field"><span>ИМЯ, КЛУБ ИЛИ СТРАНА</span><input id="market-query" class="search-input" value="${esc(state.marketSearch)}" placeholder="Например, Jude Bellingham"></label>
-        <label><span>ПОЗИЦИЯ</span><select id="market-position" class="select-input">${positionOptions}</select></label>
-        <button type="submit" class="btn-primary">Найти игрока</button>
-      </form>
-      <div class="market-results-meta"><b>Результаты поиска</b><span>Первые ${players.length} из ${Number(payload.total || 0).toLocaleString('ru-RU')}</span></div>
-      <div class="table-wrap">
-        <table class="market-table">
-          <thead><tr><th>OVR</th><th>POT</th><th>ИГРОК</th><th>КЛУБ</th><th>ЛИГА</th><th>СТОИМОСТЬ</th></tr></thead>
-          <tbody>${rows || '<tr><td colspan="6"><div class="empty-state"><strong>Игроки не найдены</strong>Измени запрос или фильтр позиции.</div></td></tr>'}</tbody>
-        </table>
-      </div>
-      <div class="catalog-note"><span>ⓘ</span><span>Каталог работает в режиме скаутинга: открытие карточки или покупка из этого списка пока не выполняются. Цены и рейтинги новой карьеры будут взяты из базовых профилей.</span></div>
-    </section>`;
+  const f = state.marketFilters;
+  const results = !state.marketSubmitted
+    ? '<div class="market-awaiting"><span class="market-search-mark">⌕</span><b>Настрой фильтры поиска</b><small>Список игроков появится здесь после применения хотя бы одного фильтра</small></div>'
+    : '<div class="market-results-meta"><b>Результаты поиска</b><span>' + players.length + ' из ' + Number(payload.total || 0).toLocaleString('ru-RU') + ' · сортировка по OVR</span></div>' +
+      '<div class="table-wrap"><table class="market-table"><thead><tr><th>OVR</th><th>POT</th><th>ИГРОК</th><th>КЛУБ</th><th>ЛИГА</th><th>СТОИМОСТЬ</th></tr></thead>' +
+      '<tbody>' + (rows || '<tr><td colspan="6"><div class="empty-state"><strong>Игроки не найдены</strong>Измени параметры фильтра.</div></td></tr>') + '</tbody></table></div>';
+  return pageHead('ТРАНСФЕРНЫЙ ЦЕНТР','Скаутинг','Настрой параметры поиска — в результатах будут первые 20 игроков, отсортированные по общему рейтингу.') +
+    '<section class="panel scouting-panel">' +
+      '<div class="panel-head"><h3>Фильтр игроков</h3><span>ГЛОБАЛЬНЫЙ КАТАЛОГ</span></div>' +
+      '<form class="market-filter-form" id="market-search-form">' +
+        '<div class="market-filter-top">' +
+          '<label class="market-field"><span>ИМЯ ИГРОКА</span><input id="market-name" class="search-input" value="' + esc(f.name) + '" placeholder="Например, Jude Bellingham"></label>' +
+          marketComboMarkup('nationality','НАЦИОНАЛЬНОСТЬ','Введи страну или выбери из списка') +
+          marketComboMarkup('club','КЛУБ','Введи название клуба или выбери') +
+          marketComboMarkup('league','ЛИГА','Введи название лиги или выбери') +
+          '<label class="market-field"><span>ПОЗИЦИЯ</span><select id="market-position" class="select-input"><option value="">Любая позиция</option>' +
+          ['GK','RB','LB','CB','RWB','LWB','CDM','CM','CAM','RM','LM','RW','LW','ST','CF'].map(function(pos){return '<option value="' + pos + '"' + (f.position===pos?' selected':'') + '>' + pos + '</option>';}).join('') +
+          '</select><small class="market-field-hint">Учитывается основная и дополнительная позиция</small></label>' +
+        '</div>' +
+        '<div class="market-range-grid">' +
+          marketRangeMarkup('age','ВОЗРАСТ',16,50,f.ageMin,f.ageMax,1,function(v){return v + ' лет';}) +
+          marketRangeMarkup('value','СТОИМОСТЬ',0,1000000000,f.valueMin,f.valueMax,1000000,function(v){return money(v);}) +
+          marketRangeMarkup('overall','ОБЩИЙ РЕЙТИНГ',40,99,f.overallMin,f.overallMax,1,function(v){return String(v);}) +
+          marketRangeMarkup('potential','ПОТЕНЦИАЛ',40,99,f.potentialMin,f.potentialMax,1,function(v){return String(v);}) +
+        '</div>' +
+        '<div class="market-filter-actions"><button type="button" class="btn-quiet" id="market-filter-reset">Сбросить фильтры</button><button type="submit" class="btn-primary">Применить фильтр</button></div>' +
+      '</form>' +
+      '<div class="market-results-wrap">' + results + '</div>' +
+      '<div class="catalog-note"><span>ⓘ</span><span>ОВР, потенциал, стоимость, контракт и зарплата берутся из базового каталога или сохранения карьеры. Форма, настрой и состояние доступны только игрокам, чьи данные есть в текущем сохранении.</span></div>' +
+    '</section>';
+}
+function renderMarketTransfers(payload) {
+  const items = (payload && payload.items) || [];
+  const rows = items.map(function(item) {
+    return '<tr data-market-player="' + esc(item.source_id) + '">' +
+      '<td><div class="market-player-name-cell">' + flagIcon(item.nationality_flag || item.nationality,item.nationality) +
+      '<b class="player-name-text">' + esc(item.name) + '</b></div></td>' +
+      '<td><span class="rating">' + Number(item.overall || 0) + '</span></td>' +
+      '<td><div class="team-cell">' + crest(item.from_club,item.from_logo) + '<span>' + esc(item.from_club || '—') + '</span></div></td>' +
+      '<td><div class="team-cell">' + crest(item.to_club,item.to_logo) + '<span>' + esc(item.to_club || '—') + '</span></div></td>' +
+      '<td class="value">' + money(item.transfer_fee) + '</td><td>' + (item.contract_end ? dateLabel(item.contract_end) : '—') + '</td></tr>';
+  }).join('');
+  return pageHead('ТРАНСФЕРНЫЙ ЦЕНТР','Трансферы','Недавние и крупные подтверждённые переходы в текущей карьере.') +
+    '<section class="panel scouting-panel"><div class="panel-head"><h3>История трансферов</h3><span>' + items.length + ' СДЕЛОК</span></div>' +
+    (rows ? '<div class="table-wrap"><table class="market-table"><thead><tr><th>ИГРОК</th><th>ОВР</th><th>ОТКУДА</th><th>КУДА</th><th>СУММА</th><th>КОНТРАКТ ДО</th></tr></thead><tbody>' + rows + '</tbody></table></div>' :
+      '<div class="market-awaiting"><span class="market-search-mark">⇄</span><b>Подтверждённых трансферов пока нет</b><small>Здесь появятся только завершённые переходы. Принятое предложение или начатые переговоры не считаются состоявшимся трансфером.</small></div>') +
+    '</section>';
+}
+function renderWatchlist(players) {
+  const items = players || [];
+  const rows = items.map(function(player) {
+    return '<tr class="market-player-row" data-market-player="' + esc(player.source_id) + '">' +
+      '<td><span class="rating">' + Number(player.overall || 0) + '</span></td><td><span class="potential-rating">' + Number(player.potential || 0) + '</span></td>' +
+      '<td><div class="market-player-name-cell">' + flagIcon(player.nationality_flag || player.nationality,player.nationality) + '<b class="player-name-text">' + esc(player.name) + '</b></div></td>' +
+      '<td><div class="team-cell">' + crest(player.club_name || 'Клуб не указан',player.logo_url) + '<span>' + esc(player.club_name || '—') + '</span></div></td>' +
+      '<td>' + esc(player.league_name || '—') + '</td><td class="value">' + money(player.market_value) + '</td></tr>';
+  }).join('');
+  return pageHead('ОФИС КЛУБА','Список отслеживания','Футболисты, за которыми твой клуб наблюдает на трансферном рынке.') +
+    '<section class="panel scouting-panel"><div class="panel-head"><h3>Отслеживаемые игроки</h3><span>' + items.length + ' ИГРОКОВ</span></div>' +
+    (rows ? '<div class="table-wrap"><table class="market-table"><thead><tr><th>ОВР</th><th>POT</th><th>ИГРОК</th><th>КЛУБ</th><th>ЛИГА</th><th>СТОИМОСТЬ</th></tr></thead><tbody>' + rows + '</tbody></table></div>' :
+      '<div class="market-awaiting"><span class="market-search-mark">☆</span><b>Список пока пуст</b><small>Открой профиль футболиста в скаутинге и добавь его в список отслеживания.</small></div>') +
+    '</section>';
+}
+function renderNews(items) {
+  const news = items || [];
+  const cards = news.map(function(item) {
+    const category = item.category === 'club' ? 'НОВОСТИ КЛУБА' : item.category === 'tournament' ? 'ТУРНИРЫ' : item.category === 'transfer' ? 'ТРАНСФЕРЫ' : 'МИРОВОЙ ФУТБОЛ';
+    const logo = item.home_logo ? crest(item.home_name,item.home_logo) : '';
+    return '<article class="news-card"><div class="news-card-meta"><span>' + category + '</span><time>' + dateLabel(item.news_date) + '</time></div>' +
+      '<div class="news-card-heading">' + logo + '<h3>' + esc(item.headline) + '</h3></div><p>' + esc(item.body || '') + '</p></article>';
+  }).join('');
+  return pageHead('МЕДИА ЦЕНТР','Новости СМИ','События твоей карьеры: результаты команды, матчи других клубов и заявления о трансферном интересе.') +
+    '<section class="news-feed">' + (cards || '<div class="panel market-awaiting"><span class="market-search-mark">▤</span><b>Пока нет новостей</b><small>Лента начнёт наполняться после первых сыгранных матчей и клубных заявлений.</small></div>') + '</section>';
+}
+function renderMarketPlayerDetails(player) {
+  const activeInjury = Number(player.injury_days_remaining || 0) > 0;
+  const suspended = Number(player.suspension_matches || 0) > 0;
+  const clubs = (player.interested_clubs || []).map(function(club) {
+    return '<div class="interested-club">' + crest(club.name,club.logo_url) + '<span><b>' + esc(club.name) + '</b><small>' + esc(club.status) + '</small></span></div>';
+  }).join('');
+  const agent = player.agent || null;
+  const agentPending = Boolean(agent && !player.agent_report_ready);
+  const report = player.agent_report_ready;
+  const attrs = player.report_attributes || {};
+  const labels = [['PAC','Темп'],['SHO','Удар'],['PAS','Пас'],['DRI','Дриблинг'],['DEF','Защита'],['PHY','Физика'],['DIV','Отражение'],['HAN','Игра руками'],['REF','Реакция'],['POS','Позиционирование']];
+  const attributeRows = labels.filter(function(pair){return attrs[pair[0]] != null;}).map(function(pair){
+    const value = Math.max(1,Math.min(99,Number(attrs[pair[0]])));
+    return '<div class="market-attribute"><span>' + pair[1] + '</span><b>' + value + '</b><i><em style="width:' + value + '%"></em></i></div>';
+  }).join('');
+  const noCareer = !player.has_career_data;
+  const condition = noCareer ? '<div class="market-profile-note">Форма, настрой, тонус и сведения о травмах будут доступны, когда игрок окажется в ростере текущего сохранения.</div>' :
+    '<div class="market-detail-grid">' +
+      '<div class="player-metric"><small>Настрой</small><b>' + Number(player.morale ?? 70) + '/100</b></div>' +
+      '<div class="player-metric"><small>Форма</small><b>' + Number(player.form ?? 50) + '/100</b></div>' +
+      '<div class="player-metric"><small>Тонус</small><b>' + Number(player.sharpness ?? 85) + '/100</b></div>' +
+      '<div class="player-metric"><small>Усталость</small><b>' + Number(player.fatigue ?? 0) + '/100</b></div>' +
+    '</div>';
+  const statuses = (activeInjury ? '<div class="market-status injury-status"><b>Травма: ' + esc(player.injury_name || 'Неизвестный тип') + '</b><span>До ' + dateLabel(player.injury_until) + ' · осталось ' + Number(player.injury_days_remaining) + ' дн.</span></div>' : '') +
+    (suspended ? '<div class="market-status suspension-status"><b>Дисквалификация</b><span>' + Number(player.suspension_matches) + ' матч. · ' + esc(player.suspension_reason || 'Причина не указана') + (player.suspension_return_date ? ' · до ' + dateLabel(player.suspension_return_date) : '') + '</span></div>' : '') +
+    (!activeInjury && !suspended && !noCareer ? '<div class="market-profile-note">Нет активных травм или дисквалификаций в текущем сохранении.</div>' : '');
+  const agentInfo = agentPending
+    ? '<div class="market-profile-note">Агент уже работает. Отчёт ожидается к ' + dateLabel(agent.returns_on) + ' игрового календаря.</div>'
+    : report
+      ? '<div class="market-profile-note market-report-ready">Отчёт скаута готов (' + dateLabel(agent.returns_on) + '). Ниже доступны дополнительные игровые характеристики.</div>'
+      : '<div class="market-profile-note">Отправь агента: подробный отчёт поступит через 2–7 игровых дней. Одновременно доступно до пяти агентов.</div>';
+  const negotiationLabel = player.negotiation_stage === 'player' ? 'Переговоры с игроком' : player.negotiation_stage === 'club' ? 'Переговоры с клубом' : 'Начать переговоры';
+  const negotiationDisabled = player.negotiation_stage === 'club' || player.negotiation_stage === 'player' || player.negotiation_stage === 'completed';
+  const modal = document.createElement('div');
+  modal.id = 'market-player-modal';
+  modal.className = 'player-modal-backdrop';
+  modal.innerHTML =
+    '<section class="player-modal market-player-modal panel">' +
+      '<button class="modal-close" id="close-market-player-modal" aria-label="Закрыть">×</button>' +
+      '<div class="player-modal-head">' +
+        '<div class="player-modal-flag">' + flagIcon(player.nationality_flag || player.nationality,player.nationality) + '</div>' +
+        '<div><div class="eyebrow">ТРАНСФЕРНЫЙ ЦЕНТР · ПРОФИЛЬ ИГРОКА</div><h2>' + esc(player.name) + '</h2><p>' + esc(nationalityLabel(player.nationality)) + ' · ' + Number(player.age || 0) + ' лет · ' + esc(player.position || '—') + '</p></div>' +
+        '<div class="player-modal-ratings"><b>' + Number(player.overall || 0) + '</b><span>OVR</span><b>' + Number(player.potential || 0) + '</b><span>POT</span></div>' +
+      '</div>' +
+      '<div class="market-player-clubline">' + crest(player.club_name || 'Клуб не указан',player.logo_url) + '<span><b>' + esc(player.club_name || 'Клуб не указан') + '</b><small>' + tournamentMark(player.league_name || 'Лига',player.league_logo_url) + esc(player.league_name || '—') + '</small></span></div>' +
+      '<div class="player-modal-grid">' +
+        '<div class="player-metric"><small>Контракт до</small><b>' + (player.contract_end ? dateLabel(player.contract_end) : 'Нет данных') + '</b></div>' +
+        '<div class="player-metric"><small>Зарплата</small><b>' + (player.weekly_wage != null ? money(player.weekly_wage) + ' / нед.' : 'Нет данных') + '</b></div>' +
+        '<div class="player-metric"><small>Стоимость</small><b>' + money(player.market_value) + '</b></div>' +
+        '<div class="player-metric"><small>Позиции</small><b>' + esc([player.position].concat(player.secondary_positions || []).filter(Boolean).join(' · ')) + '</b></div>' +
+      '</div>' +
+      '<div class="panel-head market-subhead"><h3>Состояние футболиста</h3><span>' + (noCareer ? 'НЕТ ДАННЫХ КАРЬЕРЫ' : 'ТЕКУЩЕЕ СОХРАНЕНИЕ') + '</span></div>' +
+      condition + '<div class="market-status-list">' + statuses + '</div>' +
+      '<div class="panel-head market-subhead"><h3>Клубы, следящие за игроком</h3><span>' + (player.interested_clubs || []).length + '</span></div>' +
+      '<div class="interested-clubs">' + (clubs || '<span class="market-muted">Нет зарегистрированных предложений или интереса других клубов.</span>') + '</div>' +
+      '<div class="market-agent-panel"><div class="panel-head"><h3>Отчёт скаута</h3><span>' + Number(player.active_agent_count || 0) + ' / 5 АГЕНТОВ ЗАНЯТЫ</span></div>' + agentInfo +
+        (report ? '<div class="market-attributes">' + (attributeRows || '<span class="market-muted">Дополнительные атрибуты не доступны в источнике отчёта.</span>') + '</div>' : '') +
+      '</div>' +
+      '<div class="market-actions">' +
+        '<button class="btn-secondary" id="market-watchlist-action">' + (player.watchlisted ? 'Убрать из списка отслеживания' : 'Добавить в список отслеживания') + '</button>' +
+        '<button class="btn-secondary" id="market-agent-action" ' + ((agentPending || Number(player.active_agent_count || 0) >= 5) ? 'disabled' : '') + '>' + (agentPending ? 'Агент уже отправлен' : 'Отправить агента') + '</button>' +
+        '<button class="btn-primary" id="market-negotiations-action" ' + (negotiationDisabled ? 'disabled' : '') + '>' + negotiationLabel + '</button>' +
+        '<button class="btn-quiet" id="market-interest-action" ' + (player.interest_declared_on ? 'disabled' : '') + '>' + (player.interest_declared_on ? 'Интерес выражен в СМИ' : 'Выразить заинтересованность') + '</button>' +
+      '</div>' +
+      '<div class="market-profile-note">Начало контакта с клубом фиксируется в карьере. Полный процесс переговоров и переход игрока будет добавлен следующим этапом.</div>' +
+    '</section>';
+  document.body.appendChild(modal);
+  const refresh = async function(){modal.remove();await showMarketPlayerDetails(player.source_id);};
+  document.getElementById('close-market-player-modal').addEventListener('click',function(){modal.remove();});
+  modal.addEventListener('click',function(event){if(event.target===modal)modal.remove();});
+  document.getElementById('market-watchlist-action').addEventListener('click',async function(){
+    try {
+      const url='/api/market/players/'+encodeURIComponent(player.source_id)+'/watchlist';
+      await api(url,{method:player.watchlisted?'DELETE':'POST'});
+      toast(player.watchlisted?'Игрок удалён из списка отслеживания':'Игрок добавлен в список отслеживания');
+      await refresh();
+    } catch(error){toast(error.message,true);}
+  });
+  document.getElementById('market-agent-action').addEventListener('click',async function(){
+    try {
+      const result=await api('/api/market/players/'+encodeURIComponent(player.source_id)+'/agent',{method:'POST'});
+      toast('Агент отправлен. Вернётся через '+result.days+' игровых дней.');
+      await refresh();
+    } catch(error){toast(error.message,true);}
+  });
+  document.getElementById('market-negotiations-action').addEventListener('click',async function(){
+    try {
+      const result=await api('/api/market/players/'+encodeURIComponent(player.source_id)+'/negotiations',{method:'POST'});
+      toast(result.message || 'Контакт с клубом зафиксирован.');
+      await refresh();
+    } catch(error){toast(error.message,true);}
+  });
+  document.getElementById('market-interest-action').addEventListener('click',async function(){
+    try {
+      await api('/api/market/players/'+encodeURIComponent(player.source_id)+'/interest',{method:'POST'});
+      toast('Клуб выразил заинтересованность в СМИ.');
+      await refresh();
+    } catch(error){toast(error.message,true);}
+  });
+}
+async function showMarketPlayerDetails(sourceId) {
+  try {
+    document.getElementById('market-player-modal')?.remove();
+    const modal=document.createElement('div');
+    modal.id='market-player-modal';
+    modal.className='player-modal-backdrop';
+    modal.innerHTML='<section class="player-modal panel"><div class="empty-state"><strong>Загружаем профиль</strong>Получаем данные игрока…</div></section>';
+    document.body.appendChild(modal);
+    const player=await api('/api/market/players/'+encodeURIComponent(sourceId));
+    modal.remove();
+    renderMarketPlayerDetails(player);
+  } catch(error) {
+    document.getElementById('market-player-modal')?.remove();
+    toast(error.message,true);
+  }
+}
+function setupMarketScouting() {
+  const form=document.getElementById('market-search-form');
+  const rangeFormatters={
+    age:function(v){return v+' лет';}, value:function(v){return money(v);},
+    overall:function(v){return String(v);}, potential:function(v){return String(v);}
+  };
+  ['age','value','overall','potential'].forEach(function(key){
+    const low=document.getElementById('market-'+key+'-min');
+    const high=document.getElementById('market-'+key+'-max');
+    const label=document.getElementById('market-'+key+'-label');
+    if(!low||!high||!label)return;
+    const update=function(changed){
+      if(Number(low.value)>Number(high.value)){
+        if(changed===low)low.value=high.value;
+        else high.value=low.value;
+      }
+      label.textContent=rangeFormatters[key](Number(low.value))+' — '+rangeFormatters[key](Number(high.value));
+      state.marketFilters[key+'Min']=Number(low.value);
+      state.marketFilters[key+'Max']=Number(high.value);
+    };
+    low.addEventListener('input',function(){update(low);});
+    high.addEventListener('input',function(){update(high);});
+  });
+  document.querySelectorAll('[data-market-combo-input]').forEach(function(input){
+    const kind=input.dataset.marketComboInput;
+    const menu=document.querySelector('[data-market-combo-menu="'+kind+'"]');
+    const renderOptions=function(){
+      const optionKey=kind==='nationality'?'nationalities':kind+'s';
+      const all=(state.marketOptions && state.marketOptions[optionKey]) || [];
+      const query=input.value.trim().toLocaleLowerCase('ru-RU');
+      const matches=all.filter(function(item){return !query || String(item.label||'').toLocaleLowerCase('ru-RU').includes(query);}).slice(0,30);
+      menu.innerHTML=matches.map(function(item,index){
+        return '<button type="button" class="market-combo-option" data-market-option-index="'+index+'">'+
+          marketOptionIcon(kind,item)+'<span>'+esc(item.label)+'</span></button>';
+      }).join('') || '<div class="market-combo-empty">Совпадений нет. Можно оставить введённое название.</div>';
+      menu.hidden=false;
+      menu.querySelectorAll('[data-market-option-index]').forEach(function(button){
+        button.addEventListener('pointerdown',function(event){event.preventDefault();});
+        button.addEventListener('click',function(){
+          const item=matches[Number(button.dataset.marketOptionIndex)];
+          if(!item)return;
+          input.value=item.label;
+          input.dataset.selectedValue=item.value;
+          state.marketFilters[kind]=item.value;
+          state.marketFilterLabels[kind]=item.label;
+          menu.hidden=true;
+        });
+      });
+    };
+    input.addEventListener('focus',renderOptions);
+    input.addEventListener('input',function(){
+      input.dataset.selectedValue='';
+      state.marketFilters[kind]=input.value.trim();
+      state.marketFilterLabels[kind]=input.value.trim();
+      renderOptions();
+    });
+    input.addEventListener('blur',function(){setTimeout(function(){menu.hidden=true;},140);});
+  });
+  form?.addEventListener('submit',async function(event){
+    event.preventDefault();
+    const f=state.marketFilters;
+    f.name=document.getElementById('market-name')?.value.trim() || '';
+    f.position=document.getElementById('market-position')?.value || '';
+    document.querySelectorAll('[data-market-combo-input]').forEach(function(input){
+      const kind=input.dataset.marketComboInput;
+      f[kind]=input.dataset.selectedValue || input.value.trim();
+      state.marketFilterLabels[kind]=input.value.trim();
+    });
+    const applied=Boolean(f.name||f.nationality||f.club||f.league||f.position||
+      f.ageMin!==16||f.ageMax!==50||f.valueMin!==0||f.valueMax!==1000000000||
+      f.overallMin!==40||f.overallMax!==99||f.potentialMin!==40||f.potentialMax!==99);
+    if(!applied){toast('Настрой хотя бы один фильтр перед поиском.');return;}
+    state.marketSubmitted=true;
+    await renderCurrent();
+  });
+  document.getElementById('market-filter-reset')?.addEventListener('click',function(){
+    state.marketFilters={name:'',nationality:'',club:'',league:'',position:'',ageMin:16,ageMax:50,valueMin:0,valueMax:1000000000,overallMin:40,overallMax:99,potentialMin:40,potentialMax:99};
+    state.marketFilterLabels={};
+    state.marketSubmitted=false;
+    renderCurrent();
+  });
+  document.querySelectorAll('[data-market-player]').forEach(function(row){
+    row.addEventListener('click',function(){showMarketPlayerDetails(row.dataset.marketPlayer);});
+  });
 }
 function renderOffice(data) {
   const save = data.save || state.save || {};
@@ -1667,7 +1946,7 @@ function renderOffice(data) {
 
 async function renderCurrent() {
   const tab = state.tab;
-  const titles = {home:'Обзор',squad:'Команда',tactics:'Тактика',fixtures:'Календарь',table:'Турнирная таблица',transfers:'Скаутинг',office:'Клуб'};
+  const titles = {home:'Обзор',squad:'Команда',tactics:'Тактика',fixtures:'Календарь',table:'Турнирная таблица',transfers:'Скаутинг','market-transfers':'Трансферы',news:'Новости СМИ',watchlist:'Список отслеживания',office:'Клуб'};
   const title = titles[tab] || 'Soccer Master 27';
   const cacheKey = tab === 'table' ? 'tournaments' : tab;
   const cached = Object.prototype.hasOwnProperty.call(state.tabCache, cacheKey);
@@ -1741,15 +2020,32 @@ async function renderCurrent() {
         button.addEventListener('click', () => showMatchDetails(button.dataset.fixtureId))
       );
     } else if (tab === 'transfers') {
-      const params = new URLSearchParams({q:state.marketSearch || '',position:state.marketPosition || '',limit:'60'});
-      const payload = await api('/api/market/players?' + params.toString());
-      shell(renderTransfers(payload), 'Скаутинг');
-      document.getElementById('market-search-form')?.addEventListener('submit', event => {
-        event.preventDefault();
-        state.marketSearch = document.getElementById('market-query')?.value || '';
-        state.marketPosition = document.getElementById('market-position')?.value || '';
-        renderCurrent();
-      });
+      if (!state.marketOptions) state.marketOptions = await api('/api/market/options');
+      let payload = {items:[],total:0};
+      if (state.marketSubmitted) {
+        const f=state.marketFilters;
+        const params=new URLSearchParams({
+          q:f.name||'',nationality:f.nationality||'',club:f.club||'',league:f.league||'',position:f.position||'',
+          age_min:String(f.ageMin),age_max:String(f.ageMax),value_min:String(f.valueMin),value_max:String(f.valueMax),
+          overall_min:String(f.overallMin),overall_max:String(f.overallMax),
+          potential_min:String(f.potentialMin),potential_max:String(f.potentialMax)
+        });
+        payload=await api('/api/market/players?'+params.toString());
+        state.marketResults=payload;
+      }
+      shell(renderTransfers(payload),'Скаутинг');
+      setupMarketScouting();
+    } else if (tab === 'market-transfers') {
+      const payload=await api('/api/market/transfers');
+      shell(renderMarketTransfers(payload),'Трансферы');
+      document.querySelectorAll('[data-market-player]').forEach(row=>row.addEventListener('click',()=>showMarketPlayerDetails(row.dataset.marketPlayer)));
+    } else if (tab === 'news') {
+      const payload=await api('/api/news?limit=30');
+      shell(renderNews(payload),'Новости СМИ');
+    } else if (tab === 'watchlist') {
+      const payload=await api('/api/market/watchlist');
+      shell(renderWatchlist(payload),'Список отслеживания');
+      document.querySelectorAll('[data-market-player]').forEach(row=>row.addEventListener('click',()=>showMarketPlayerDetails(row.dataset.marketPlayer)));
     } else if (tab === 'office') {
       const data = await loadTabData('home', () => api('/api/dashboard'));
       state.save = data.save;

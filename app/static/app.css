@@ -1456,3 +1456,106 @@ body {
 .auth-hero:after { content:'SM27'; }
 .office-reset-button { display:inline-flex; align-items:center; gap:9px; white-space:nowrap; }
 .office-reset-button .nav-ico { width:auto; font-size:14px; }
+
+
+/* Scouting search, transfer hub, watchlist and career press feed */
+.crest-fallback[hidden], .tournament-mark span[hidden] { display:none !important; }
+.market-filter-form { display:grid; gap:18px; margin:4px 0 24px; }
+.market-filter-top { display:grid; grid-template-columns:repeat(4,minmax(150px,1fr)); gap:12px; align-items:start; }
+.market-field,.market-combo label { display:grid; gap:7px; color:#8199b7; font-size:8px; font-weight:900; letter-spacing:.12em; }
+.market-field .search-input,.market-combo .search-input,.market-field .select-input { min-height:42px; background:#0b1727; border-color:rgba(177,205,237,.16); border-radius:6px; }
+.market-field-hint { color:#7186a4; font-size:8px; line-height:1.4; letter-spacing:0; font-weight:500; }
+.market-combo { position:relative; min-width:0; }
+.market-combo-menu { position:absolute; z-index:40; top:calc(100% + 5px); left:0; right:0; max-height:290px; overflow:auto; padding:5px; background:#0b1728; border:1px solid rgba(177,205,237,.22); border-radius:8px; box-shadow:0 18px 35px rgba(0,0,0,.42); }
+.market-combo-menu[hidden] { display:none; }
+.market-combo-option { display:flex; align-items:center; gap:9px; width:100%; min-height:36px; border:0; padding:5px 7px; border-radius:5px; color:#e7f0ff; background:transparent; text-align:left; font-size:10px; }
+.market-combo-option:hover { background:rgba(99,227,210,.10); }
+.market-combo-option .crest { width:24px; height:24px; flex-basis:24px; border-radius:4px; background:transparent; }
+.market-combo-option .crest img { padding:1px; background:transparent; }
+.market-combo-option .national-flag,.market-combo-option .player-flag { width:20px; height:15px; object-fit:cover; border-radius:2px; }
+.market-combo-empty { padding:12px; color:#91a7c3; font-size:9px; }
+.market-range-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.market-range { min-width:0; padding:12px; border:1px solid rgba(177,205,237,.12); border-radius:7px; background:rgba(255,255,255,.025); }
+.market-range-head { display:flex; flex-wrap:wrap; justify-content:space-between; gap:7px; margin-bottom:10px; }
+.market-range-head b { color:#aabbd2; font-size:8px; letter-spacing:.11em; }
+.market-range-head span { color:#eaf4ff; font-size:9px; font-weight:800; }
+.market-range-inputs { display:grid; gap:5px; }
+.market-range-inputs label { display:grid; grid-template-columns:23px 1fr; align-items:center; gap:6px; }
+.market-range-inputs small { color:#7186a4; font-size:8px; }
+.market-range-inputs input { width:100%; min-width:0; accent-color:#65e1db; }
+.market-filter-actions { display:flex; justify-content:space-between; gap:10px; align-items:center; }
+.market-filter-actions .btn-primary { min-height:40px; padding:0 25px; }
+.market-results-wrap { min-height:120px; }
+.market-awaiting { display:grid; justify-items:center; gap:8px; padding:36px 18px; border:1px dashed rgba(177,205,237,.17); border-radius:8px; color:#8da4c0; text-align:center; }
+.market-awaiting b { color:#e6f0ff; font-size:13px; }
+.market-awaiting small { max-width:500px; font-size:10px; line-height:1.55; }
+.market-search-mark { display:grid; place-items:center; width:38px; height:38px; margin-bottom:3px; border-radius:50%; background:rgba(99,227,210,.10); color:#8cf0e7; font-size:24px; }
+.market-results-meta { margin:5px 0 12px; }
+.market-table tbody tr.market-player-row { cursor:pointer; }
+.market-table tbody tr.market-player-row:hover { background:rgba(99,227,210,.065); }
+.market-player-name-cell { display:flex; align-items:center; gap:9px; min-width:155px; }
+.market-player-name-cell .player-flag,.market-player-name-cell .national-flag { width:23px; height:17px; flex:0 0 23px; object-fit:cover; border-radius:2px; }
+.market-player-name-cell > span { min-width:0; }
+.market-table .team-cell { min-width:140px; }
+.market-table .team-cell .crest { background:transparent; border-color:rgba(177,205,237,.12); }
+.market-table .team-cell .crest img { background:transparent; padding:1px; }
+.market-league-cell { display:flex; align-items:center; gap:8px; min-width:130px; }
+.market-league-cell .tournament-mark { width:25px; height:25px; flex:0 0 25px; }
+.market-league-cell .tournament-mark img { padding:1px; background:transparent; }
+.market-player-modal { max-height:calc(100vh - 34px); overflow:auto; width:min(940px,100%); }
+.market-player-clubline { display:flex; align-items:center; gap:11px; margin:0 0 16px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:rgba(255,255,255,.025); }
+.market-player-clubline > span:last-child { display:grid; gap:5px; }
+.market-player-clubline b { color:#eef5ff; font-size:11px; }
+.market-player-clubline small { display:flex; align-items:center; gap:6px; color:#879db9; font-size:9px; }
+.market-player-clubline .tournament-mark { width:18px; height:18px; }
+.market-subhead { margin:18px 0 10px; }
+.market-detail-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.market-detail-grid .player-metric { min-width:0; }
+.market-status-list { display:grid; gap:8px; margin:12px 0; }
+.market-status { display:grid; gap:5px; padding:11px 12px; border-radius:7px; border:1px solid rgba(255,192,109,.22); background:rgba(255,192,109,.055); }
+.market-status b { font-size:10px; color:#ffdda0; }
+.market-status span { font-size:9px; color:#bdc9d8; }
+.market-status.suspension-status { border-color:rgba(255,125,147,.2); background:rgba(255,125,147,.05); }
+.market-status.suspension-status b { color:#ffa1b0; }
+.market-profile-note { margin:10px 0; padding:10px 12px; border:1px solid rgba(177,205,237,.11); border-radius:7px; background:rgba(255,255,255,.025); color:#95a9c2; font-size:9px; line-height:1.55; }
+.market-report-ready { color:#8ef0d2; border-color:rgba(99,227,210,.22); }
+.market-muted { color:#8299b6; font-size:9px; }
+.interested-clubs { display:flex; flex-wrap:wrap; gap:9px; min-height:30px; }
+.interested-club { display:flex; align-items:center; gap:8px; padding:7px 9px; border:1px solid var(--line); border-radius:7px; background:rgba(255,255,255,.025); }
+.interested-club .crest { width:25px; height:25px; flex-basis:25px; border-radius:4px; background:transparent; }
+.interested-club .crest img { padding:1px; background:transparent; }
+.interested-club span { display:grid; gap:3px; }
+.interested-club b { font-size:9px; }
+.interested-club small { color:#8299b6; font-size:8px; text-transform:capitalize; }
+.market-agent-panel { margin-top:17px; padding:13px; border:1px solid var(--line); border-radius:8px; background:rgba(255,255,255,.02); }
+.market-agent-panel .panel-head { margin-bottom:8px; }
+.market-attributes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 18px; margin-top:12px; }
+.market-attribute { display:grid; grid-template-columns:1fr 26px; gap:5px 10px; align-items:center; color:#b5c5d9; font-size:9px; }
+.market-attribute b { color:#eaf4ff; text-align:right; }
+.market-attribute i { grid-column:1 / -1; display:block; height:4px; overflow:hidden; border-radius:4px; background:rgba(255,255,255,.08); }
+.market-attribute em { display:block; height:100%; border-radius:4px; background:linear-gradient(90deg,#58dfd0,#9fb6ff); }
+.market-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:17px; }
+.market-actions button { min-height:39px; flex:1 1 190px; }
+.market-actions button:disabled { opacity:.48; }
+.news-feed { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.news-card { min-width:0; padding:17px; border:1px solid rgba(177,205,237,.12); border-radius:9px; background:linear-gradient(145deg,rgba(18,31,50,.98),rgba(12,23,39,.98)); }
+.news-card-meta { display:flex; justify-content:space-between; gap:10px; margin-bottom:13px; color:#7f9ab9; font-size:8px; font-weight:900; letter-spacing:.10em; }
+.news-card-meta time { color:#8299b6; font-weight:500; letter-spacing:0; }
+.news-card-heading { display:flex; align-items:center; gap:10px; }
+.news-card-heading h3 { margin:0; color:#edf5ff; font:800 13px/1.45 Manrope; }
+.news-card-heading .crest { width:30px; height:30px; flex:0 0 30px; }
+.news-card p { margin:11px 0 0; color:#9aadc6; font-size:10px; line-height:1.6; }
+@media (max-width:1100px) {
+  .market-filter-top { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .market-range-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width:600px) {
+  .market-filter-top,.market-range-grid,.market-detail-grid,.news-feed { grid-template-columns:1fr; }
+  .market-filter-actions { align-items:stretch; flex-direction:column-reverse; }
+  .market-filter-actions button { width:100%; }
+  .market-player-modal { max-height:calc(100vh - 14px); padding:19px 13px; }
+  .market-player-modal .player-modal-head { grid-template-columns:55px minmax(0,1fr); gap:10px; }
+  .market-player-modal .player-modal-ratings { grid-column:1 / -1; }
+  .market-actions { display:grid; grid-template-columns:1fr; }
+  .market-attributes { grid-template-columns:1fr; }
+}

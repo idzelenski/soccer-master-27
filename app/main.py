@@ -1198,55 +1198,507 @@ def catalog_clubs(
     return {"items": serialise([dict(row) for row in rows]), "total": total, "limit": limit, "offset": offset}
 
 
+
+@app.get("/api/market/options")
+def market_options(
+    conn: Connection = Depends(db_dep),
+    manager: dict = Depends(manager_dep),
+) -> dict:
+    """Small, reusable option catalogue for the scouting filter comboboxes."""
+    require_save(conn, str(manager["id"]))
+    nationality_rows = conn.execute(
+        """SELECT DISTINCT nationality
+           FROM world_player_catalog
+           WHERE nullif(trim(nationality),'') IS NOT NULL
+           ORDER BY nationality"""
+    ).fetchall()
+    club_rows = conn.execute(
+        """SELECT source_id AS value,club_name AS label,country,logo_url
+           FROM sm27_club_pool
+           ORDER BY lower(club_name),club_name"""
+    ).fetchall()
+    league_rows = conn.execute(
+        """SELECT c.league_code AS value,c.league_name AS label,
+                  min(c.country) AS country,max(t.logo_url) AS logo_url,
+                  count(*)::int AS clubs
+           FROM sm27_club_pool c
+           LEFT JOIN tournaments t ON lower(t.name)=lower(c.league_name)
+           GROUP BY c.league_code,c.league_name
+           ORDER BY lower(c.league_name),c.league_name"""
+    ).fetchall()
+    nationalities = [
+        {"value": row["nationality"], "label": row["nationality"],
+         "flag": flag_for_nationality(row["nationality"])}
+        for row in nationality_rows
+    ]
+    return {
+        "nationalities": nationalities,
+        "clubs": serialise([dict(row) for row in club_rows]),
+        "leagues": serialise([dict(row) for row in league_rows]),
+    }
+
+
 @app.get("/api/market/players")
 def market_players(
     q: str = "",
-    position: str | None = None,
-    league: str | None = None,
-    limit: int = 60,
-    offset: int = 0,
+    nationality: str = "",
+    club: str = "",
+    league: str = "",
+    position: str = "",
+    age_min: int = 16,
+    age_max: int = 50,
+    value_min: int = 0,
+    value_max: int = 1_000_000_000,
+    overall_min: int = 40,
+    overall_max: int = 99,
+    potential_min: int = 40,
+    potential_max: int = 99,
+    manager: dict = Depends(manager_dep),
     conn: Connection = Depends(db_dep),
 ) -> dict:
-    """Read-only global scouting search backed by the immutable player catalog."""
-    limit = max(1, min(int(limit or 60), 80))
-    offset = max(0, int(offset or 0))
+    """Return no more than 20 best-rated players that satisfy the applied filter."""
+    save = require_save(conn, str(manager["id"]))
+    age_min, age_max = sorted((max(16, min(50, age_min)), max(16, min(50, age_max))))
+    value_min, value_max = sorted((max(0, min(1_000_000_000, value_min)), max(0, min(1_000_000_000, value_max))))
+    overall_min, overall_max = sorted((max(40, min(99, overall_min)), max(40, min(99, overall_max))))
+    potential_min, potential_max = sorted((max(40, min(99, potential_min)), max(40, min(99, potential_max))))
     clauses = ["b.baseline_overall IS NOT NULL"]
     params: list[Any] = []
     if q.strip():
-        term = f"%{q.strip()}%"
-        clauses.append("(w.name ILIKE %s OR coalesce(w.nationality,'') ILIKE %s OR coalesce(c.club_name,'') ILIKE %s)")
-        params.extend([term, term, term])
-    if position and position.strip().upper() in POSITION_CODES:
-        clauses.append("coalesce(b.baseline_position,w.position)=%s")
-        params.append(position.strip().upper())
-    if league and league.strip():
-        clauses.append("c.league_code=%s")
-        params.append(league.strip())
+        clauses.append("w.name ILIKE %s")
+        params.append(f"%{q.strip()}%")
+    if nationality.strip():
+        clauses.append("w.nationality ILIKE %s")
+        params.append(f"%{nationality.strip()}%")
+    if club.strip():
+        clauses.append("(w.club_source_id=%s OR c.club_name ILIKE %s)")
+        params.extend([club.strip(), f"%{club.strip()}%"])
+    if league.strip():
+        clauses.append("(c.league_code=%s OR c.league_name ILIKE %s)")
+        params.extend([league.strip(), f"%{league.strip()}%"])
+    position_code = position.strip().upper()
+    if position_code in POSITION_CODES:
+        clauses.append(
+            """(
+                coalesce(cp.position,b.baseline_position,w.position)=%s
+                OR %s=ANY(coalesce(fc.alternate_positions,ARRAY[]::text[]))
+                OR %s=ANY(coalesce(cp.secondary_positions,ARRAY[]::text[]))
+            )"""
+        )
+        params.extend([position_code, position_code, position_code])
+    clauses.extend([
+        "coalesce(cp.age,b.baseline_age,24) BETWEEN %s AND %s",
+        "coalesce(cp.market_value,b.baseline_market_value,w.market_value_eur,0) BETWEEN %s AND %s",
+        "coalesce(cp.overall,b.baseline_overall) BETWEEN %s AND %s",
+        "coalesce(cp.potential,b.baseline_potential,b.baseline_overall) BETWEEN %s AND %s",
+    ])
+    params.extend([
+        age_min, age_max, value_min, value_max,
+        overall_min, overall_max, potential_min, potential_max,
+    ])
     where = " AND ".join(clauses)
     joins = """FROM world_player_catalog w
-               LEFT JOIN sm27_player_baseline_catalog b ON b.source_id=w.source_id
-               LEFT JOIN sm27_club_pool c ON c.source_id=w.club_source_id"""
+               JOIN sm27_player_baseline_catalog b ON b.source_id=w.source_id
+               LEFT JOIN sm27_club_pool c ON c.source_id=w.club_source_id
+               LEFT JOIN fc27_player_catalog fc ON fc.ea_player_id=b.fc27_player_id
+               LEFT JOIN players cp ON cp.game_state_id=%s AND cp.external_id=w.source_id"""
     rows = conn.execute(
         f"""SELECT w.source_id,w.name,w.nationality,
-                   coalesce(b.baseline_position,w.position) AS position,
-                   coalesce(b.baseline_age,24)::int AS age,
-                   b.baseline_overall AS overall,
-                   coalesce(b.baseline_potential,b.baseline_overall) AS potential,
-                   coalesce(b.baseline_market_value,w.market_value_eur,0)::bigint AS market_value,
-                   coalesce(b.baseline_market_value_source,
+                   coalesce(cp.position,b.baseline_position,w.position) AS position,
+                   coalesce(fc.alternate_positions,ARRAY[]::text[]) AS ea_secondary_positions,
+                   coalesce(cp.secondary_positions,ARRAY[]::text[]) AS career_secondary_positions,
+                   coalesce(cp.age,b.baseline_age,24)::int AS age,
+                   coalesce(cp.overall,b.baseline_overall)::int AS overall,
+                   coalesce(cp.potential,b.baseline_potential,b.baseline_overall)::int AS potential,
+                   coalesce(cp.market_value,b.baseline_market_value,w.market_value_eur,0)::bigint AS market_value,
+                   coalesce(cp.market_value_source,b.baseline_market_value_source,
                             CASE WHEN coalesce(w.market_value_eur,0)>0 THEN 'Transfermarkt' ELSE 'SM27 estimate' END) AS market_value_source,
-                   c.club_name,c.country,c.league_name,c.league_code,c.logo_url
+                   w.club_source_id,c.club_name,c.country,c.league_name,c.league_code,c.logo_url,
+                   t.logo_url AS league_logo_url
             {joins}
+            LEFT JOIN tournaments t ON lower(t.name)=lower(c.league_name)
             WHERE {where}
-            ORDER BY b.baseline_overall DESC,w.name
-            LIMIT %s OFFSET %s""",
-        (*params, limit, offset),
+            ORDER BY coalesce(cp.overall,b.baseline_overall) DESC,w.name
+            LIMIT 20""",
+        (save["id"], *params),
     ).fetchall()
     total = conn.execute(
-        f"SELECT count(*) AS n {joins} WHERE {where}",
-        params,
+        f"SELECT count(*) AS n {joins} LEFT JOIN tournaments t ON lower(t.name)=lower(c.league_name) WHERE {where}",
+        (save["id"], *params),
     ).fetchone()["n"]
-    return {"items": serialise([dict(row) for row in rows]), "total": int(total), "limit": limit, "offset": offset}
+    items = []
+    for row in rows:
+        player = dict(row)
+        player["secondary_positions"] = sorted(set(
+            list(player.pop("ea_secondary_positions") or [])
+            + list(player.pop("career_secondary_positions") or [])
+        ) - {player["position"]})
+        player["nationality_flag"] = flag_for_nationality(player.get("nationality"))
+        items.append(player)
+    return {"items": serialise(items), "total": int(total), "limit": 20}
+
+
+def _market_player_exists(conn: Connection, source_id: str) -> dict:
+    row = conn.execute(
+        """SELECT w.source_id,w.name
+           FROM world_player_catalog w
+           JOIN sm27_player_baseline_catalog b ON b.source_id=w.source_id
+           WHERE w.source_id=%s""",
+        (source_id,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Игрок не найден в глобальном каталоге")
+    return dict(row)
+
+
+@app.get("/api/market/players/{source_id}")
+def market_player_details(
+    source_id: str,
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    save = require_save(conn, str(manager["id"]))
+    player = conn.execute(
+        """SELECT w.source_id,w.name,w.nationality,
+                  coalesce(cp.position,b.baseline_position,w.position) AS position,
+                  coalesce(fc.alternate_positions,ARRAY[]::text[]) AS ea_secondary_positions,
+                  coalesce(cp.secondary_positions,ARRAY[]::text[]) AS career_secondary_positions,
+                  coalesce(cp.age,b.baseline_age,24)::int AS age,
+                  coalesce(cp.overall,b.baseline_overall)::int AS overall,
+                  coalesce(cp.potential,b.baseline_potential,b.baseline_overall)::int AS potential,
+                  coalesce(cp.market_value,b.baseline_market_value,w.market_value_eur,0)::bigint AS market_value,
+                  coalesce(cp.market_value_source,b.baseline_market_value_source,'SM27 estimate') AS market_value_source,
+                  coalesce(cp.weekly_wage,b.baseline_weekly_wage) AS weekly_wage,
+                  coalesce(cp.contract_end,b.baseline_contract_end) AS contract_end,
+                  c.club_name,c.logo_url,c.league_name,c.league_code,t.logo_url AS league_logo_url,
+                  cp.id AS career_player_id,cp.form,cp.morale,cp.sharpness,cp.fatigue,
+                  cp.injury_type,cp.injury_until,cp.suspension_matches,
+                  cp.suspension_reason,cp.suspension_return_date,
+                  fc.attributes AS ea_attributes,b.baseline_attributes
+           FROM world_player_catalog w
+           JOIN sm27_player_baseline_catalog b ON b.source_id=w.source_id
+           LEFT JOIN sm27_club_pool c ON c.source_id=w.club_source_id
+           LEFT JOIN tournaments t ON lower(t.name)=lower(c.league_name)
+           LEFT JOIN fc27_player_catalog fc ON fc.ea_player_id=b.fc27_player_id
+           LEFT JOIN players cp ON cp.game_state_id=%s AND cp.external_id=w.source_id
+           WHERE w.source_id=%s""",
+        (save["id"], source_id),
+    ).fetchone()
+    if not player:
+        raise HTTPException(status_code=404, detail="Игрок не найден в глобальном каталоге")
+    result = dict(player)
+    result["nationality_flag"] = flag_for_nationality(result.get("nationality"))
+    result["secondary_positions"] = sorted(set(
+        list(result.pop("ea_secondary_positions") or [])
+        + list(result.pop("career_secondary_positions") or [])
+    ) - {result["position"]})
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    injury_until = result.get("injury_until")
+    if isinstance(injury_until, datetime):
+        injury_until = injury_until.date()
+    injury = INJURY_BY_KEY.get(result.get("injury_type"))
+    result["injury_name"] = injury["name"] if injury else result.get("injury_type")
+    result["injury_days_remaining"] = max(0, (injury_until - game_date).days) if injury_until and game_date else 0
+    suspension_return = result.get("suspension_return_date")
+    if isinstance(suspension_return, datetime):
+        suspension_return = suspension_return.date()
+    result["suspension_days_remaining"] = max(0, (suspension_return - game_date).days) if suspension_return and game_date else None
+    result["has_career_data"] = result.get("career_player_id") is not None
+    result["game_date"] = game_date
+    action = conn.execute(
+        """SELECT interest_declared_on,negotiation_stage,negotiation_status
+           FROM sm27_market_actions WHERE game_state_id=%s AND player_source_id=%s""",
+        (save["id"], source_id),
+    ).fetchone()
+    if action:
+        result.update(dict(action))
+    else:
+        result.update({"interest_declared_on": None, "negotiation_stage": "none", "negotiation_status": "none"})
+    result["watchlisted"] = bool(conn.execute(
+        """SELECT 1 FROM sm27_transfer_watchlist
+           WHERE game_state_id=%s AND player_source_id=%s""",
+        (save["id"], source_id),
+    ).fetchone())
+    agent_rows = conn.execute(
+        """SELECT id,sent_on,returns_on
+           FROM sm27_scouting_agents
+           WHERE game_state_id=%s AND player_source_id=%s
+           ORDER BY sent_on DESC,created_at DESC LIMIT 5""",
+        (save["id"], source_id),
+    ).fetchall()
+    active_agents = conn.execute(
+        """SELECT count(*) AS n FROM sm27_scouting_agents
+           WHERE game_state_id=%s AND returns_on>%s""",
+        (save["id"], game_date),
+    ).fetchone()["n"]
+    result["active_agent_count"] = int(active_agents)
+    latest_agent = dict(agent_rows[0]) if agent_rows else None
+    result["agent"] = latest_agent
+    result["agent_report_ready"] = bool(latest_agent and latest_agent["returns_on"] <= game_date)
+    result["report_attributes"] = (
+        result.get("ea_attributes") or result.get("baseline_attributes")
+        if result["agent_report_ready"] else None
+    )
+    result.pop("ea_attributes", None)
+    result.pop("baseline_attributes", None)
+    interested_clubs = []
+    if result.get("career_player_id"):
+        interested_clubs = conn.execute(
+            """SELECT DISTINCT c.id,c.name,c.logo_url,o.status
+               FROM transfer_offers o
+               JOIN clubs c ON c.id=o.buying_club_id
+               WHERE o.game_state_id=%s AND o.player_id=%s
+                 AND o.status IN ('pending','accepted','negotiating')
+               ORDER BY c.name""",
+            (save["id"], result["career_player_id"]),
+        ).fetchall()
+    result["interested_clubs"] = serialise([dict(row) for row in interested_clubs])
+    return serialise(result)
+
+
+@app.post("/api/market/players/{source_id}/watchlist")
+def add_market_watchlist(
+    source_id: str,
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    save = require_save(conn, str(manager["id"]))
+    _market_player_exists(conn, source_id)
+    conn.execute(
+        """INSERT INTO sm27_transfer_watchlist (game_state_id,player_source_id)
+           VALUES (%s,%s) ON CONFLICT (game_state_id,player_source_id) DO NOTHING""",
+        (save["id"], source_id),
+    )
+    return {"ok": True, "watchlisted": True}
+
+
+@app.delete("/api/market/players/{source_id}/watchlist")
+def remove_market_watchlist(
+    source_id: str,
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    save = require_save(conn, str(manager["id"]))
+    conn.execute(
+        "DELETE FROM sm27_transfer_watchlist WHERE game_state_id=%s AND player_source_id=%s",
+        (save["id"], source_id),
+    )
+    return {"ok": True, "watchlisted": False}
+
+
+@app.post("/api/market/players/{source_id}/agent")
+def send_market_scouting_agent(
+    source_id: str,
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    save = require_save(conn, str(manager["id"]))
+    _market_player_exists(conn, source_id)
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    conn.execute("SELECT id FROM game_states WHERE id=%s FOR UPDATE", (save["id"],)).fetchone()
+    pending = conn.execute(
+        """SELECT id,returns_on FROM sm27_scouting_agents
+           WHERE game_state_id=%s AND player_source_id=%s AND returns_on>%s
+           ORDER BY returns_on DESC LIMIT 1""",
+        (save["id"], source_id, game_date),
+    ).fetchone()
+    if pending:
+        raise HTTPException(status_code=409, detail="Агент уже изучает этого игрока")
+    active = conn.execute(
+        """SELECT count(*) AS n FROM sm27_scouting_agents
+           WHERE game_state_id=%s AND returns_on>%s""",
+        (save["id"], game_date),
+    ).fetchone()["n"]
+    if int(active) >= 5:
+        raise HTTPException(status_code=409, detail="Одновременно можно отправить не более пяти агентов")
+    days = random.randint(2, 7)
+    returns_on = game_date + timedelta(days=days)
+    conn.execute(
+        """INSERT INTO sm27_scouting_agents (game_state_id,player_source_id,sent_on,returns_on)
+           VALUES (%s,%s,%s,%s)""",
+        (save["id"], source_id, game_date, returns_on),
+    )
+    return {"ok": True, "days": days, "returns_on": returns_on, "active_agents": int(active) + 1}
+
+
+@app.post("/api/market/players/{source_id}/interest")
+def declare_market_interest(
+    source_id: str,
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    save = require_save(conn, str(manager["id"]))
+    player = _market_player_exists(conn, source_id)
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    conn.execute(
+        """INSERT INTO sm27_market_actions (game_state_id,player_source_id,interest_declared_on)
+           VALUES (%s,%s,%s)
+           ON CONFLICT (game_state_id,player_source_id)
+           DO UPDATE SET interest_declared_on=coalesce(sm27_market_actions.interest_declared_on,EXCLUDED.interest_declared_on),
+                         updated_at=now()""",
+        (save["id"], source_id, game_date),
+    )
+    conn.execute(
+        """INSERT INTO sm27_news_items (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+           VALUES (%s,%s,'club',%s,%s,%s,%s)
+           ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+        (
+            save["id"], "interest:" + source_id,
+            "Клуб проявил интерес к " + player["name"],
+            "В СМИ опубликовано сообщение об интересе клуба к футболисту. Переговоры и переход не подтверждены.",
+            game_date, source_id,
+        ),
+    )
+    return {"ok": True, "interest_declared_on": game_date}
+
+
+@app.post("/api/market/players/{source_id}/negotiations")
+def start_market_negotiations(
+    source_id: str,
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    save = require_save(conn, str(manager["id"]))
+    _market_player_exists(conn, source_id)
+    conn.execute(
+        """INSERT INTO sm27_market_actions
+               (game_state_id,player_source_id,negotiation_stage,negotiation_status)
+           VALUES (%s,%s,'club','contact_requested')
+           ON CONFLICT (game_state_id,player_source_id)
+           DO UPDATE SET negotiation_stage=CASE
+                             WHEN sm27_market_actions.negotiation_stage='none' THEN 'club'
+                             ELSE sm27_market_actions.negotiation_stage END,
+                         negotiation_status=CASE
+                             WHEN sm27_market_actions.negotiation_stage='none' THEN 'contact_requested'
+                             ELSE sm27_market_actions.negotiation_status END,
+                         updated_at=now()""",
+        (save["id"], source_id),
+    )
+    return {"ok": True, "stage": "club", "status": "contact_requested",
+            "message": "Контакт с клубом зафиксирован. Полные переговоры будут добавлены следующим этапом."}
+
+
+@app.get("/api/market/watchlist")
+def market_watchlist(
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> list:
+    save = require_save(conn, str(manager["id"]))
+    rows = conn.execute(
+        """SELECT w.source_id,w.name,w.nationality,
+                  coalesce(cp.position,b.baseline_position,w.position) AS position,
+                  coalesce(cp.age,b.baseline_age,24)::int AS age,
+                  coalesce(cp.overall,b.baseline_overall)::int AS overall,
+                  coalesce(cp.potential,b.baseline_potential,b.baseline_overall)::int AS potential,
+                  coalesce(cp.market_value,b.baseline_market_value,w.market_value_eur,0)::bigint AS market_value,
+                  cp.contract_end,c.club_name,c.logo_url,
+                  c.league_name,t.logo_url AS league_logo_url,
+                  sw.created_at
+           FROM sm27_transfer_watchlist sw
+           JOIN world_player_catalog w ON w.source_id=sw.player_source_id
+           JOIN sm27_player_baseline_catalog b ON b.source_id=w.source_id
+           LEFT JOIN sm27_club_pool c ON c.source_id=w.club_source_id
+           LEFT JOIN tournaments t ON lower(t.name)=lower(c.league_name)
+           LEFT JOIN players cp ON cp.game_state_id=sw.game_state_id AND cp.external_id=w.source_id
+           WHERE sw.game_state_id=%s
+           ORDER BY sw.created_at DESC,w.name""",
+        (save["id"],),
+    ).fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["nationality_flag"] = flag_for_nationality(item.get("nationality"))
+        result.append(item)
+    return serialise(result)
+
+
+@app.get("/api/market/transfers")
+def market_transfer_history(
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    save = require_save(conn, str(manager["id"]))
+    # Only genuinely completed deals belong in the transfer history. Current
+    # transfer_offers statuses do not yet include "completed".
+    rows = conn.execute(
+        """SELECT p.external_id AS source_id,p.name,p.nationality,p.overall,p.contract_end,
+                  o.offer_amount AS transfer_fee,
+                  seller.name AS from_club,seller.logo_url AS from_logo,
+                  buyer.name AS to_club,buyer.logo_url AS to_logo,
+                  o.offered_at AS transferred_at
+           FROM transfer_offers o
+           JOIN players p ON p.id=o.player_id
+           LEFT JOIN clubs seller ON seller.id=o.selling_club_id
+           LEFT JOIN clubs buyer ON buyer.id=o.buying_club_id
+           WHERE o.game_state_id=%s AND o.status='completed'
+           ORDER BY o.offered_at DESC,o.offer_amount DESC LIMIT 50""",
+        (save["id"],),
+    ).fetchall()
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["nationality_flag"] = flag_for_nationality(item.get("nationality"))
+        items.append(item)
+    return {"items": serialise(items), "total": len(items)}
+
+
+@app.get("/api/news")
+def market_news(
+    limit: int = 30,
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> list:
+    save = require_save(conn, str(manager["id"]))
+    limit = max(1, min(int(limit or 30), 50))
+    press_rows = conn.execute(
+        """SELECT n.category,n.headline,n.body,n.occurred_on AS news_date,
+                  n.player_source_id,w.name AS player_name
+           FROM sm27_news_items n
+           LEFT JOIN world_player_catalog w ON w.source_id=n.player_source_id
+           WHERE n.game_state_id=%s
+           ORDER BY n.occurred_on DESC,n.created_at DESC LIMIT %s""",
+        (save["id"], limit),
+    ).fetchall()
+    fixture_rows = conn.execute(
+        """SELECT f.id,f.match_date::date AS news_date,f.stage,f.home_score,f.away_score,
+                  h.name AS home_name,h.logo_url AS home_logo,
+                  a.name AS away_name,a.logo_url AS away_logo,
+                  t.name AS tournament_name,t.logo_url AS tournament_logo,
+                  (f.home_club_id=%s OR f.away_club_id=%s) AS is_managed_club
+           FROM fixtures f
+           JOIN clubs h ON h.id=f.home_club_id
+           JOIN clubs a ON a.id=f.away_club_id
+           LEFT JOIN tournaments t ON t.id=f.tournament_id
+           WHERE f.game_state_id=%s AND f.status='completed'
+           ORDER BY f.match_date DESC LIMIT %s""",
+        (save["managed_club_id"],save["managed_club_id"],save["id"],limit),
+    ).fetchall()
+    news = [dict(row) for row in press_rows]
+    for match in fixture_rows:
+        row = dict(match)
+        home_score = int(row["home_score"] or 0)
+        away_score = int(row["away_score"] or 0)
+        total_goals = home_score + away_score
+        stage = (row.get("stage") or "").casefold()
+        row["category"] = "club" if row.get("is_managed_club") else "tournament" if "final" in stage else "world"
+        if home_score == away_score:
+            outcome = "Ничья"
+        elif home_score > away_score:
+            outcome = row["home_name"] + " одержал победу"
+        else:
+            outcome = row["away_name"] + " одержал победу"
+        if "final" in stage:
+            row["headline"] = "Финал: " + row["home_name"] + " — " + row["away_name"] + " " + str(home_score) + ":" + str(away_score)
+        elif row.get("is_managed_club"):
+            row["headline"] = outcome + " — " + str(home_score) + ":" + str(away_score)
+        elif total_goals >= 5:
+            row["headline"] = "Результативный матч: " + row["home_name"] + " " + str(home_score) + ":" + str(away_score) + " " + row["away_name"]
+        else:
+            row["headline"] = (row.get("tournament_name") or "Футбол") + ": " + row["home_name"] + " " + str(home_score) + ":" + str(away_score) + " " + row["away_name"]
+        row["body"] = (row.get("tournament_name") or "Турнир") + ". Результат смоделирован в текущей карьере Soccer Master 27."
+        news.append(row)
+    news.sort(key=lambda item: item.get("news_date") or date.min, reverse=True)
+    return serialise(news[:limit])
 
 
 @app.post("/api/saves")
