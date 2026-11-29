@@ -1231,10 +1231,17 @@ def market_options(
          "flag": flag_for_nationality(row["nationality"])}
         for row in nationality_rows
     ]
+    leagues = []
+    for row in league_rows:
+        league = dict(row)
+        league["logo_url"] = league.get("logo_url") or tournament_logo_url(
+            league.get("label"), league.get("country")
+        )
+        leagues.append(league)
     return {
         "nationalities": nationalities,
         "clubs": serialise([dict(row) for row in club_rows]),
-        "leagues": serialise([dict(row) for row in league_rows]),
+        "leagues": serialise(leagues),
     }
 
 
@@ -1334,6 +1341,9 @@ def market_players(
             + list(player.pop("career_secondary_positions") or [])
         ) - {player["position"]})
         player["nationality_flag"] = flag_for_nationality(player.get("nationality"))
+        player["league_logo_url"] = player.get("league_logo_url") or tournament_logo_url(
+            player.get("league_name"), player.get("country")
+        )
         items.append(player)
     return {"items": serialise(items), "total": int(total), "limit": 20}
 
@@ -1388,6 +1398,9 @@ def market_player_details(
         raise HTTPException(status_code=404, detail="Игрок не найден в глобальном каталоге")
     result = dict(player)
     result["nationality_flag"] = flag_for_nationality(result.get("nationality"))
+    result["league_logo_url"] = result.get("league_logo_url") or tournament_logo_url(
+        result.get("league_name"), result.get("country")
+    )
     result["secondary_positions"] = sorted(set(
         list(result.pop("ea_secondary_positions") or [])
         + list(result.pop("career_secondary_positions") or [])
@@ -1591,7 +1604,7 @@ def market_watchlist(
                   coalesce(cp.overall,b.baseline_overall)::int AS overall,
                   coalesce(cp.potential,b.baseline_potential,b.baseline_overall)::int AS potential,
                   coalesce(cp.market_value,b.baseline_market_value,w.market_value_eur,0)::bigint AS market_value,
-                  cp.contract_end,c.club_name,c.logo_url,
+                  cp.contract_end,c.club_name,c.logo_url,c.country,
                   c.league_name,t.logo_url AS league_logo_url,
                   sw.created_at
            FROM sm27_transfer_watchlist sw
@@ -1608,6 +1621,9 @@ def market_watchlist(
     for row in rows:
         item = dict(row)
         item["nationality_flag"] = flag_for_nationality(item.get("nationality"))
+        item["league_logo_url"] = item.get("league_logo_url") or tournament_logo_url(
+            item.get("league_name"), item.get("country")
+        )
         result.append(item)
     return serialise(result)
 
