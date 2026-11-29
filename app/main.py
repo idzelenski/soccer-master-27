@@ -257,26 +257,29 @@ async def lifespan(_: FastAPI):
                            attempted_at=now(),finished_at=NULL,error_message=NULL"""
                 )
                 start_rpl_import = True
-            if state and state["status"] == "succeeded":
-                pending_rosters = conn.execute(
-                    """SELECT count(*) AS pending
-                       FROM sm27_club_pool p
-                       JOIN world_club_catalog c ON c.source_id=p.source_id
-                       WHERE p.league_code IS NOT NULL AND p.league_code<>'RUS-L1'
-                         AND nullif(c.raw_data->>'transfermarkt_id','') IS NOT NULL
-                         AND NOT EXISTS (
-                             SELECT 1 FROM world_player_catalog w
-                             WHERE w.club_source_id=p.source_id
-                         )
-                         AND (
-                             c.raw_data->>'sm27_missing_roster_attempted_at' IS NULL
-                             OR c.raw_data->>'sm27_missing_roster_attempted_at'
-                                < (current_date-14)::text
-                         )"""
-                ).fetchone()
-                pending_count = int(pending_rosters["pending"] or 0)
-                LOGGER.info("Found %s non-RPL clubs eligible for a Transfermarkt roster import", pending_count)
-                start_missing_roster_import = pending_count > 0
+            pending_rosters = conn.execute(
+                """SELECT count(*) AS pending
+                   FROM sm27_club_pool p
+                   JOIN world_club_catalog c ON c.source_id=p.source_id
+                   WHERE p.league_code IS NOT NULL AND p.league_code<>'RUS-L1'
+                     AND nullif(c.raw_data->>'transfermarkt_id','') IS NOT NULL
+                     AND NOT EXISTS (
+                         SELECT 1 FROM world_player_catalog w
+                         WHERE w.club_source_id=p.source_id
+                     )
+                     AND (
+                         c.raw_data->>'sm27_missing_roster_attempted_at' IS NULL
+                         OR c.raw_data->>'sm27_missing_roster_attempted_at'
+                            < (current_date-14)::text
+                     )"""
+            ).fetchone()
+            pending_count = int(pending_rosters["pending"] or 0)
+            LOGGER.info(
+                "Missing-roster startup audit: FC27 status=%s, eligible empty clubs=%s",
+                state["status"] if state else "missing",
+                pending_count,
+            )
+            start_missing_roster_import = pending_count > 0
         if start_fc27_import:
             LOGGER.info("FC 27 rating catalog is empty; starting one-time import in the app process")
             asyncio.create_task(asyncio.to_thread(_run_fc27_rating_import))
