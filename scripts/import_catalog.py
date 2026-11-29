@@ -26,6 +26,39 @@ REPOSITORY = "florentfougeres/OpenFootballBase-Data"
 SEASON_LABEL = os.getenv("SM27_DATA_SEASON", "2026/27")
 TM_CSV_URL = "https://huggingface.co/datasets/minmaxxxer/transfermarkt-player-market-values-2026-11/resolve/main/transfermarkt_player_market_values_2026_11.csv"
 
+CLUB_LOGO_OVERRIDES = {
+    # Transparent current Annecy crest; FootyLogos asks users to credit its source.
+    "Q1140695": {
+        "url": "https://assets.footylogos.com/logos/fc-annecy/fc-annecy-logo-footylogos.svg",
+        "source": "FootyLogos",
+        "source_url": "https://www.footylogos.com/logos/fc-annecy",
+        "license": "Attribution required; FootyLogos",
+        "attribution": "FootyLogos.com",
+    },
+    # Official FC Barcelona crest asset, hosted on the club's own subdomain.
+    "Q7156": {
+        "url": "https://sportstomorrow.fcbarcelona.com/wp-content/uploads/2020/05/cropped-escudo_fcb.png",
+        "source": "FC Barcelona official website",
+        "source_url": "https://sportstomorrow.fcbarcelona.com/",
+        "license": "Official club website asset; trademarked crest",
+        "attribution": "FC Barcelona",
+    },
+}
+
+
+def club_logo_data(row: dict[str, Any]) -> tuple[str | None, str, str | None, dict[str, str] | None]:
+    """Resolve reusable source artwork, then apply persistent verified club-specific overrides."""
+    license_text = str(row.get("logo_license") or "")
+    logo = row.get("logo_url") if is_reusable_license(license_text) else None
+    if not logo and row.get("logo_commons_url"):
+        logo = row.get("logo_commons_url")
+    override = CLUB_LOGO_OVERRIDES.get(str(row.get("source_id") or ""))
+    if override:
+        logo = override["url"]
+        license_text = override["license"]
+    source = override["source"] if override else ("Wikimedia Commons/Wikipedia" if logo else None)
+    return logo, license_text, source, override
+
 
 def request_for(url: str) -> urllib.request.Request:
     return urllib.request.Request(
@@ -329,10 +362,7 @@ def main() -> None:
         club_payload: list[tuple] = []
         pool_payload: list[tuple] = []
         for row in source_to_club.values():
-            lic = str(row.get("logo_license") or "")
-            logo = row.get("logo_url") if is_reusable_license(lic) else None
-            if not logo and row.get("logo_commons_url"):
-                logo = row.get("logo_commons_url")
+            logo, lic, logo_source, logo_override = club_logo_data(row)
             league_code = str(row.get("competition") or "UNK")
             league_name = str(row.get("competition_name") or row.get("league") or league_code)
             raw = {
@@ -352,6 +382,9 @@ def main() -> None:
                 "colors_hex": row.get("colors_hex"),
                 "website": row.get("website"),
                 "logo_license": lic,
+                "logo_source": logo_source,
+                "logo_source_url": logo_override.get("source_url") if logo_override else None,
+                "logo_attribution": logo_override.get("attribution") if logo_override else None,
                 "logo_commons_url": row.get("logo_commons_url"),
                 "wikipedia_en_url": row.get("wikipedia_en_url"),
                 "wikipedia_local_url": row.get("wikipedia_local_url"),
@@ -362,7 +395,7 @@ def main() -> None:
             club_payload.append((
                 row["source_id"], row.get("name_en") or row.get("name_local") or row["source_id"],
                 league_code, league_name, row.get("country"), continent_for_iso(row.get("country_iso")), logo,
-                "Wikimedia Commons/Wikipedia" if logo else None,
+                logo_source,
                 f"OpenFootballBase {tag}", row.get("wikipedia_en_url"), snapshot,
                 json.dumps(raw, default=json_default, ensure_ascii=False),
             ))
