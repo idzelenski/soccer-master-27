@@ -3,16 +3,17 @@ from datetime import date, datetime, timezone
 from app.main import player_available_for_match, player_condition_modifier
 
 
-def test_tone_and_fatigue_do_not_reduce_dynamic_overall():
-    player = {"form": 0, "morale": 70, "sharpness": 0, "fatigue": 100}
-    assert player_condition_modifier(player) == 0
+def test_dynamic_overall_responds_to_form_morale_and_match_fitness():
+    neutral = {"form": 50, "morale": 70, "sharpness": 85, "fatigue": 0}
+    assert player_condition_modifier(neutral) == 0
+    assert player_condition_modifier({**neutral, "form": 100}) > 0
+    assert player_condition_modifier({**neutral, "morale": 100}) > 0
+    assert player_condition_modifier({**neutral, "sharpness": 0, "fatigue": 100}) < 0
 
 
-def test_bad_morale_is_the_only_temporary_overall_penalty_and_is_capped():
-    assert player_condition_modifier({"morale": 50, "sharpness": 0, "fatigue": 100}) == -1
-    assert player_condition_modifier({"morale": 30}) == -2
-    assert player_condition_modifier({"morale": 0}) == -4
-    assert player_condition_modifier({"morale": 100}) == 2
+def test_dynamic_overall_is_bounded():
+    assert player_condition_modifier({"form": 100, "morale": 100, "sharpness": 100, "fatigue": 0}) <= 6
+    assert player_condition_modifier({"form": 0, "morale": 0, "sharpness": 0, "fatigue": 100}) >= -9
 
 
 def test_missing_condition_values_are_neutral():
