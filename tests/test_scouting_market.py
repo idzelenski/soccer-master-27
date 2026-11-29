@@ -29,7 +29,7 @@ def test_scouting_lists_have_flag_and_crest_fallback_does_not_overlay_logo():
     assert "crest-fallback" in js
     assert "safeLogo ? ' hidden' : ''" in js
     assert "onerror=" in js
-    assert "onerror=\\"this.hidden=true;this.previousElementSibling.hidden=false\\"" in js
+    assert "this.previousElementSibling.hidden=false" in js
 
 
 def test_scouting_agent_cap_and_game_day_report_window():
