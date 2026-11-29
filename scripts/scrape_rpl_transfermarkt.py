@@ -14,10 +14,22 @@ from urllib.request import Request, urlopen
 API = "https://tmapi.transfermarkt.technology"
 SEASON = "2026"
 CLUBS = {
+    "sm27:rus:akron": {"name": "Akron Togliatti", "id": 71985, "slug": "akron-togliatti"},
     "sm27:rus:baltika": {"name": "Baltika Kaliningrad", "id": 2741, "slug": "baltika-kaliningrad"},
     "sm27:rus:dynamo-makhachkala": {"name": "Dynamo Makhachkala", "id": 75231, "slug": "dinamo-makhachkala"},
+    "Q240444": {"name": "Akhmat Grozny", "id": 3725, "slug": "akhmat-grozny"},
+    "Q17497": {"name": "Dynamo Moscow", "id": 121, "slug": "dinamo-moskau"},
+    "Q220854": {"name": "Krasnodar", "id": 16704, "slug": "fc-krasnodar"},
+    "Q29115": {"name": "Lokomotiv Moscow", "id": 932, "slug": "lokomotiv-moscow"},
+    "Q182930": {"name": "Rostov", "id": 1083, "slug": "fc-rostov"},
+    "Q170040": {"name": "Rubin Kazan", "id": 2698, "slug": "rubin-kazan"},
+    "Q29112": {"name": "Spartak Moscow", "id": 232, "slug": "spartak-moscow"},
+    "Q29108": {"name": "Zenit St. Petersburg", "id": 964, "slug": "zenit-st-petersburg"},
     "sm27:rus:fakel": {"name": "Fakel Voronezh", "id": 1124, "slug": "fakel-voronez"},
+    "sm27:rus:orenburg": {"name": "Orenburg", "id": 14589, "slug": "fk-orenburg"},
+    "Q176371": {"name": "CSKA Moscow", "id": 2410, "slug": "cska-moscow"},
     "Q274778": {"name": "Krylia Sovetov Samara", "id": 2696, "slug": "krylya-sovetov-samara"},
+    "sm27:rus:rodina": {"name": "Rodina Moscow", "id": 59024, "slug": "rodina-moskau"},
 }
 POSITION_MAP = {
     "goalkeeper": "GK", "centre-back": "CB", "center-back": "CB",
@@ -124,10 +136,10 @@ def main():
             dob = life.get("dateOfBirth")
             nationality = (countries.get(str(nationalities.get("nationalityId"))) or {}).get("name")
             value = mv.get("value")
-            if not dob or not nationality or not position or value is None:
+            if not dob or not nationality or not position:
                 raise RuntimeError(
-                    f"{club['name']}: incomplete TM profile {profile.get('name') or player_id}: "
-                    f"DOB={bool(dob)}, nationality={bool(nationality)}, position={bool(position)}, value={value!r}"
+                    f"{club['name']}: incomplete TM identity {profile.get('name') or player_id}: "
+                    f"DOB={bool(dob)}, nationality={bool(nationality)}, position={bool(position)}"
                 )
             players_out.append({
                 "transfermarkt_player_id": int(player_id),
@@ -140,8 +152,9 @@ def main():
                 "position": position,
                 "position_name": position_name,
                 "shirt_number": squad_row.get("shirtNumber") or squad_row.get("shirt_number"),
-                "market_value_eur": int(value),
+                "market_value_eur": int(value) if value is not None else None,
                 "market_value_as_of": mv.get("determined"),
+                "market_value_published": value is not None,
                 "contract_until": attrs.get("contractUntil"),
                 "source_url": "https://www.transfermarkt.com" + str(profile.get("relativeUrl") or f"/spieler/{player_id}"),
                 "club_squad_url": f"https://www.transfermarkt.com/{club['slug']}/kader/verein/{club['id']}/saison_id/{SEASON}",
@@ -159,6 +172,7 @@ def main():
         raise RuntimeError("Hydrated player count differs from unique squad ID count")
     snapshot = {
         "source": "Transfermarkt tmapi", "competition": "RU1", "season": "2026/27",
+        "club_count": len(clubs_out), "player_count": len(players_out),
         "retrieved_at": datetime.now(timezone.utc).isoformat(),
         "market_value_date_source": "Transfermarkt marketValueDetails.current.determined",
         "clubs": clubs_out, "players": players_out,
