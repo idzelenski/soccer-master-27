@@ -435,8 +435,8 @@ def choose_match(name, nationality, club_name, position, index):
         ]
         candidate_groups = {position_group(value) for value in candidate_positions}
         candidate_groups.discard("")
-        if source_group:
-            if source_group not in candidate_groups:
+        if broad_source_position:
+            if not source_group or source_group not in candidate_groups:
                 continue
         elif raw_position in POSITION_CODES:
             if raw_position not in candidate_positions:
