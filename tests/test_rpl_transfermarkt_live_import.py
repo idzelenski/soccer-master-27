@@ -7,6 +7,7 @@ from scripts.import_rpl_transfermarkt_live import (
     _country_name,
     _current_club_id,
     _position_code,
+    _calibrate_rpl_model_profile,
 )
 
 
@@ -60,3 +61,30 @@ def test_live_transfermarkt_import_is_catalog_only_and_validates_all_rpl_clubs()
     assert "UPDATE players" not in source
     assert "DELETE FROM game_states" not in source
     assert "sm27_rpl_transfermarkt_import_state" in migration
+
+
+
+def test_rpl_rating_calibration_caps_only_model_profiles():
+    model = {
+        "baseline_overall": 85,
+        "baseline_potential": 94,
+        "baseline_attributes": {"PAC": 90, "SHO": 82, "PAS": 78},
+        "baseline_profile_source": "SM27 model estimate · no EA FC 27 player match",
+        "baseline_model_version": "sm27-full-catalog-baseline-v1",
+        "baseline_research": {},
+    }
+    calibrated = _calibrate_rpl_model_profile(model, None)
+    assert calibrated["baseline_overall"] == 80
+    assert calibrated["baseline_potential"] == 90
+    assert calibrated["baseline_attributes"] == {"PAC": 85, "SHO": 77, "PAS": 73}
+    assert "RPL-calibrated ceiling 80" in calibrated["baseline_profile_source"]
+
+    official = {"baseline_overall": 85, "baseline_potential": 94,
+                "baseline_attributes": {"PAC": 90},
+                "baseline_profile_source": "EA SPORTS FC 27 official ratings database"}
+    assert _calibrate_rpl_model_profile(official, 12345)["baseline_overall"] == 85
+
+    researched = {"baseline_overall": 83, "baseline_potential": 88,
+                  "baseline_attributes": {"PAC": 86},
+                  "baseline_profile_source": "SM27 researched estimate · FotMob"}
+    assert _calibrate_rpl_model_profile(researched, None)["baseline_overall"] == 83

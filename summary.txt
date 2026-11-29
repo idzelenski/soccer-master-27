@@ -139,3 +139,8 @@ undefined
 ## 76. RPL importer parameter-free retry fix — 2026-11-29
 - Transfermarkt API access and validation of all 16 RPL squads succeeded, but two Render startups stopped before database writes on an ambiguous PostgreSQL JSONB parameter. The prior cast patch was not present in the deployed file; this was verified against the merged Git tree.
 - Both non-current-row marker updates now use the fixed literal 2026/27 season label and have no bound SQL parameter. A regression assertion checks both exact SQL expressions. Catalog rows and active career history remain unchanged until the next complete import transaction succeeds.
+
+
+## 78. RPL model rating calibration — 2026-11-29
+- Generic market-value-to-OVR conversion overstated some high-value RPL-only profiles. Model-estimated RPL players are conservatively capped at 80 OVR / 90 POT; derived attributes are reduced by the same OVR delta. Exact EA FC 27 and FotMob/researched profiles are excluded.
+- Transfermarkt market values remain unchanged and retain their individual valuation dates. Club strength/star tiers are recalculated from calibrated baseline OVR. Migration `sql/018_rpl_model_rating_calibration.sql` is idempotent and only affects the immutable RPL baseline catalog, not active career players or match history.
