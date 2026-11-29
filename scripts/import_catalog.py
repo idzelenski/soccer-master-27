@@ -471,6 +471,80 @@ def main() -> None:
                              source_url=EXCLUDED.source_url,raw_data=EXCLUDED.raw_data,updated_at=now()""",
                         player_payload,
                     )
+            # Apply the Transfermarkt snapshot to every RPL source player, including
+            # hand-curated squads that are not part of the OpenFootballBase source release.
+            rpl_clubs = conn.execute(
+                """SELECT p.source_id,COALESCE(w.raw_data->>'transfermarkt_id','') AS transfermarkt_id
+                   FROM sm27_club_pool p
+                   LEFT JOIN world_club_catalog w ON w.source_id=p.source_id
+                   WHERE p.league_code='RUS-L1'"""
+            ).fetchall()
+            rpl_tm_ids = {str(row["source_id"]): str(row["transfermarkt_id"] or "").strip() for row in rpl_clubs}
+            rpl_players = conn.execute(
+                """SELECT source_id,club_source_id,name
+                   FROM world_player_catalog
+                   WHERE club_source_id=ANY(%s)""",
+                (list(rpl_tm_ids),),
+            ).fetchall()
+            rpl_value_updates = []
+            for player in rpl_players:
+                tm_club_id = rpl_tm_ids.get(str(player["club_source_id"]), "")
+                market = values.get((tm_club_id, normalise_name(player["name"]))) if tm_club_id else None
+                if not market or int(market.get("market_value_eur") or 0) <= 0:
+                    continue
+                value_date = market.get("market_value_date")
+                parsed_value_date = date.fromisoformat(str(value_date)[:10]) if value_date else None
+                provenance = {
+                    "market_value_source": market.get("market_value_source") or "Transfermarkt",
+                    "market_value_source_url": market.get("transfermarkt_url"),
+                    "transfermarkt_player_id": market.get("transfermarkt_player_id"),
+                    "market_value_as_of": str(value_date)[:10] if value_date else None,
+                }
+                rpl_value_updates.append((
+                    int(market["market_value_eur"]), parsed_value_date,
+                    json.dumps({"transfermarkt": provenance, "market_value_source": "Transfermarkt"}, ensure_ascii=False),
+                    int(market["market_value_eur"]), parsed_value_date,
+                    json.dumps(provenance, ensure_ascii=False), player["source_id"],
+                ))
+            if rpl_value_updates:
+                with conn.cursor() as cur:
+                    cur.executemany(
+                        """UPDATE world_player_catalog
+                           SET market_value_eur=%s,market_value_as_of=%s,
+                               raw_data=COALESCE(raw_data,'{}'::jsonb)||%s::jsonb,updated_at=now()
+                           WHERE source_id=%s""",
+                        [(row[0], row[1], row[2], row[6]) for row in rpl_value_updates],
+                    )
+                    cur.executemany(
+                        """UPDATE sm27_player_baseline_catalog
+                           SET baseline_market_value=%s,
+                               baseline_market_value_as_of=%s,
+                               baseline_market_value_source='Transfermarkt',
+                               baseline_research=COALESCE(baseline_research,'{}'::jsonb)||%s::jsonb,
+                               baseline_captured_at=COALESCE(baseline_captured_at,now())
+                           WHERE source_id=%s AND club_source_id IN (
+                             SELECT source_id FROM sm27_club_pool WHERE league_code='RUS-L1'
+                           )""",
+                        [(row[3], row[4], row[5], row[6]) for row in rpl_value_updates],
+                    )
+                print(f"[INFO] Reconciled {len(rpl_value_updates)} RPL player market values from Transfermarkt")
+
+            # The source's has_squad flag may lag behind the imported player table.
+            # Derive it from actual source rows instead of trusting a stale boolean.
+            conn.execute(
+                """WITH squad_counts AS (
+                     SELECT c.source_id,count(w.source_id)::int AS squad_count
+                     FROM sm27_club_pool c
+                     LEFT JOIN world_player_catalog w ON w.club_source_id=c.source_id
+                     GROUP BY c.source_id
+                   )
+                   UPDATE sm27_club_pool p
+                   SET has_squad=(s.squad_count>0),squad_count=s.squad_count,updated_at=now()
+                   FROM squad_counts s
+                   WHERE s.source_id=p.source_id
+                     AND (p.has_squad IS DISTINCT FROM (s.squad_count>0)
+                          OR p.squad_count IS DISTINCT FROM s.squad_count)"""
+            )
             conn.execute(
                 """WITH club_values AS (
                      SELECT p.source_id,p.league_level,
