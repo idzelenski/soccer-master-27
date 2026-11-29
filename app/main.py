@@ -257,7 +257,7 @@ async def lifespan(_: FastAPI):
                            attempted_at=now(),finished_at=NULL,error_message=NULL"""
                 )
                 start_rpl_import = True
-            if rpl_state and rpl_state["status"] == "succeeded" and not start_fc27_import:
+            if state and state["status"] == "succeeded":
                 pending_rosters = conn.execute(
                     """SELECT count(*) AS pending
                        FROM sm27_club_pool p
@@ -274,7 +274,9 @@ async def lifespan(_: FastAPI):
                                 < (current_date-14)::text
                          )"""
                 ).fetchone()
-                start_missing_roster_import = int(pending_rosters["pending"] or 0) > 0
+                pending_count = int(pending_rosters["pending"] or 0)
+                LOGGER.info("Found %s non-RPL clubs eligible for a Transfermarkt roster import", pending_count)
+                start_missing_roster_import = pending_count > 0
         if start_fc27_import:
             LOGGER.info("FC 27 rating catalog is empty; starting one-time import in the app process")
             asyncio.create_task(asyncio.to_thread(_run_fc27_rating_import))
