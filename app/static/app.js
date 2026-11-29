@@ -365,13 +365,13 @@ function shell(content, title = 'Обзор') {
       <div class="nav-label">МЕНЕДЖМЕНТ</div>
       <nav class="nav-list">${navItems().map(([id,icon,label])=>`<button class="nav-item ${state.tab===id?'active':''}" data-nav="${id}"><span class="nav-ico">${icon}</span>${label}</button>`).join('')}</nav>
       <div class="nav-label">АККАУНТ</div><nav class="nav-list account-nav">
-        <button class="nav-item" id="restart-career"><span class="nav-ico">↻</span>Сброс карьеры</button>
+        <button class="nav-item" id="restart-career"><span class="nav-ico">↻</span>Новая карьера</button>
         <button class="nav-item" id="logout"><span class="nav-ico">↪</span>Выйти</button>
       </nav>
       <div class="sidebar-bottom"><div class="club-mini">${crest(club,state.save?.logo_url)}<span><b>${esc(club)}</b><small>${esc(state.save?.league || 'Сезон 2026/27')}</small></span></div></div>
     </aside>
     <main class="main-area">
-      <header class="topbar"><div class="breadcrumb">Карьера <span style="color:#456253"> / </span> <b>${esc(title)}</b></div><div class="top-actions"><div class="season-pill">СЕЗОН 2026 / 27</div><div class="manager-chip"><button type="button" class="avatar profile-menu-toggle" id="profile-menu-toggle" aria-label="Меню профиля" aria-expanded="false">${esc(initials(name))}</button><span class="manager-info"><b>${esc(name)}</b><small>Главный тренер</small></span><div class="profile-menu" id="profile-menu" hidden><button type="button" id="profile-hard-refresh"><span>⟳</span>Жёсткое обновление</button><button type="button" id="profile-restart-career"><span>↻</span>Сброс карьеры</button><button type="button" id="profile-logout"><span>↪</span>Выйти</button></div></div></div></header>
+      <header class="topbar"><div class="breadcrumb">Карьера <span style="color:#456253"> / </span> <b>${esc(title)}</b></div><div class="top-actions"><div class="season-pill">СЕЗОН 2026 / 27</div><div class="manager-chip"><button type="button" class="avatar profile-menu-toggle" id="profile-menu-toggle" aria-label="Меню профиля" aria-expanded="false">${esc(initials(name))}</button><span class="manager-info"><b>${esc(name)}</b><small>Главный тренер</small></span><div class="profile-menu" id="profile-menu" hidden><button type="button" id="profile-hard-refresh"><span>⟳</span>Жёсткое обновление</button><button type="button" id="profile-restart-career"><span>↻</span>Новая карьера</button><button type="button" id="profile-logout"><span>↪</span>Выйти</button></div></div></div></header>
       ${content}
     </main>
   </div>`;
@@ -405,13 +405,13 @@ function shell(content, title = 'Обзор') {
   };
 }
 async function restartCareer() {
-  if (!window.confirm('Сбросить карьеру? Все сохранения этого менеджера и игровые данные будут удалены. При выборе клуба новая карьера будет создана из базовых данных каталога SM27.')) return;
+  if (!window.confirm('Создать новую карьеру? Все текущие сохранения и игровые данные этого менеджера будут удалены. Базовые рейтинги, характеристики и рыночные стоимости игроков в каталоге SM27 сохранятся и загрузятся заново при выборе клуба.')) return;
   const button=document.getElementById('restart-career'); if(button) button.disabled=true;
   try {
     await api('/api/saves/restart',{method:'POST',body:'{}'});
     state.save=null;state.tab='home';state.tactics=null;state.squad=[];state.fixtures=[];state.selectedTournamentId=null;
     await loadClubPage();
-    toast('Карьера сброшена. Выбери клуб для новой карьеры.');
+    toast('Старая карьера удалена. Выбери клуб для новой карьеры.');
   } catch(err){toast(err.message,true);if(button)button.disabled=false;}
 }
 function renderHome(data) {
@@ -1370,6 +1370,12 @@ function leagueZone(tournament, position, teamCount) {
   const isSpain = /spain|испан/.test(country) || /la liga/.test(name);
   const isItaly = /italy|итал/.test(country) || /serie a/.test(name);
   const isRussia = /russia|росси/.test(country) || /рпл|premier liga/.test(name);
+  // RPL 2026/27: Russia has no UEFA places; 13th–14th enter play-offs, 15th–16th are relegated.
+  if (isRussia) {
+    if (position >= teamCount - 1) return 'zone-relegation';
+    if (position >= teamCount - 3) return 'zone-relegation-playoff';
+    return '';
+  }
   const bottom = isGermany || isFrance || isPortugal ? 2 : 3;
   if (position > teamCount - bottom) return 'zone-relegation';
   if ((isGermany || isFrance || isPortugal) && position === teamCount - bottom) return 'zone-relegation-playoff';
@@ -1391,12 +1397,6 @@ function leagueZone(tournament, position, teamCount) {
     if (position <= 2) return 'zone-ucl';
     if (position === 3) return 'zone-uel';
     if (position === 4) return 'zone-uecl';
-    return '';
-  }
-  if (isRussia) {
-    if (position <= 2) return 'zone-ucl';
-    if (position <= 4) return 'zone-uel';
-    if (position <= 6) return 'zone-uecl';
     return '';
   }
   if (isEngland) {
