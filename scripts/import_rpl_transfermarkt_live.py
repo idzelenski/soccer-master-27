@@ -336,6 +336,42 @@ def _choose_existing(record: dict, existing_by_club: dict, existing_by_name: dic
     return None
 
 
+def _calibrate_rpl_model_profile(values: dict, fc27_player_id) -> dict:
+    """Conservatively calibrate only SM27-derived RPL ratings; never change EA or researched profiles."""
+    profile_source = str(values.get("baseline_profile_source") or "")
+    if fc27_player_id or "model estimate" not in profile_source.casefold():
+        return values
+
+    original_overall = int(values.get("baseline_overall") or 0)
+    calibrated_overall = min(80, original_overall)
+    delta = max(0, original_overall - calibrated_overall)
+    if delta:
+        attributes = _json_dict(values.get("baseline_attributes"))
+        adjusted = {}
+        for key, raw_value in attributes.items():
+            try:
+                adjusted[key] = max(20, int(raw_value) - delta)
+            except (TypeError, ValueError):
+                adjusted[key] = raw_value
+        values["baseline_attributes"] = adjusted
+
+    potential = int(values.get("baseline_potential") or calibrated_overall)
+    values["baseline_overall"] = calibrated_overall
+    values["baseline_potential"] = min(90, max(calibrated_overall, potential))
+    values["baseline_profile_source"] = (
+        "SM27 model estimate — RPL-calibrated ceiling 80 (not EA FC 27)"
+    )
+    values["baseline_model_version"] = "sm27-rpl-transfermarkt-calibrated-v2"
+    research = _json_dict(values.get("baseline_research"))
+    research.update({
+        "rpl_model_rating_ceiling": 80,
+        "rpl_model_potential_ceiling": 90,
+        "rating_type": "SM27 model estimate",
+    })
+    values["baseline_research"] = research
+    return values
+
+
 def _prepare_rows(records: list[dict], existing_rows: list[dict], baseline_rows: list[dict]):
     existing_by_id = {str(row["source_id"]): row for row in existing_rows}
     baseline_by_id = {str(row["source_id"]): row for row in baseline_rows}
@@ -429,6 +465,8 @@ def _prepare_rows(records: list[dict], existing_rows: list[dict], baseline_rows:
             preserved_research = _json_dict(old_baseline.get("baseline_research"))
             preserved_research.update(_json_dict(values.get("baseline_research")))
             values["baseline_research"] = preserved_research
+
+        values = _calibrate_rpl_model_profile(values, fc27_id)
 
         if tm_value > 0:
             values["baseline_market_value"] = tm_value
