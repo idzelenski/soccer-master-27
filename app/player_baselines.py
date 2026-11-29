@@ -88,7 +88,7 @@ def build_baseline_values(row: dict[str, Any]) -> dict[str, Any]:
     if ea_id and row.get("fc27_overall") is not None:
         overall = int(row["fc27_overall"])
         tm_position = str(row.get("source_position") or "").strip().upper()
-        if isinstance(raw_data, dict) and raw_data.get("rpl_roster_current") and tm_position in POSITION_CODES:
+        if isinstance(raw_data, dict) and raw_data.get("rpl_roster_current") and tm_position in {"GK","RB","CB","LB","RWB","LWB","CDM","CM","CAM","RM","LM","RW","LW","ST","CF"}:
             position = tm_position
         else:
             position = str(row.get("fc27_position") or _position(row.get("source_position"),source_id))
