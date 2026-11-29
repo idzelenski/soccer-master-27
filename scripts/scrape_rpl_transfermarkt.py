@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Read-only collection of the four missing 2026/27 RPL squads from Transfermarkt TMAPI."""
+"""Read-only collection of the four missing 2026/27 RPL squads from Transfermarkt TMAPI.
+
+This workflow runs from a temporary branch; no production database is changed here.
+"""
 from __future__ import annotations
 import argparse, json, sys, time
 from datetime import datetime, timezone
