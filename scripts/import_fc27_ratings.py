@@ -407,7 +407,7 @@ def club_match_score(left, right):
 
 
 def choose_match(name, nationality, club_name, position, index):
-    """Match exact normalized names conservatively, allowing broad source positions."""
+    """Match exact names, requiring compatible country, club and EA primary/alternate role."""
     candidates = index.get(normalise_name(name), [])
     if not candidates:
         return None
@@ -420,38 +420,37 @@ def choose_match(name, nationality, club_name, position, index):
     }
     ranked = []
     for candidate in candidates:
-        score = 0
         candidate_nation = candidate["nationality_code"]
-        if nation and candidate_nation:
-            if nation != candidate_nation:
-                continue
-            score += 10
+        if nation and candidate_nation and nation != candidate_nation:
+            continue
         club_score = club_match_score(club_name, candidate["club_name"])
-        candidate_group = position_group(candidate["position"])
-        wide_role_match = (
-            (source_group == "FW" and candidate["position"] in {"LM","RM"})
-            or (source_group == "MF" and candidate["position"] in {"LW","RW"})
-        )
-        if source_group and candidate_group and source_group != candidate_group:
-            # OpenFootballBase often supplies only DF/MF/FW. In that case the
-            # exact person name plus a matching country or club is stronger
-            # evidence than the broad position label. Specific source positions
-            # must still agree with EA's position group.
-            identity_anchor = (
-                (nation and candidate_nation and nation == candidate_nation)
-                or club_score >= 3
-            )
-            if not broad_source_position or not identity_anchor:
-                continue
-            score += 1
-        elif source_group and candidate_group:
-            score += 2 if wide_role_match else 3
-        # If names collide, require a same-club candidate to avoid cross-club matches.
         if club_score < 3 and len(candidates) > 1:
             continue
-        score += club_score
-        if raw_position == candidate["position"]:
-            score += 1
+        # An unknown nationality is safe only when the club also confirms identity.
+        if (not nation or not candidate_nation) and club_score < 3:
+            continue
+        candidate_positions = [
+            str(candidate.get("position") or "").upper(),
+            *[str(value).upper() for value in (candidate.get("alternate_positions") or [])],
+        ]
+        candidate_groups = {position_group(value) for value in candidate_positions}
+        candidate_groups.discard("")
+        if source_group:
+            if source_group not in candidate_groups:
+                continue
+        elif raw_position in POSITION_CODES:
+            if raw_position not in candidate_positions:
+                continue
+        elif candidate.get("position") != raw_position:
+            continue
+
+        score = club_score
+        if nation and candidate_nation and nation == candidate_nation:
+            score += 10
+        if raw_position in candidate_positions:
+            score += 4
+        elif source_group:
+            score += 3
         ranked.append((score,club_score,candidate))
     if not ranked:
         return None
