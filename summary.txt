@@ -139,3 +139,17 @@ undefined
 ## 76. RPL importer parameter-free retry fix — 2026-11-29
 - Transfermarkt API access and validation of all 16 RPL squads succeeded, but two Render startups stopped before database writes on an ambiguous PostgreSQL JSONB parameter. The prior cast patch was not present in the deployed file; this was verified against the merged Git tree.
 - Both non-current-row marker updates now use the fixed literal 2026/27 season label and have no bound SQL parameter. A regression assertion checks both exact SQL expressions. Catalog rows and active career history remain unchanged until the next complete import transaction succeeds.
+
+
+## 77. RPL LIVE TRANSFERMARKT IMPORT VERIFIED — 2026-11-29
+- The live Transfermarkt 2026/27 import completed in Neon for all 16 RPL clubs: 428 current registered players and 424 published EUR market values in the 2026-11-29 snapshot. All 428 received baseline OVR/POT/attributes/wage profiles; the 4 missing published values remain transparently model-estimated.
+- Active career players, saves, fixtures, played match stats, events and standings were not modified. Non-current legacy RPL rows remain available for audit and are excluded from new careers.
+
+
+## 79. ALL-LEAGUE BASELINE AUDIT AND MISSING-ROSTER IMPORT — 2026-11-29
+- Read-only audit covered 90 league codes, 756 clubs, 16,892 player-catalog rows and 16,892 immutable baselines. Zero players are missing baseline OVR/POT, six or more positional attributes, market value or weekly wage. Baseline values and wages are not all externally sourced: a substantial share are explicitly marked SM27 model estimates. Do not relabel estimates as Transfermarkt or EA data.
+- Transfermarkt provenance is present for 2,499 player values. Exact external wage provenance is limited; most weekly wages are marked SM27 career wage model. Zero baseline wage/value fields are blank.
+- Separate structural gap found: 190 non-RPL clubs have no player-catalog rows at all. Added an additive, retryable 2026/27 Transfermarkt API importer for empty clubs with a known Transfermarkt ID. It validates at least 18 current registered players per club before insertion, identity-matches EA FC 27 profiles only when name/nationality are unambiguous, fetches EUR values without guessing FX conversions, and generates the required baseline OVR/POT/attributes/wage for new players.
+- Clubs with failed API lookups, no current 2026/27 squad, fewer than 18 validated registrations, or no Transfermarkt ID remain explicitly unfilled and are not given fictional filler. A 14-day per-club attempt marker prevents repeated network requests on every Render restart.
+- Writes are catalog-only: new world-player and immutable baseline rows plus has_squad, squad_count, team strength and rating basis for successfully populated clubs. Existing player baselines, active career players, saves, fixtures, played match stats, events and standings are untouched.
+- The import runs after the successful RPL import state on app startup. Final league-by-league results and remaining unverified clubs must be read from Neon and Render logs before declaring all leagues complete.

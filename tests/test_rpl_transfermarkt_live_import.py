@@ -60,3 +60,47 @@ def test_live_transfermarkt_import_is_catalog_only_and_validates_all_rpl_clubs()
     assert "UPDATE players" not in source
     assert "DELETE FROM game_states" not in source
     assert "sm27_rpl_transfermarkt_import_state" in migration
+
+
+
+def test_transfermarkt_value_parser_does_not_convert_non_eur_without_fx():
+    from scripts.import_missing_league_rosters import _current_value
+
+    assert _current_value({
+        "marketValueDetails": {
+            "current": {"value": 10_000_000, "currency": "EUR", "determined": "2026-11-15"}
+        }
+    }) == (10_000_000, date(2026, 11, 15))
+    assert _current_value({
+        "marketValueDetails": {
+            "current": {"value": 10_000_000, "currency": "USD", "determined": "2026-11-15"}
+        }
+    }) == (0, None)
+
+
+def test_missing_roster_import_uses_fc27_only_on_unambiguous_name_and_nationality():
+    from scripts.import_missing_league_rosters import _fc27_name_index, _match_fc27_player
+
+    rows = [
+        {"ea_player_id": 1, "name_key": "playerone", "display_name": "Player One", "nationality": "Norway"},
+        {"ea_player_id": 2, "name_key": "playertwo", "display_name": "Player Two", "nationality": "Brazil"},
+        {"ea_player_id": 3, "name_key": "playertwo", "display_name": "Player Two", "nationality": "Portugal"},
+    ]
+    index = _fc27_name_index(rows)
+    assert _match_fc27_player({"name": "Player One", "nationality": "Norway"}, index)["ea_player_id"] == 1
+    assert _match_fc27_player({"name": "Player Two", "nationality": "Portugal"}, index)["ea_player_id"] == 3
+    assert _match_fc27_player({"name": "Player Two", "nationality": "Argentina"}, index) is None
+
+
+def test_missing_league_roster_import_is_additive_and_never_touches_careers():
+    source = Path("scripts/import_missing_league_rosters.py").read_text(encoding="utf-8")
+    main_source = Path("app/main.py").read_text(encoding="utf-8")
+    assert "MIN_CLUB_PLAYERS = 18" in source
+    assert "SEASON_ID" in source
+    assert "baseline_overall" in source
+    assert "baseline_weekly_wage" in source
+    assert "ON CONFLICT(source_id) DO NOTHING" in source
+    assert "UPDATE players" not in source
+    assert "DELETE FROM game_states" not in source
+    assert "start_missing_roster_import" in main_source
+    assert "sm27_missing_roster_attempted_at" in main_source
