@@ -484,16 +484,17 @@ function renderSquad(players) {
       <td class="value">${valueLabel}</td>
       <td>${player.contract_end ? new Date(player.contract_end).toLocaleDateString('ru-RU',{month:'short',year:'numeric'}) : '—'}</td>
       <td>${money(player.weekly_wage)}<div class="data-source">/ нед.</div></td>
-      <td>${renderToneCrystals(player.sharpness)} <small class="condition-value">${Number(player.sharpness ?? 85)}</small></td>
+      <td><small class="condition-value">${Number(player.form ?? 50)}</small><div class="condition-progress"><i><span style="width:${Number(player.form ?? 50)}%"></span></i></div></td>
       <td>${renderMoodFaces(player.morale)} <small class="condition-value">${Number(player.morale ?? 70)}</small></td>
+      <td><small class="condition-value">${Number(player.match_fitness ?? player.sharpness ?? 85)}</small><div class="condition-progress"><i><span style="width:${Number(player.match_fitness ?? player.sharpness ?? 85)}%"></span></i></div></td>
     </tr>`;
   }).join('');
   return `${pageHead('ПЕРВАЯ КОМАНДА','Состав',`${players.length} игроков · нажми на игрока, чтобы открыть полный профиль`)}
     <section class="panel">
       <div class="panel-head"><h3>Игроки первой команды</h3><span>OVR / POTENTIAL / VALUE</span></div>
       <div class="table-wrap squad-table-wrap"><table class="squad-table">
-        <thead><tr><th>OVR</th><th>ИГРОК</th><th>ПОЗ.</th><th>ДОП. ПОЗ.</th><th>ВОЗР.</th><th>POT</th><th>РЫНОЧНАЯ СТОИМОСТЬ</th><th>КОНТРАКТ</th><th>ЗАРПЛАТА</th><th>ТОНУС</th><th>НАСТРОЙ</th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="11">Состав не загружен</td></tr>'}</tbody>
+        <thead><tr><th>OVR</th><th>ИГРОК</th><th>ПОЗ.</th><th>ДОП. ПОЗ.</th><th>ВОЗР.</th><th>POT</th><th>РЫНОЧНАЯ СТОИМОСТЬ</th><th>КОНТРАКТ</th><th>ЗАРПЛАТА</th><th>ФОРМА</th><th>НАСТРОЙ</th><th>ГОТОВНОСТЬ</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="12">Состав не загружен</td></tr>'}</tbody>
       </table></div>
       <div class="catalog-note" style="margin-top:18px"><span>ⓘ</span><span>Оценка стоимости учитывает источник данных, лигу, возраст, OVR, потенциал и игровые атрибуты. У каждой цены указан источник: SofaScore, Transfermarkt или расчёт TacticOn.</span></div>
     </section>`;
@@ -508,7 +509,7 @@ function showPlayerDetails(playerId) {
     ? [['DIV','Отражение'],['HAN','Игра руками'],['KIC','Удар'],['REF','Реакция'],['SPE','Скорость'],['POS','Позиционирование']]
     : [['PAC','Скорость'],['SHO','Удар'],['PAS','Пас'],['DRI','Дриблинг'],['DEF','Защита'],['PHY','Физика']];
   const bars = labels.map(([code,label]) => {
-    const current = Math.max(1, Math.min(99, Number(stats[code] ?? player.overall)));
+    const current = Math.round(Math.max(1, Math.min(99, Number(stats[code] ?? player.overall))) * 100) / 100;
     return '<div class="attribute-item"><div><b>' + code + '</b><span>' + label + '</span><strong>' + current + '</strong></div><i><span style="width:' + current + '%"></span></i></div>';
   }).join('');
   const trainOptions = (POSITION_TRAINING_OPTIONS[player.position] || [])
