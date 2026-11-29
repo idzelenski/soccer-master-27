@@ -1976,17 +1976,17 @@ def update_table(conn: Connection, fixture: dict) -> None:
 
 
 def update_player_condition(
-    conn: Connection, game_state_id: str, club_id: str, fixture_id: str, result: str
+    conn: Connection, game_state_id: str, club_id: str, fixture_id: str, _result: str
 ) -> None:
-    """Update form, morale, sharpness and fatigue using each player's real minutes."""
-    form_delta = 2 if result == "win" else -2 if result == "loss" else 1
-    morale_delta = 2 if result == "win" else -2 if result == "loss" else 0
-    short_form_delta = 1 if result == "win" else -1 if result == "loss" else 0
-    short_morale_delta = 1 if result == "win" else -1 if result == "loss" else 0
+    """Update condition from each player's individual rating and minutes, never team result."""
     conn.execute(
         """WITH played AS (
-               SELECT player_id,max(minutes_played)::int AS minutes_played
-               FROM fixture_player_stats WHERE fixture_id=%s GROUP BY player_id
+               SELECT player_id,
+                      max(minutes_played)::int AS minutes_played,
+                      avg(rating)::float AS average_rating
+               FROM fixture_player_stats
+               WHERE fixture_id=%s
+               GROUP BY player_id
            )
            UPDATE players p SET
              fatigue=CASE
@@ -2000,29 +2000,46 @@ def update_player_condition(
                WHEN coalesce(participation.minutes_played,0)>0 THEN p.sharpness
                ELSE GREATEST(0,p.sharpness-1) END,
              form=CASE
-               WHEN coalesce(participation.minutes_played,0)>=60 THEN GREATEST(0,LEAST(100,p.form+%s))
-               WHEN coalesce(participation.minutes_played,0)>=30 THEN GREATEST(0,LEAST(100,p.form+%s))
+               WHEN coalesce(participation.minutes_played,0)>=60 THEN GREATEST(0,LEAST(100,p.form+CASE
+                    WHEN participation.average_rating>=8.0 THEN 4
+                    WHEN participation.average_rating>=7.4 THEN 3
+                    WHEN participation.average_rating>=6.8 THEN 1
+                    WHEN participation.average_rating<6.0 THEN -2
+                    ELSE 0 END))
+               WHEN coalesce(participation.minutes_played,0)>=30 THEN GREATEST(0,LEAST(100,p.form+CASE
+                    WHEN participation.average_rating>=8.0 THEN 2
+                    WHEN participation.average_rating>=7.4 THEN 1
+                    WHEN participation.average_rating>=6.8 THEN 1
+                    WHEN participation.average_rating<6.0 THEN -1
+                    ELSE 0 END))
                ELSE GREATEST(0,p.form-1) END,
              morale=CASE
-               WHEN coalesce(participation.minutes_played,0)>=60 THEN GREATEST(0,LEAST(100,p.morale+%s))
-               WHEN coalesce(participation.minutes_played,0)>=30 THEN GREATEST(0,LEAST(100,p.morale+%s))
+               WHEN coalesce(participation.minutes_played,0)>=60 THEN GREATEST(0,LEAST(100,p.morale+CASE
+                    WHEN participation.average_rating>=8.0 THEN 2
+                    WHEN participation.average_rating>=7.2 THEN 1
+                    WHEN participation.average_rating<=5.8 THEN -2
+                    WHEN participation.average_rating<=6.3 THEN -1
+                    ELSE 0 END))
+               WHEN coalesce(participation.minutes_played,0)>=30 THEN GREATEST(0,LEAST(100,p.morale+CASE
+                    WHEN participation.average_rating>=8.0 THEN 1
+                    WHEN participation.average_rating>=7.2 THEN 1
+                    WHEN participation.average_rating<=5.8 THEN -1
+                    WHEN participation.average_rating<=6.3 THEN -1
+                    ELSE 0 END))
                WHEN coalesce(participation.minutes_played,0)>0 THEN GREATEST(0,p.morale-1)
                ELSE GREATEST(0,p.morale-2) END,
              updated_at=now()
-           FROM (SELECT p2.id,coalesce(played.minutes_played,0) AS minutes_played
-                 FROM players p2 LEFT JOIN played ON played.player_id=p2.id
-                 WHERE p2.game_state_id=%s AND p2.club_id=%s
-                    AND COALESCE(p2.original_data->>'roster_excluded','false') <> 'true') participation
+           FROM (
+             SELECT p2.id,
+                    coalesce(played.minutes_played,0) AS minutes_played,
+                    coalesce(played.average_rating,6.5) AS average_rating
+             FROM players p2
+             LEFT JOIN played ON played.player_id=p2.id
+             WHERE p2.game_state_id=%s AND p2.club_id=%s
+               AND COALESCE(p2.original_data->>'roster_excluded','false') <> 'true'
+           ) participation
            WHERE p.id=participation.id""",
-        (
-            fixture_id,
-            form_delta,
-            short_form_delta,
-            morale_delta,
-            short_morale_delta,
-            game_state_id,
-            club_id,
-        ),
+        (fixture_id, game_state_id, club_id),
     )
 
 
