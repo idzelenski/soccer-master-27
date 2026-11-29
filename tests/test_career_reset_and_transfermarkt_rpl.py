@@ -30,11 +30,16 @@ def test_every_career_reset_entry_point_uses_the_same_russian_label():
     assert "Сбросить карьеру?" in source
 
 
-def test_transfermarkt_import_updates_rpl_values_and_reconciles_real_squad_counts():
+def test_top_five_transfermarkt_snapshot_is_never_applied_to_rpl():
     source = Path("scripts/import_catalog.py").read_text(encoding="utf-8")
-    assert "rpl_value_updates" in source
-    assert "baseline_market_value_source='Transfermarkt'" in source
-    assert "transfermarkt_player_id" in source
-    assert "WHERE p.league_code='RUS-L1'" in source
+    assert "top-five-league" in source
+    assert "RPL values must come from separate 2026/27 Transfermarkt squad data" in source
+    assert "rpl_value_updates" not in source
+    assert "baseline_market_value_source='Transfermarkt'" not in source
+
+
+def test_catalog_squad_flags_are_derived_from_actual_source_player_rows():
+    source = Path("scripts/import_catalog.py").read_text(encoding="utf-8")
     assert "squad_counts" in source
     assert "has_squad=(s.squad_count>0)" in source
+    assert "squad_count=s.squad_count" in source
