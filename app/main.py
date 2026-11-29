@@ -37,6 +37,11 @@ from app.engine import (
     morale_overall_modifier,
     overall_from_market_value,
     player_match_fitness_modifier,
+    dynamic_overall_modifier,
+    overall_from_attribute_delta,
+    apply_match_attribute_progress,
+    calculate_team_hype_percentage,
+    player_market_performance_multiplier,
     calculate_season_development,
     develop_attributes_for_season,
     potential_from_overall,
@@ -293,7 +298,7 @@ async def lifespan(_: FastAPI):
     close_pool()
 
 
-app = FastAPI(title="Soccer Master 27 API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="TacticOn 27 API", version="0.1.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
@@ -461,8 +466,8 @@ def backfill_player_nationality_flags(conn: Connection) -> int:
 
 
 def player_condition_modifier(player: dict) -> int:
-    """Only morale changes the displayed Dynamic OVR; fitness is match-only."""
-    return morale_overall_modifier(player.get("morale"))
+    """Dynamic OVR follows form, morale and match fitness without changing base ability."""
+    return dynamic_overall_modifier(player)
 
 
 def player_available_for_match(player: dict, match_date: date) -> bool:
@@ -1005,9 +1010,11 @@ def refresh_ai_lineups() -> int:
         for save in saves:
             rows = conn.execute(
                 """SELECT c.id AS club_id,p.id,p.position,p.secondary_positions,p.overall,
-                          GREATEST(40,LEAST(100,p.overall + GREATEST(-4,LEAST(2,
-                            ROUND((coalesce(p.morale,70)-70)*0.06)::int
-                          )))) AS dynamic_overall,
+                          GREATEST(40,LEAST(100,p.overall
+                            + GREATEST(-2,LEAST(2,ROUND((coalesce(p.form,50)-50)*0.04)::int))
+                            + GREATEST(-4,LEAST(2,ROUND((coalesce(p.morale,70)-70)*0.06)::int))
+                            + GREATEST(-3,LEAST(0,ROUND((coalesce(p.sharpness,85)-85)*0.02-coalesce(p.fatigue,0)*0.015)::int))
+                          )) AS dynamic_overall,
                           t.formation,t.mentality,t.style
                    FROM clubs c
                    JOIN players p ON p.game_state_id=c.game_state_id AND p.club_id=c.id
@@ -1734,13 +1741,24 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
     rows = conn.execute(
         """SELECT p.id,p.name,p.nationality,p.birth_date,p.age,p.position,p.secondary_positions,
                   p.nationality_flag,
-                  p.overall,GREATEST(40,LEAST(100,p.overall + GREATEST(-4,LEAST(2,
-                    ROUND((coalesce(p.morale,70)-70)*0.06)::int
-                  )))) AS dynamic_overall,
+                  p.overall,GREATEST(40,LEAST(100,p.overall
+                            + GREATEST(-2,LEAST(2,ROUND((coalesce(p.form,50)-50)*0.04)::int))
+                            + GREATEST(-4,LEAST(2,ROUND((coalesce(p.morale,70)-70)*0.06)::int))
+                            + GREATEST(-3,LEAST(0,ROUND((coalesce(p.sharpness,85)-85)*0.02-coalesce(p.fatigue,0)*0.015)::int))
+                          )) AS dynamic_overall,
                   p.potential,p.market_value,p.market_value_source,p.weekly_wage,p.contract_end,
                   p.fatigue,p.form,p.morale,p.sharpness,p.position_training_target,
                   p.position_training_progress,p.fc27_player_id,p.injury_type,p.injury_until,
                   p.suspension_matches,p.suspension_reason,
+                  coalesce(season_stats.appearances,0)::int AS appearances,
+                  coalesce(season_stats.goals,0)::int AS season_goals,
+                  coalesce(season_stats.assists,0)::int AS season_assists,
+                  coalesce(season_stats.shots,0)::int AS season_shots,
+                  coalesce(season_stats.tackles,0)::int AS season_tackles,
+                  coalesce(season_stats.interceptions,0)::int AS season_interceptions,
+                  coalesce(season_stats.saves,0)::int AS season_saves,
+                  coalesce(season_stats.clean_sheets,0)::int AS season_clean_sheets,
+                  season_stats.average_rating AS season_average_rating,
                   COALESCE(
                     p.suspension_return_date,
                     (
@@ -1759,6 +1777,21 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
                   fc.source_url AS fc27_source_url
            FROM players p
            LEFT JOIN fc27_player_catalog fc ON fc.ea_player_id=p.fc27_player_id
+           LEFT JOIN LATERAL (
+             SELECT count(*) FILTER (WHERE s.minutes_played>0)::int AS appearances,
+                    coalesce(sum(s.goals),0)::int AS goals,
+                    coalesce(sum(s.assists),0)::int AS assists,
+                    coalesce(sum(s.shots),0)::int AS shots,
+                    coalesce(sum(s.tackles),0)::int AS tackles,
+                    coalesce(sum(s.interceptions),0)::int AS interceptions,
+                    coalesce(sum(s.saves),0)::int AS saves,
+                    count(*) FILTER (WHERE s.clean_sheet)::int AS clean_sheets,
+                    avg(s.rating)::float AS average_rating
+             FROM fixture_player_stats s
+             JOIN fixtures f ON f.id=s.fixture_id AND f.game_state_id=s.game_state_id
+             WHERE s.player_id=p.id AND s.game_state_id=p.game_state_id
+               AND f.season=%s AND f.status='completed'
+           ) season_stats ON true
            WHERE p.game_state_id=%s AND p.club_id=%s
              AND COALESCE(p.original_data->>'roster_excluded','false') <> 'true'
            ORDER BY CASE p.position WHEN 'GK' THEN 0
@@ -1766,7 +1799,7 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
                      WHEN 'CDM' THEN 2 WHEN 'CM' THEN 2 WHEN 'CAM' THEN 2
                      WHEN 'RM' THEN 3 WHEN 'LM' THEN 3 WHEN 'RW' THEN 4 WHEN 'LW' THEN 4 ELSE 5 END,
                     p.overall DESC, p.name""",
-        (save["game_date"], save["id"], save["managed_club_id"]),
+        (save["season"], save["game_date"], save["id"], save["managed_club_id"]),
     ).fetchall()
     result = []
     game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
@@ -1782,7 +1815,15 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
         player["injury_name"] = injury["name"] if injury else player.get("injury_type")
         player["injury_return_date"] = injury_until.isoformat() if injury_until else None
         player["suspension_matches"] = int(player.get("suspension_matches") or 0)
+        player["form_modifier"] = int(round(max(-2, min(2, (float(player.get("form") or 50) - 50) * 0.04))))
+        player["morale_modifier"] = morale_overall_modifier(player.get("morale"))
+        player["fitness_modifier"] = player_match_fitness_modifier(player)
         player["condition_modifier"] = player_condition_modifier(player)
+        player["dynamic_overall"] = max(40, min(100, int(player.get("overall") or 40) + player["condition_modifier"]))
+        player["match_fitness"] = max(0, min(100, int(round(
+            float(player.get("sharpness") or 85) - float(player.get("fatigue") or 0) * 0.65
+            - (10 if int(player.get("injury_days_remaining") or 0) > 0 else 0)
+        ))))
         result.append(player)
     return serialise(result)
 
@@ -1830,9 +1871,11 @@ def get_tactics(manager: dict = Depends(manager_dep), conn: Connection = Depends
         return serialise(dict(tactic))
     squad = conn.execute(
         """SELECT id,position,secondary_positions,
-                  GREATEST(40,LEAST(100,overall + GREATEST(-4,LEAST(2,
-                    ROUND((coalesce(morale,70)-70)*0.06)::int
-                  )))) AS overall
+                  GREATEST(40,LEAST(100,overall
+                    + GREATEST(-2,LEAST(2,ROUND((coalesce(form,50)-50)*0.04)::int))
+                    + GREATEST(-4,LEAST(2,ROUND((coalesce(morale,70)-70)*0.06)::int))
+                    + GREATEST(-3,LEAST(0,ROUND((coalesce(sharpness,85)-85)*0.02-coalesce(fatigue,0)*0.015)::int))
+                  )) AS overall
            FROM players WHERE game_state_id=%s AND club_id=%s
               AND COALESCE(original_data->>'roster_excluded','false') <> 'true'
             ORDER BY overall DESC""",
@@ -2241,14 +2284,13 @@ def _match_lineups(
         starters.extend(player for player in available if player["id"] not in used and len(starters) < 11)
         for player in starters:
             condition_delta = player_condition_modifier(player)
-            fitness_delta = player_match_fitness_modifier(player)
             role_penalty = position_penalty(
                 str(player.get("position") or "CM"),
                 list(player.get("secondary_positions") or []),
                 str(player.get("target_position") or player.get("position") or "CM"),
             )
             player["effective_overall"] = max(
-                40, min(100, int(player["overall"]) + condition_delta + fitness_delta + role_penalty)
+                40, min(100, int(player["overall"]) + condition_delta + role_penalty)
             )
         selected[club_id] = starters
     return selected, suspended_ids
