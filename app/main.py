@@ -1380,7 +1380,7 @@ def market_player_details(
                   coalesce(cp.market_value_source,b.baseline_market_value_source,'SM27 estimate') AS market_value_source,
                   coalesce(cp.weekly_wage,b.baseline_weekly_wage) AS weekly_wage,
                   coalesce(cp.contract_end,b.baseline_contract_end) AS contract_end,
-                  c.club_name,c.logo_url,c.league_name,c.league_code,t.logo_url AS league_logo_url,
+                  c.club_name,c.logo_url,c.country,c.league_name,c.league_code,t.logo_url AS league_logo_url,
                   cp.id AS career_player_id,cp.form,cp.morale,cp.sharpness,cp.fatigue,
                   cp.injury_type,cp.injury_until,cp.suspension_matches,
                   cp.suspension_reason,cp.suspension_return_date,
