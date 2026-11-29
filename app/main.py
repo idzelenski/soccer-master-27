@@ -232,6 +232,7 @@ SECONDARY_POSITIONS = {
 FLAG_SPECIAL_CODES = {
     # Localized labels present in the live player catalog (including Turkish source names).
     "almanya": "de", "belçika": "be", "belcika": "be", "italya": "it",
+    "jap": "jp", "jpn": "jp", "england": "gb-eng",
     "avusturya": "at", "hollanda": "nl", "güney kore": "kr", "guney kore": "kr",
     "fildişi sahili": "ci", "fildisi sahili": "ci", "nijerya": "ng",
     "romanya": "ro", "sırbistan": "rs", "sirbistan": "rs", "türkiye": "tr",
