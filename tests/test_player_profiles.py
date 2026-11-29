@@ -68,3 +68,20 @@ def test_best_lineup_returns_eleven_starters_and_seven_bench_players():
     assert len(bench) == 7
     assert len(set(starters + bench)) == 18
     assert len(roles) == 11
+
+
+def test_nationality_flags_cover_dutch_french_and_turkish_roster_labels():
+    assert flag_for_nationality("Vlag van België") == "be"
+    assert flag_for_nationality("Vlag van Nederland") == "nl"
+    assert flag_for_nationality("Vlag van Ghana") == "gh"
+    assert flag_for_nationality("Almanya") == "de"
+    assert flag_for_nationality("Türkiye") == "tr"
+    assert flag_for_nationality("NGR") == "ng"
+    assert flag_for_nationality("ROM") == "ro"
+    assert flag_for_nationality("JAP") == "jp"
+
+
+def test_vlag_prefix_is_removed_before_country_resolution():
+    assert flag_for_nationality("Vlag van Japan") == "jp"
+    assert flag_for_nationality("Vlag van Engeland") == "gb-eng"
+    assert flag_for_nationality("Vlag van Zweden") == "se"
