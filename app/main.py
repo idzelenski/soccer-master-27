@@ -158,10 +158,45 @@ def _run_fc27_rating_import() -> None:
             LOGGER.exception("Could not record FC 27 import failure state")
 
 
+def _run_rpl_transfermarkt_import() -> None:
+    try:
+        from scripts.import_rpl_transfermarkt_live import import_rpl_transfermarkt
+        result = import_rpl_transfermarkt()
+        with connection() as conn:
+            conn.execute(
+                """UPDATE sm27_rpl_transfermarkt_import_state
+                   SET status='succeeded',finished_at=now(),error_message=NULL,
+                       imported_clubs=%s,imported_players=%s,market_values=%s,source_snapshot=%s
+                   WHERE import_key='rpl-2026-27'""",
+                (
+                    result["clubs"], result["players"],
+                    result["market_values_from_transfermarkt"], result["snapshot_date"],
+                ),
+            )
+        LOGGER.info(
+            "Live Transfermarkt RPL import completed: clubs=%s players=%s values=%s snapshot=%s",
+            result["clubs"], result["players"], result["market_values_from_transfermarkt"],
+            result["snapshot_date"],
+        )
+    except Exception as error:
+        LOGGER.exception("Live Transfermarkt RPL import failed; existing catalog was preserved")
+        try:
+            with connection() as conn:
+                conn.execute(
+                    """UPDATE sm27_rpl_transfermarkt_import_state
+                       SET status='failed',finished_at=now(),error_message=%s
+                       WHERE import_key='rpl-2026-27'""",
+                    (str(error)[:1000],),
+                )
+        except Exception:
+            LOGGER.exception("Could not record Transfermarkt RPL import failure")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     if settings.database_url:
         start_fc27_import = False
+        start_rpl_import = False
         with connection() as conn:
             migrate(conn)
             repaired_flags = backfill_player_nationality_flags(conn)
@@ -186,9 +221,26 @@ async def lifespan(_: FastAPI):
                 initialized = backfill_player_baseline_catalog(conn)
                 if initialized:
                     LOGGER.info("Initialized %s missing immutable player baseline profiles", initialized)
+            rpl_state = conn.execute(
+                """SELECT status,(attempted_at < now()-interval '30 minutes') AS retryable
+                   FROM sm27_rpl_transfermarkt_import_state
+                   WHERE import_key='rpl-2026-27'"""
+            ).fetchone()
+            if not rpl_state or (rpl_state["status"] != "succeeded" and rpl_state["retryable"]):
+                conn.execute(
+                    """INSERT INTO sm27_rpl_transfermarkt_import_state
+                           (import_key,status,attempted_at,finished_at,error_message)
+                       VALUES ('rpl-2026-27','running',now(),NULL,NULL)
+                       ON CONFLICT (import_key) DO UPDATE SET status='running',
+                           attempted_at=now(),finished_at=NULL,error_message=NULL"""
+                )
+                start_rpl_import = True
         if start_fc27_import:
             LOGGER.info("FC 27 rating catalog is empty; starting one-time import in the app process")
             asyncio.create_task(asyncio.to_thread(_run_fc27_rating_import))
+        if start_rpl_import:
+            LOGGER.info("Starting the validated live Transfermarkt 2026/27 RPL catalog refresh")
+            asyncio.create_task(asyncio.to_thread(_run_rpl_transfermarkt_import))
     yield
     close_pool()
 
@@ -1254,6 +1306,12 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
                   b.baseline_source_url,b.baseline_research,b.baseline_wage_source
            FROM sm27_player_baseline_catalog b
            WHERE b.club_source_id=ANY(%s)
+             AND (
+                 b.club_source_id NOT IN (
+                     SELECT source_id FROM sm27_club_pool WHERE league_code='RUS-L1'
+                 )
+                 OR coalesce((b.raw_data->>'rpl_roster_current')::boolean,true)
+             )
              AND NOT (b.club_source_id=%s AND b.source_id=ANY(%s))
            ORDER BY b.club_source_id,b.market_value_eur DESC,b.name""",
         (source_ids, "Q8823", list(HISTORICAL_ROSTER_EXCLUSIONS.get("Q8823", ()))),

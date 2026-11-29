@@ -127,3 +127,10 @@ undefined
 - Transfermarkt provenance is recorded for 201 RPL player market values: 110 exact existing-catalog matches refreshed from the 2026-11-15 snapshot, plus 91 newly added Akron/Orenburg/Rodina roster entries.
 - RPL status remains INCOMPLETE: 12 of 16 clubs have roster rows (336 players). Baltika, Dynamo Makhachkala, Fakel and Krylia Sovetov still require a current, independently verified 2026/27 roster/value source. Do not copy stale pages or infer those squads.
 - The career reset endpoint and immutable-baseline flow were not modified destructively; existing career saves remain untouched.
+
+
+## RPL live Transfermarkt import implementation — 2026-11-29
+- Added a one-time, retryable app-startup importer using Transfermarkt's public club-squad and bulk player APIs for the 2026/27 season. The import validates all 16 RPL clubs and at least 350 unique current players before opening a database write transaction; incomplete or blocked responses leave the existing catalog unchanged.
+- The importer refreshes all current RPL player identities, DOB/nationality/position/contract metadata, current Transfermarkt values and immutable baselines. It preserves EA FC 27 and researched player ratings, recomputes only model-estimate profiles, marks departed catalog-only rows as non-current for new careers, and never modifies active career `players`, fixtures or match history.
+- New career creation now filters out superseded RPL catalog rows marked `rpl_roster_current=false`; reset remains limited to the manager's career saves and leaves the immutable baseline catalog intact.
+- The first live Render startup import is pending verification; do not mark RPL complete until the database reports 16 populated clubs and all 16 rosters pass the importer validation.
