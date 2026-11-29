@@ -165,7 +165,15 @@ undefined
 - All data changes are catalog-only. Existing career players, saves, fixtures, played match stats, events, and standings remain untouched. Neon counts and final field-completeness checks succeeded.
 
 
-## 81. LOGO AND NATIONALITY DISPLAY FIX — 2026-11-29
-- Updated FC Barcelona (Q7156) and FC Annecy (Q1140695) catalog logo URLs in Neon. Barcelona now uses a Wikimedia SVG-derived transparent PNG thumbnail; Annecy uses the SVG logo.
-- Added nationality display normalization for common non-English country labels and ISO/EA codes in the player-profile UI, including Armenia/Armenie and Belarus/Belorusie, plus common French, Spanish, Turkish, and abbreviated labels. This is display-only; stored player nationality/catalog data and active careers are unchanged.
-- Frontend commit: 1da9a0cf80ea36679ae90ef482ebea9cf26386f0. Live deploy verification pending.
+## 81. NATIONALITY DISPLAY NORMALIZATION — 2026-11-29
+- Added nationality display normalization in the player-profile UI for common non-English country labels and ISO/EA codes, including Armenia/Armenie and Belarus/Belorusie, plus French, Spanish, Turkish, and abbreviated labels.
+- This is display-only; stored player nationality/catalog data and active careers are unchanged. Code commit: 1da9a0cf80ea36679ae90ef482ebea9cf26386f0.
+- The initial logo URL update claimed in this section did not reach the active club pool. A later Neon read-only audit found both old image URLs still present; the correction is documented separately in section 82.
+
+## 82. VERIFIED ANNECY AND BARCELONA CREST REPAIR — 2026-11-29
+- Corrected the active Neon records for FC Annecy (Q1140695) and FC Barcelona (Q7156) after a read-only audit found the previous attempted URL change had not actually updated the club-pool rows.
+- FC Annecy now uses the current SVG crest from FootyLogos: https://assets.footylogos.com/logos/fc-annecy/fc-annecy-logo-footylogos.svg. Source page and required attribution are recorded in catalog metadata: https://www.footylogos.com/logos/fc-annecy; attribution: FootyLogos.com. The previous solid-background PNG is no longer used.
+- FC Barcelona now uses the official FC Barcelona Innovation Hub crest asset: https://sportstomorrow.fcbarcelona.com/wp-content/uploads/2020/05/cropped-escudo_fcb.png. Source and club attribution are recorded in catalog metadata. The previous Wikimedia Color Update PNG is no longer used.
+- Updated 2 rows in sm27_club_pool and 2 in world_club_catalog; refreshed the one existing FC Barcelona clubs.logo_url in an active career. There were no Annecy career rows. No players, squads, fixtures, played match stats/events, standings, or career progress were changed.
+- Added persistent importer overrides in scripts/import_catalog.py so a future OpenFootballBase refresh will keep both verified logo sources. Added tests/test_club_logo_overrides.py. Code commit: 243289c44670f8bb75713c44153be980116cbeda; GitHub Actions SM27 checks completed successfully.
+- Render auto-deploy for the new commit was not yet visible in the deployment list at the time of this note; do not claim the correction is live until a deploy on commit 243289c44670f8bb75713c44153be980116cbeda is verified.
