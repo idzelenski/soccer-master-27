@@ -25,10 +25,10 @@ def test_career_reset_keeps_immutable_baselines_and_rebuilds_from_them():
 
 def test_every_career_reset_entry_point_uses_the_same_russian_label():
     source = Path("app/static/app.js").read_text(encoding="utf-8")
-    assert 'id="restart-career"><span class="nav-ico">↻</span>Сброс карьеры' in source
-    assert 'id="profile-restart-career"><span>↻</span>Сброс карьеры' in source
+    assert 'id="restart-career"><span class="nav-ico">↻</span>Новая карьера' in source
+    assert 'id="profile-restart-career"><span>↻</span>Новая карьера' in source
     assert "Новая карьера" not in source
-    assert "Сбросить карьеру?" in source
+    assert "Создать новую карьеру?" in source
 
 
 def test_top_five_transfermarkt_snapshot_is_never_applied_to_rpl():
@@ -44,3 +44,11 @@ def test_catalog_squad_flags_are_derived_from_actual_source_player_rows():
     assert "squad_counts" in source
     assert "has_squad=(s.squad_count>0)" in source
     assert "squad_count=s.squad_count" in source
+
+
+def test_new_career_action_is_explicit_about_deleting_manager_saves():
+    source = Path("app/static/app.js").read_text(encoding="utf-8")
+    assert 'id="restart-career"><span class="nav-ico">↻</span>Новая карьера' in source
+    assert 'id="profile-restart-career"><span>↻</span>Новая карьера' in source
+    assert "Создать новую карьеру?" in source
+    assert "Базовые рейтинги, характеристики и рыночные стоимости игроков" in source
