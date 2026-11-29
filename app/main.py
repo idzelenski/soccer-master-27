@@ -2054,7 +2054,7 @@ def advance_position_training(conn: Connection, game_state_id: str, club_id: str
 def update_player_season_development(
     conn: Connection, game_state_id: str, season: str
 ) -> dict[str, int]:
-    """Apply one bounded season of permanent player growth/decline and update market values."""
+    """Age players and update POT as a forecast, never a hard OVR ceiling."""
     rows = conn.execute(
         """WITH season_stats AS (
                SELECT s.player_id,
@@ -2078,15 +2078,11 @@ def update_player_season_development(
                ) played_clubs
                GROUP BY club_id
            )
-           SELECT p.id,p.overall,p.potential,p.age,p.position,p.attributes,
-                  p.market_value,p.market_value_source,p.growth_progress,
-                  p.form,p.morale,p.original_data,
-                  c.league,c.country,
+           SELECT p.id,p.overall,p.potential,p.age,p.original_data,
                   coalesce(ss.minutes_played,0)::int AS minutes_played,
                   ss.average_rating,
                   coalesce(tm.team_matches,0)::int AS team_matches
            FROM players p
-           JOIN clubs c ON c.id=p.club_id AND c.game_state_id=p.game_state_id
            LEFT JOIN season_stats ss ON ss.player_id=p.id
            LEFT JOIN team_matches tm ON tm.club_id=p.club_id
            WHERE p.game_state_id=%s
@@ -2096,96 +2092,70 @@ def update_player_season_development(
     ).fetchall()
 
     updates = []
-    total_overall_change = 0
+    potential_change_total = 0
     for row in rows:
         player = dict(row)
-        if int(player.get("team_matches") or 0) <= 0:
+        matches = int(player.get("team_matches") or 0)
+        if matches <= 0:
             continue
         original_data = dict(player.get("original_data") or {})
         if original_data.get("sm27_last_progressed_season") == season:
             continue
 
-        overall = max(40, min(100, int(player.get("overall") or 40)))
-        potential = int(player.get("potential") or overall)
         age = max(16, min(45, int(player.get("age") or 24)))
-        attributes = dict(player.get("attributes") or {})
-        delta, remainder = calculate_season_development(
-            overall=overall,
-            potential=potential,
-            age=age,
-            minutes_played=int(player.get("minutes_played") or 0),
-            team_matches=int(player.get("team_matches") or 0),
-            average_rating=player.get("average_rating"),
-            form=player.get("form", 50),
-            morale=player.get("morale", 70),
-            growth_progress=player.get("growth_progress", 0),
-        )
-        new_overall = max(40, min(100, overall + delta))
-        actual_delta = new_overall - overall
-        if actual_delta != delta:
-            remainder = 0.0
+        overall = max(40, min(100, int(player.get("overall") or 40)))
+        potential = max(40, min(100, int(player.get("potential") or overall)))
+        minutes = int(player.get("minutes_played") or 0)
+        minutes_ratio = max(0.0, min(1.0, minutes / max(90, matches * 90)))
+        average_rating = player.get("average_rating")
+        potential_delta = 0
+
+        # POT is the expected career trajectory. Consistent performances can revise
+        # the forecast; a poor season or bad luck can lower it. OVR is never capped by it.
+        if average_rating is not None:
+            rating = float(average_rating)
+            if rating >= 7.30 and minutes_ratio >= 0.45 and age <= 30:
+                potential_delta = 1
+            elif rating <= 5.95 and minutes_ratio < 0.50 and age <= 34:
+                potential_delta = -1
+        elif minutes_ratio < 0.10 and age <= 23:
+            potential_delta = -1
+
+        # Small career-level uncertainty: forecast quality is not perfectly predictable.
+        luck_seed = hashlib.sha256(f"{game_state_id}:{player['id']}:{season}".encode("utf-8")).hexdigest()
+        luck = int(luck_seed[:8], 16) % 100
+        if potential_delta > 0 and luck < 8 and age <= 25:
+            potential_delta += 1
+        elif potential_delta < 0 and luck < 18:
+            potential_delta -= 1
+
+        new_potential = int(clamp(potential + potential_delta, 40, 100))
         new_age = min(45, age + 1)
-        new_attributes = develop_attributes_for_season(
-            str(player.get("position") or "CM"), attributes, actual_delta, season
-        )
-
-        old_model_value = estimated_market_value(
-            overall, potential, age, player.get("league") or "",
-            player.get("country") or "", attributes,
-        )
-        new_model_value = estimated_market_value(
-            new_overall, potential, new_age, player.get("league") or "",
-            player.get("country") or "", new_attributes,
-        )
-        current_value = max(0, int(player.get("market_value") or 0))
-        if current_value:
-            scaled_value = current_value * new_model_value / max(1, old_model_value)
-            new_market_value = max(10_000, min(200_000_000, int(round(scaled_value / 10_000) * 10_000)))
-        else:
-            new_market_value = new_model_value
-
-        baseline_source = str(
-            original_data.get("market_value_source")
-            or player.get("market_value_source")
-            or "SM27 estimate"
-        )
-        if baseline_source in {"Transfermarkt", "SofaScore"}:
-            new_market_value_source = f"{baseline_source} + SM27 seasonal adjustment"
-        else:
-            new_market_value_source = "SM27 seasonal estimate"
-
-        original_data.setdefault(
-            "sm27_baseline",
-            player_baseline_snapshot(overall, potential, current_value, attributes),
-        )
-        original_data.setdefault("market_value_source", baseline_source)
-        original_data["sm27_last_progressed_season"] = season
-        original_data["sm27_last_season_development"] = {
+        original_data["sm27_potential_forecast"] = {
             "season": season,
-            "overall_delta": actual_delta,
-            "minutes_played": int(player.get("minutes_played") or 0),
-            "average_rating": (
-                round(float(player["average_rating"]), 2)
-                if player.get("average_rating") is not None else None
-            ),
+            "forecast": new_potential,
+            "previous_forecast": potential,
+            "season_average_rating": round(float(average_rating), 2) if average_rating is not None else None,
+            "minutes_ratio": round(minutes_ratio, 3),
+            "is_hard_ceiling": False,
         }
-        updates.append((
-            new_age, new_overall, Jsonb(new_attributes), new_market_value,
-            new_market_value_source, remainder, Jsonb(original_data),
-            player["id"], game_state_id,
-        ))
-        total_overall_change += actual_delta
+        original_data["sm27_last_progressed_season"] = season
+        updates.append((new_age, new_potential, Jsonb(original_data), player["id"], game_state_id))
+        potential_change_total += potential_delta
 
     if updates:
         with conn.cursor() as cursor:
             cursor.executemany(
                 """UPDATE players
-                   SET age=%s,overall=%s,attributes=%s,market_value=%s,
-                       market_value_source=%s,growth_progress=%s,original_data=%s,updated_at=now()
+                   SET age=%s,potential=%s,original_data=%s,updated_at=now()
                    WHERE id=%s AND game_state_id=%s""",
                 updates,
             )
-    return {"players": len(updates), "overall_change": total_overall_change}
+    return {
+        "players": len(updates),
+        "overall_change": 0,
+        "potential_change": potential_change_total,
+    }
 
 
 def _allocate_integer(total: int, weights: list[float]) -> list[int]:
@@ -2701,6 +2671,276 @@ def _record_match_detail(
     }
 
 
+def update_players_after_matchday(
+    conn: Connection, game_state_id: str, fixture_ids: list[uuid.UUID]
+) -> dict[str, int]:
+    """Apply skill, base OVR and value changes for clubs just after their matches."""
+    if not fixture_ids:
+        return {"players": 0, "overall_changes": 0}
+
+    rows = conn.execute(
+        """WITH relevant_clubs AS (
+               SELECT home_club_id AS club_id FROM fixtures
+               WHERE game_state_id=%s AND id=ANY(%s)
+               UNION
+               SELECT away_club_id AS club_id FROM fixtures
+               WHERE game_state_id=%s AND id=ANY(%s)
+           ),
+           team_result_rows AS (
+               SELECT club_id,points,
+                      row_number() OVER (PARTITION BY club_id ORDER BY match_date DESC,fixture_id DESC) AS rn
+               FROM (
+                   SELECT f.home_club_id AS club_id,f.match_date,f.id AS fixture_id,
+                          CASE WHEN f.home_score>f.away_score THEN 3
+                               WHEN f.home_score=f.away_score THEN 1 ELSE 0 END AS points
+                   FROM fixtures f
+                   JOIN relevant_clubs rc ON rc.club_id=f.home_club_id
+                   WHERE f.game_state_id=%s AND f.status='completed'
+                   UNION ALL
+                   SELECT f.away_club_id AS club_id,f.match_date,f.id AS fixture_id,
+                          CASE WHEN f.away_score>f.home_score THEN 3
+                               WHEN f.away_score=f.home_score THEN 1 ELSE 0 END AS points
+                   FROM fixtures f
+                   JOIN relevant_clubs rc ON rc.club_id=f.away_club_id
+                   WHERE f.game_state_id=%s AND f.status='completed'
+               ) played_results
+           ),
+           team_hype AS (
+               SELECT club_id,
+                      least(0.02,
+                        count(*) FILTER (WHERE points=3)*0.003
+                        + count(*) FILTER (WHERE points=1)*0.001
+                      )::float AS hype_percent
+               FROM team_result_rows
+               WHERE rn<=5
+               GROUP BY club_id
+           ),
+           current_stats AS (
+               SELECT s.player_id,
+                      coalesce(sum(s.minutes_played),0)::int AS minutes_played,
+                      avg(s.rating)::float AS average_rating,
+                      coalesce(sum(s.goals),0)::int AS goals,
+                      coalesce(sum(s.assists),0)::int AS assists,
+                      coalesce(sum(s.shots),0)::int AS shots,
+                      coalesce(sum(s.shots_on_target),0)::int AS shots_on_target,
+                      coalesce(sum(s.passes),0)::int AS passes,
+                      coalesce(sum(s.accurate_passes),0)::int AS accurate_passes,
+                      coalesce(sum(s.tackles),0)::int AS tackles,
+                      coalesce(sum(s.interceptions),0)::int AS interceptions,
+                      coalesce(sum(s.key_passes),0)::int AS key_passes,
+                      coalesce(sum(s.saves),0)::int AS saves,
+                      coalesce(sum(s.yellow_cards),0)::int AS yellow_cards,
+                      coalesce(sum(s.red_cards),0)::int AS red_cards,
+                      bool_or(s.clean_sheet) AS clean_sheet,
+                      bool_or(s.is_mvp) AS is_mvp
+               FROM fixture_player_stats s
+               WHERE s.game_state_id=%s AND s.fixture_id=ANY(%s)
+               GROUP BY s.player_id
+           ),
+           recent_player_rows AS (
+               SELECT s.player_id,s.rating,s.goals,s.assists,s.saves,s.clean_sheet,
+                      row_number() OVER (PARTITION BY s.player_id ORDER BY f.match_date DESC,f.id DESC) AS rn
+               FROM fixture_player_stats s
+               JOIN fixtures f ON f.id=s.fixture_id AND f.game_state_id=s.game_state_id
+               WHERE s.game_state_id=%s AND f.status='completed' AND s.minutes_played>0
+           ),
+           recent_player_form AS (
+               SELECT player_id,
+                      avg(rating)::float AS average_rating,
+                      coalesce(sum(goals),0)::int AS goals,
+                      coalesce(sum(assists),0)::int AS assists,
+                      coalesce(sum(saves),0)::int AS saves,
+                      count(*) FILTER (WHERE clean_sheet)::int AS clean_sheets
+               FROM recent_player_rows
+               WHERE rn<=5
+               GROUP BY player_id
+           )
+           SELECT p.id,p.overall,p.potential,p.age,p.position,p.attributes,
+                  p.market_value,p.market_value_source,p.original_data,p.growth_progress,
+                  c.league,c.country,
+                  coalesce(cs.minutes_played,0)::int AS minutes_played,
+                  cs.average_rating,coalesce(cs.goals,0)::int AS goals,
+                  coalesce(cs.assists,0)::int AS assists,
+                  coalesce(cs.shots,0)::int AS shots,
+                  coalesce(cs.shots_on_target,0)::int AS shots_on_target,
+                  coalesce(cs.passes,0)::int AS passes,
+                  coalesce(cs.accurate_passes,0)::int AS accurate_passes,
+                  coalesce(cs.tackles,0)::int AS tackles,
+                  coalesce(cs.interceptions,0)::int AS interceptions,
+                  coalesce(cs.key_passes,0)::int AS key_passes,
+                  coalesce(cs.saves,0)::int AS saves,
+                  coalesce(cs.yellow_cards,0)::int AS yellow_cards,
+                  coalesce(cs.red_cards,0)::int AS red_cards,
+                  coalesce(cs.clean_sheet,false) AS clean_sheet,
+                  coalesce(cs.is_mvp,false) AS is_mvp,
+                  rpf.average_rating AS recent_average_rating,
+                  coalesce(rpf.goals,0)::int AS recent_goals,
+                  coalesce(rpf.assists,0)::int AS recent_assists,
+                  coalesce(rpf.saves,0)::int AS recent_saves,
+                  coalesce(rpf.clean_sheets,0)::int AS recent_clean_sheets,
+                  coalesce(th.hype_percent,0)::float AS hype_percent
+           FROM players p
+           JOIN clubs c ON c.id=p.club_id AND c.game_state_id=p.game_state_id
+           JOIN relevant_clubs rc ON rc.club_id=p.club_id
+           LEFT JOIN current_stats cs ON cs.player_id=p.id
+           LEFT JOIN recent_player_form rpf ON rpf.player_id=p.id
+           LEFT JOIN team_hype th ON th.club_id=p.club_id
+           WHERE p.game_state_id=%s
+             AND COALESCE(p.original_data->>'roster_excluded','false') <> 'true'
+           ORDER BY p.id""",
+        (
+            game_state_id, fixture_ids,
+            game_state_id, fixture_ids,
+            game_state_id, game_state_id,
+            game_state_id, fixture_ids,
+            game_state_id,
+            game_state_id,
+        ),
+    ).fetchall()
+
+    updates = []
+    total_overall_change = 0
+    for row in rows:
+        player = dict(row)
+        original_data = dict(player.get("original_data") or {})
+        attributes = dict(player.get("attributes") or {})
+        overall = int(player.get("overall") or 40)
+        potential = int(player.get("potential") or overall)
+        age = int(player.get("age") or 24)
+        baseline = dict(original_data.get("sm27_baseline") or {})
+        baseline_overall = int(baseline.get("overall") or overall)
+        baseline_potential = int(baseline.get("potential") or potential)
+        baseline_attributes = dict(baseline.get("attributes") or attributes)
+        baseline_value = int(baseline.get("market_value") or player.get("market_value") or 0)
+        baseline_source = str(
+            original_data.get("market_value_source")
+            or player.get("market_value_source")
+            or "TacticOn estimate"
+        )
+
+        minutes = int(player.get("minutes_played") or 0)
+        new_attributes = attributes
+        if minutes > 0:
+            if age <= 21:
+                age_factor = 1.12
+            elif age <= 24:
+                age_factor = 1.05
+            elif age <= 28:
+                age_factor = 1.0
+            elif age <= 31:
+                age_factor = 0.86
+            elif age <= 34:
+                age_factor = 0.68
+            else:
+                age_factor = 0.48
+            # POT changes the expected pace, not the maximum possible OVR.
+            growth_multiplier = clamp(1.0 + (potential - overall) * 0.003, 0.86, 1.12) * age_factor
+            seed_text = f"{game_state_id}:{player['id']}:{','.join(str(item) for item in fixture_ids)}"
+            seed = int(hashlib.sha256(seed_text.encode("utf-8")).hexdigest()[:8], 16)
+            luck = (seed / 0xFFFFFFFF - 0.5) * 0.05
+            match_stats = {
+                "minutes_played": minutes,
+                "rating": player.get("average_rating"),
+                "goals": player.get("goals"),
+                "assists": player.get("assists"),
+                "shots": player.get("shots"),
+                "shots_on_target": player.get("shots_on_target"),
+                "passes": player.get("passes"),
+                "accurate_passes": player.get("accurate_passes"),
+                "tackles": player.get("tackles"),
+                "interceptions": player.get("interceptions"),
+                "key_passes": player.get("key_passes"),
+                "saves": player.get("saves"),
+                "yellow_cards": player.get("yellow_cards"),
+                "red_cards": player.get("red_cards"),
+                "clean_sheet": player.get("clean_sheet"),
+                "is_mvp": player.get("is_mvp"),
+            }
+            new_attributes = apply_match_attribute_progress(
+                str(player.get("position") or "CM"),
+                attributes,
+                match_stats,
+                growth_multiplier=growth_multiplier,
+                random_factor=luck,
+            )
+
+        new_overall = overall_from_attribute_delta(
+            str(player.get("position") or "CM"),
+            baseline_overall,
+            baseline_attributes,
+            new_attributes,
+        )
+        old_model_value = estimated_market_value(
+            baseline_overall, baseline_potential, age,
+            player.get("league") or "", player.get("country") or "", baseline_attributes,
+        )
+        new_model_value = estimated_market_value(
+            new_overall, potential, age,
+            player.get("league") or "", player.get("country") or "", new_attributes,
+        )
+        if baseline_value > 0:
+            dynamic_value = baseline_value * new_model_value / max(1, old_model_value)
+        else:
+            dynamic_value = new_model_value
+
+        individual_multiplier = player_market_performance_multiplier(
+            player.get("recent_average_rating"),
+            int(player.get("recent_goals") or 0),
+            int(player.get("recent_assists") or 0),
+            int(player.get("recent_saves") or 0),
+            int(player.get("recent_clean_sheets") or 0),
+        )
+        team_hype = float(player.get("hype_percent") or 0.0)
+        new_market_value = int(clamp(
+            round(dynamic_value * individual_multiplier * (1.0 + team_hype) / 10_000) * 10_000,
+            10_000, 200_000_000,
+        ))
+
+        if baseline_source in {"Transfermarkt", "SofaScore"}:
+            new_value_source = f"{baseline_source} + TacticOn live adjustment"
+        else:
+            new_value_source = "TacticOn live estimate"
+
+        # Only initialize a missing snapshot; never replace the immutable start values.
+        original_data.setdefault("sm27_baseline", {
+            "overall": baseline_overall,
+            "potential": baseline_potential,
+            "market_value": baseline_value,
+            "attributes": baseline_attributes,
+            "captured_at_creation": True,
+        })
+        original_data.setdefault("market_value_source", baseline_source)
+        original_data["sm27_last_match_development"] = {
+            "minutes": minutes,
+            "rating": round(float(player["average_rating"]), 2) if player.get("average_rating") is not None else None,
+            "goals": int(player.get("goals") or 0),
+            "assists": int(player.get("assists") or 0),
+            "overall_before": overall,
+            "overall_after": new_overall,
+        }
+        original_data["sm27_live_market_value"] = {
+            "team_hype_percent": round(team_hype * 100, 2),
+            "individual_multiplier": round(individual_multiplier, 4),
+            "baseline_value": baseline_value,
+        }
+        updates.append((
+            new_overall, Jsonb(new_attributes), new_market_value, new_value_source,
+            Jsonb(original_data), player["id"], game_state_id,
+        ))
+        total_overall_change += new_overall - overall
+
+    if updates:
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """UPDATE players
+                   SET overall=%s,attributes=%s,market_value=%s,market_value_source=%s,
+                       original_data=%s,updated_at=now()
+                   WHERE id=%s AND game_state_id=%s""",
+                updates,
+            )
+    return {"players": len(updates), "overall_changes": total_overall_change}
+
+
 def simulate_matchday(
     conn: Connection,
     save: dict,
@@ -2788,6 +3028,13 @@ def simulate_matchday(
         completed.append(match_result)
         if str(fixture["home_club_id"]) == managed_club_id or str(fixture["away_club_id"]) == managed_club_id:
             manager_results.append(match_result)
+
+    if completed:
+        update_players_after_matchday(
+            conn,
+            str(save["id"]),
+            [uuid.UUID(item["fixture_id"]) for item in completed],
+        )
 
     if rows:
         conn.execute(
