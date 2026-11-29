@@ -365,7 +365,7 @@ function shell(content, title = 'Обзор') {
       <div class="nav-label">МЕНЕДЖМЕНТ</div>
       <nav class="nav-list">${navItems().map(([id,icon,label])=>`<button class="nav-item ${state.tab===id?'active':''}" data-nav="${id}"><span class="nav-ico">${icon}</span>${label}</button>`).join('')}</nav>
       <div class="nav-label">АККАУНТ</div><nav class="nav-list account-nav">
-        <button class="nav-item" id="restart-career"><span class="nav-ico">↻</span>Новая карьера</button>
+        <button class="nav-item" id="restart-career"><span class="nav-ico">↻</span>Сброс карьеры</button>
         <button class="nav-item" id="logout"><span class="nav-ico">↪</span>Выйти</button>
       </nav>
       <div class="sidebar-bottom"><div class="club-mini">${crest(club,state.save?.logo_url)}<span><b>${esc(club)}</b><small>${esc(state.save?.league || 'Сезон 2026/27')}</small></span></div></div>
@@ -405,13 +405,13 @@ function shell(content, title = 'Обзор') {
   };
 }
 async function restartCareer() {
-  if (!window.confirm('Начать новую карьеру? Все текущие сохранения и связанные игровые данные будут удалены. Новая карьера начнётся с исходных данных SM27.')) return;
+  if (!window.confirm('Сбросить карьеру? Все сохранения этого менеджера и игровые данные будут удалены. При выборе клуба новая карьера будет создана из базовых данных каталога SM27.')) return;
   const button=document.getElementById('restart-career'); if(button) button.disabled=true;
   try {
     await api('/api/saves/restart',{method:'POST',body:'{}'});
     state.save=null;state.tab='home';state.tactics=null;state.squad=[];state.fixtures=[];state.selectedTournamentId=null;
     await loadClubPage();
-    toast('Карьера завершена. Выбери новый клуб.');
+    toast('Карьера сброшена. Выбери клуб для новой карьеры.');
   } catch(err){toast(err.message,true);if(button)button.disabled=false;}
 }
 function renderHome(data) {
