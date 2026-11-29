@@ -585,6 +585,10 @@ def tournament_logo_url(name: str | None, country: str | None = None) -> str | N
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Ligue%201%20McDonald%27s%20logo.svg"
     if "eredivisie" in title:
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Eredivisie%20nieuw%20logo%202017-.svg"
+    if "belgian pro league" in title or ("pro league" in title and "belgium" in nation):
+        return "https://commons.wikimedia.org/wiki/Special:FilePath/Belgian%20Pro%20League%20logo%20(2020,%20boxed).svg"
+    if "süper lig" in title or "super lig" in title:
+        return "https://commons.wikimedia.org/wiki/Special:FilePath/Trendyol%20S%C3%BCper%20Lig%20logo%20dikey.svg"
     if "primeira liga" in title or "liga portugal" in title:
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Liga%20Portugal%20Betclic%20logo.svg"
     if "major league soccer" in title or title == "mls":
