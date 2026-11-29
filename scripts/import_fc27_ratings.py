@@ -23,7 +23,7 @@ from psycopg.types.json import Jsonb
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.researched_profiles import get_researched_profile
-from app.player_baselines import backfill_player_baseline_catalog
+from app.player_baselines import backfill_player_baseline_catalog, build_baseline_values
 
 ENDPOINT = "https://drop-api.ea.com/rating/ea-sports-fc"
 PAGE_SIZE = 100
@@ -44,7 +44,34 @@ SPECIAL_COUNTRIES = {
 FIFA_TO_ISO3 = {
     "POR":"PRT","NED":"NLD","GER":"DEU","SUI":"CHE","RSA":"ZAF",
     "CRC":"CRI","URU":"URY","CRO":"HRV","GRE":"GRC","DEN":"DNK",
-    "KSA":"SAU","UAE":"ARE",
+    "KSA":"SAU","UAE":"ARE","NGR":"NGA","NIG":"NER","ROM":"ROU",
+    "SER":"SRB","SPA":"ESP","ANG":"AGO","GAM":"GMB","TAN":"TZA",
+    "CGO":"COG","CUR":"CUW","JAP":"JPN","ALG":"DZA","GUI":"GIN",
+    "GBS":"GNB","BUL":"BGR","CHI":"CHL","HON":"HND","PAR":"PRY",
+    "ZAM":"ZMB","SLO":"SVN","SWI":"CHE",
+}
+COUNTRY_ALIASES = {
+    "belgique":"BEL","belgie":"BEL","belgië":"BEL","vlag belgie":"BEL",
+    "pays-bas":"NED","pays bas":"NED","nederland":"NED","holland":"NED",
+    "cote d ivoire":"CIV","senegal":"SEN","japon":"JPN","norvege":"NOR",
+    "suede":"SWE","suisse":"SUI","allemagne":"GER","espagne":"ESP",
+    "maroc":"MAR","turquie":"TUR","cameroun":"CMR","angleterre":"ENG",
+    "ecosse":"SCO","serbie":"SER","slovenie":"SVN","bosnie herzegovine":"BIH",
+    "afrique du sud":"RSA","algerie":"ALG","tunisie":"TUN","grece":"GRE",
+    "italie":"ITA","irlande":"IRL","islande":"ISL","finlande":"FIN",
+    "australie":"AUS","colombie":"COL","chili":"CHI","zimbabwe":"ZIM",
+    "gambie":"GAM","ghana":"GHA","indonesie":"IDN","israel":"ISR",
+    "madagascar":"MAD","moldavie":"MDA","montenegro":"MNE","nigeria":"NGA",
+    "pologne":"POL","roumanie":"ROU","togo":"TOG","bulgarie":"BUL",
+    "albanie":"ALB","macedoine du nord":"MKD","autriche":"AUT",
+    "guadeloupe":"GLP","republique democratique du congo":"COD",
+    "republique centrafricaine":"CAF","portugal":"POR","brasil":"BRA",
+    "equateur":"ECU","guinee":"GUI","guinee bissau":"GBS","liban":"LBN",
+    "martinique":"MTQ","almanya":"GER","avusturya":"AUT","belcika":"BEL",
+    "benin":"BEN","bosna hersek":"BIH","fildisi sahili":"CIV",
+    "guney kore":"KOR","nijerya":"NGA","portekiz":"POR","romanya":"ROU",
+    "sirbistan":"SER","turkiye":"TUR","cekya":"CZE","kosova":"KOS",
+    "curacao":"CUR","groot brittannie":"GBR",
 }
 POSITION_GROUPS = {
     "GK": {"GK"},
@@ -87,16 +114,26 @@ def normalise_name(value: str | None) -> str:
 
 
 def alpha3(value: str | None) -> str:
-    key = (value or "").strip()
+    key = (value or "").strip().casefold()
     if not key:
         return ""
-    if key.casefold() in SPECIAL_COUNTRIES:
-        return SPECIAL_COUNTRIES[key.casefold()]
+    key = re.sub(r"^(?:vlag van |vlag uit |vlag |drapeau de |drapeau du |drapeau des )", "", key).strip()
+    folded = unicodedata.normalize("NFKD", key)
+    folded = "".join(char for char in folded if not unicodedata.combining(char))
+    folded = re.sub(r"[^a-z0-9]+", " ", folded).strip()
+    if key in SPECIAL_COUNTRIES:
+        return SPECIAL_COUNTRIES[key]
+    if folded in SPECIAL_COUNTRIES:
+        return SPECIAL_COUNTRIES[folded]
+    alias = COUNTRY_ALIASES.get(folded)
+    if alias:
+        code = alias.upper()
+        return FIFA_TO_ISO3.get(code, code)
     upper = key.upper()
     if len(upper) == 3:
         return FIFA_TO_ISO3.get(upper, upper)
     try:
-        return pycountry.countries.lookup(key).alpha_3
+        return pycountry.countries.lookup(folded or key).alpha_3
     except LookupError:
         return ""
 
@@ -370,11 +407,17 @@ def club_match_score(left, right):
 
 
 def choose_match(name, nationality, club_name, position, index):
+    """Match exact normalized names conservatively, allowing broad source positions."""
     candidates = index.get(normalise_name(name), [])
     if not candidates:
         return None
     nation = alpha3(nationality)
     source_group = position_group(position)
+    raw_position = (position or "").strip().upper()
+    broad_source_position = raw_position in {
+        "DF","MF","FW","D","M","F","DEFENDER","DEFENCE",
+        "MIDFIELDER","MIDFIELD","FORWARD","ATTACKER","STRIKER",
+    }
     ranked = []
     for candidate in candidates:
         score = 0
@@ -383,27 +426,37 @@ def choose_match(name, nationality, club_name, position, index):
             if nation != candidate_nation:
                 continue
             score += 10
+        club_score = club_match_score(club_name, candidate["club_name"])
         candidate_group = position_group(candidate["position"])
         wide_role_match = (
-            (source_group == "FW" and candidate["position"] in {"LM", "RM"})
-            or (source_group == "MF" and candidate["position"] in {"LW", "RW"})
+            (source_group == "FW" and candidate["position"] in {"LM","RM"})
+            or (source_group == "MF" and candidate["position"] in {"LW","RW"})
         )
-        if source_group and candidate_group:
-            if source_group != candidate_group and not wide_role_match:
+        if source_group and candidate_group and source_group != candidate_group:
+            # OpenFootballBase often supplies only DF/MF/FW. In that case the
+            # exact person name plus a matching country or club is stronger
+            # evidence than the broad position label. Specific source positions
+            # must still agree with EA's position group.
+            identity_anchor = (
+                (nation and candidate_nation and nation == candidate_nation)
+                or club_score >= 3
+            )
+            if not broad_source_position or not identity_anchor:
                 continue
+            score += 1
+        elif source_group and candidate_group:
             score += 2 if wide_role_match else 3
-        club_score = club_match_score(club_name, candidate["club_name"])
-        # Never attach a player to a different club, even when the name is unique.
+        # If names collide, require a same-club candidate to avoid cross-club matches.
         if club_score < 3 and len(candidates) > 1:
             continue
         score += club_score
-        if (position or "").upper() == candidate["position"]:
+        if raw_position == candidate["position"]:
             score += 1
-        ranked.append((score, club_score, candidate))
+        ranked.append((score,club_score,candidate))
     if not ranked:
         return None
-    ranked.sort(key=lambda item: (item[0], item[1], item[2]["overall"]), reverse=True)
-    if len(ranked) > 1 and ranked[0][:2] == ranked[1][:2]:
+    ranked.sort(key=lambda item:(item[0],item[1],item[2]["overall"]),reverse=True)
+    if len(ranked)>1 and ranked[0][:2] == ranked[1][:2]:
         return None
     return ranked[0][2]
 
@@ -494,6 +547,61 @@ def sync_player_baseline_catalog(conn: psycopg.Connection) -> int:
     return cursor.rowcount
 
 
+def refresh_verified_ea_baselines(conn: psycopg.Connection) -> int:
+    """Refresh captured model-only baselines when their players gain exact EA matches."""
+    rows = conn.execute("""
+        SELECT b.source_id,b.name,b.date_of_birth,b.nationality,b.source_position,
+               wp.market_value_eur,wp.market_value_as_of,wp.source_url,
+               wp.fc27_player_id,fc.overall AS fc27_overall,fc.potential AS fc27_potential,
+               fc.attributes AS fc27_attributes,fc.position AS fc27_position,
+               fc.source_url AS ea_source_url,p.club_name,p.country,p.league_name,
+               p.league_code,p.team_strength
+        FROM sm27_player_baseline_catalog b
+        JOIN world_player_catalog wp ON wp.source_id=b.source_id
+        JOIN world_club_catalog wc ON wc.source_id=wp.club_source_id
+        JOIN sm27_club_pool p ON p.source_id=wp.club_source_id
+        JOIN fc27_player_catalog fc ON fc.ea_player_id=wp.fc27_player_id
+        WHERE b.baseline_captured_at IS NOT NULL
+          AND b.baseline_profile_source='SM27 model estimate · no EA FC 27 player match'
+          AND wc.league_code IN ('PRT-PL','TUR-SL','NLD-ED','BEL-PL')
+          AND wp.fc27_player_id IS NOT NULL
+    """).fetchall()
+    updates = []
+    for row in rows:
+        values = build_baseline_values(dict(row))
+        updates.append((
+            row["fc27_player_id"],values["baseline_position"],values["baseline_overall"],
+            row["fc27_potential"],Jsonb(row["fc27_attributes"] or {}),
+            values["baseline_age"],values["baseline_position"],values["baseline_overall"],
+            values["baseline_potential"],values["baseline_market_value"],
+            values["baseline_market_value_as_of"],values["baseline_market_value_source"],
+            values["baseline_weekly_wage"],values["baseline_contract_end"],
+            Jsonb(values["baseline_attributes"]),values["baseline_profile_source"],
+            values["baseline_source_name"],values["baseline_source_url"],
+            Jsonb(values["baseline_research"]),values["baseline_wage_source"],
+            values["baseline_model_version"],row["source_id"],
+        ))
+    if updates:
+        with conn.cursor() as cursor:
+            cursor.executemany("""
+                UPDATE sm27_player_baseline_catalog
+                SET fc27_player_id=%s,fc27_position=%s,fc27_overall=%s,
+                    fc27_potential=%s,fc27_attributes=%s,
+                    baseline_age=%s,baseline_position=%s,baseline_overall=%s,
+                    baseline_potential=%s,baseline_market_value=%s,
+                    baseline_market_value_as_of=%s,baseline_market_value_source=%s,
+                    baseline_weekly_wage=%s,baseline_contract_end=%s,
+                    baseline_attributes=%s,baseline_profile_source=%s,
+                    baseline_source_name=%s,baseline_source_url=%s,
+                    baseline_research=%s,baseline_wage_source=%s,
+                    baseline_model_version=%s
+                WHERE source_id=%s
+                  AND baseline_captured_at IS NOT NULL
+                  AND baseline_profile_source='SM27 model estimate · no EA FC 27 player match'
+            """, updates)
+    return len(updates)
+
+
 def main(database_url: str | None = None) -> None:
     database_url = database_url or os.environ.get("DATABASE_URL")
     if not database_url:
@@ -504,11 +612,13 @@ def main(database_url: str | None = None) -> None:
         import_catalog(conn,records)
         matched=update_world_player_matches(conn,match_candidates(records))
         synced=sync_player_baseline_catalog(conn)
+        refreshed=refresh_verified_ea_baselines(conn)
         initialized=backfill_player_baseline_catalog(conn)
         conn.commit()
     print(
         f"FC 27 import complete. matched={matched}, source_synced={synced}, "
-        f"baselines_initialized={initialized}, total_catalog={len(records)}"
+        f"baselines_refreshed={refreshed}, baselines_initialized={initialized}, "
+        f"total_catalog={len(records)}"
     )
 
 
