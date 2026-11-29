@@ -1,0 +1,38 @@
+name: Collect missing RPL Transfermarkt squads
+
+on:
+  push:
+    branches:
+      - sm27/rpl-transfermarkt-completion
+    paths:
+      - "scripts/scrape_rpl_transfermarkt.py"
+      - ".github/workflows/scrape-rpl-transfermarkt.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ github.ref_name }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch current 2026/27 squads and values from Transfermarkt
+        run: python scripts/scrape_rpl_transfermarkt.py --out data/rpl_transfermarkt_missing_2026_11.json
+      - name: Commit verified source snapshot to the work branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/rpl_transfermarkt_missing_2026_11.json
+          if git diff --cached --quiet; then
+            echo "No snapshot changes."
+          else
+            git commit -m "Add November 2026 Transfermarkt RPL squads"
+            git push
+          fi
