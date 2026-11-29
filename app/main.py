@@ -317,7 +317,8 @@ def flag_for_nationality(value: str | None) -> str:
     for candidate in (key, ascii_original):
         if candidate in FLAG_SPECIAL_CODES:
             return FLAG_SPECIAL_CODES[candidate]
-    key = re.sub(r"^(?:drapeau de |drapeau du |drapeau des |flag of )", "", key).strip()
+    key = re.sub(r"^(?:drapeau de |drapeau du |drapeau des |flag of |vlag van |vlag uit )", "", key).strip()
+    key = re.sub(r"^vlag ", "", key).strip()
     key = re.sub(r"^(?:la |le |les |l['’])", "", key).strip()
     ascii_key = unicodedata.normalize("NFKD", key).encode("ascii", "ignore").decode("ascii")
     for candidate in (key, ascii_key):
@@ -338,21 +339,21 @@ def flag_for_nationality(value: str | None) -> str:
 
 
 def backfill_player_nationality_flags(conn: Connection) -> int:
-    """Persist normalized ISO flag codes for existing career players with blank flags."""
+    """Persist and correct ISO flag codes for existing career players."""
     rows = conn.execute(
-        """SELECT id,nationality FROM players
-           WHERE coalesce(nationality_flag,'')='' AND coalesce(nationality,'')<>''"""
+        """SELECT id,nationality,nationality_flag FROM players
+           WHERE coalesce(nationality,'')<>''"""
     ).fetchall()
     updates = []
     for row in rows:
         flag = flag_for_nationality(row.get("nationality"))
-        if flag:
-            updates.append((flag, row["id"]))
+        if flag and flag != (row.get("nationality_flag") or ""):
+            updates.append((flag,row["id"],flag))
     if updates:
         with conn.cursor() as cursor:
             cursor.executemany(
                 """UPDATE players SET nationality_flag=%s,updated_at=now()
-                   WHERE id=%s AND coalesce(nationality_flag,'')=''""",
+                   WHERE id=%s AND coalesce(nationality_flag,'') IS DISTINCT FROM %s""",
                 updates,
             )
     return len(updates)
