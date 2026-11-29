@@ -3026,15 +3026,15 @@ def simulate_matchday(
             "mvp": details.get("mvp"),
         }
         completed.append(match_result)
-        if str(fixture["home_club_id"]) == managed_club_id or str(fixture["away_club_id"]) == managed_club_id:
-            manager_results.append(match_result)
-
-    if completed:
+        # Apply permanent individual development and market updates immediately after
+        # this fixture, before the next fixture in the simulation is processed.
         update_players_after_matchday(
             conn,
             str(save["id"]),
-            [uuid.UUID(item["fixture_id"]) for item in completed],
+            [uuid.UUID(str(fixture["id"]))],
         )
+        if str(fixture["home_club_id"]) == managed_club_id or str(fixture["away_club_id"]) == managed_club_id:
+            manager_results.append(match_result)
 
     if rows:
         conn.execute(
