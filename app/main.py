@@ -1293,7 +1293,7 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
         teams.append(selected)
     log_stage(f"catalogue clubs={len(teams)}")
 
-    league_name = selected.get("league_name") or "TacticOn League"
+    league_name = selected.get("league_name") or "Soccer Master League"
     calendar_year_season = league_code in {"USA-MLS", "BRA-SA", "ARG-PD"}
     season_label = "2026" if calendar_year_season else "2026/27"
     career_start_date = (
