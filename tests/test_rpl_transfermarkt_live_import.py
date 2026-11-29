@@ -58,3 +58,20 @@ def test_live_transfermarkt_import_is_catalog_only_and_validates_all_rpl_clubs()
     assert "UPDATE players" not in source
     assert "DELETE FROM game_states" not in source
     assert "sm27_rpl_transfermarkt_import_state" in migration
+
+
+def test_jsonb_roster_season_parameters_are_explicitly_typed():
+    from pathlib import Path
+
+    source = Path("scripts/import_rpl_transfermarkt_live.py").read_text(encoding="utf-8")
+    assert source.count("rpl_roster_season',%s::text") == 2
+    assert "rpl_roster_season',%s)" not in source
+
+
+def test_failed_rpl_import_is_retried_after_the_type_fix():
+    from pathlib import Path
+
+    migration = Path("sql/018_rpl_transfermarkt_retry_2026_11.sql").read_text(encoding="utf-8")
+    assert "status='failed'" in migration
+    assert "attempted_at=now()-interval '31 minutes'" in migration
+    assert "status<>'succeeded'" in migration
