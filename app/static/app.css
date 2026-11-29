@@ -1317,3 +1317,138 @@ body {
   border-radius: 4px;
   background: linear-gradient(90deg, #55dcca, #9cafff);
 }
+
+
+/* Soccer Master 27 Career Mode — horizontal hub layout inspired by modern football career UIs */
+:root {
+  --bg: #080e19;
+  --bg-soft: #0e1726;
+  --panel: #111d30;
+  --panel-raised: #192940;
+  --panel-hover: #203752;
+  --line: rgba(190, 215, 246, .10);
+  --line-strong: rgba(190, 215, 246, .19);
+  --text: #f3f6fc;
+  --muted: #9eb0c8;
+  --muted-2: #7186a4;
+  --green: #39d6d0;
+  --green-bright: #83f0e9;
+  --lime: #b7e5ff;
+  --radius: 12px;
+}
+body {
+  background:
+    radial-gradient(ellipse at 75% -18%, rgba(32, 113, 166, .19), transparent 43%),
+    radial-gradient(ellipse at 8% 0%, rgba(30, 78, 118, .14), transparent 38%),
+    var(--bg);
+  color: var(--text);
+}
+.career-shell { min-height:100vh; display:flex; flex-direction:column; width:100%; max-width:1920px; margin:0 auto; background:rgba(7,13,23,.42); }
+.career-header { display:flex; align-items:center; justify-content:space-between; gap:24px; min-height:82px; padding:13px clamp(16px,3vw,46px); border-bottom:1px solid var(--line); background:rgba(8,15,27,.94); }
+.career-brand,.career-club-context,.career-header-right { display:flex; align-items:center; min-width:0; }
+.career-brand { gap:12px; flex:0 0 auto; }
+.career-brand .brand-icon { width:42px; height:42px; border-radius:9px; background:linear-gradient(145deg,#45d7d0,#208eaf); color:#06141e; font:900 12px Manrope; letter-spacing:-.5px; box-shadow:none; }
+.career-brand strong { display:block; font:900 14px Manrope; letter-spacing:.025em; color:#f7f9ff; }
+.career-brand small { display:block; margin-top:3px; color:#8097b5; font-size:8px; letter-spacing:.18em; }
+.career-club-context { gap:10px; margin-left:auto; margin-right:28px; }
+.career-club-context .crest { width:35px; height:35px; flex-basis:35px; border-radius:6px; background:#16283c; }
+.career-club-context .crest img { background:transparent; }
+.career-club-context b { display:block; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
+.career-club-context small { display:block; margin-top:3px; color:var(--muted-2); font-size:9px; }
+.career-header-right { gap:20px; flex:0 0 auto; }
+.career-date { min-width:95px; padding-right:17px; border-right:1px solid var(--line); text-align:right; }
+.career-date b { display:block; font:800 12px Manrope; color:#e8f2ff; }
+.career-date small { display:block; margin-top:4px; color:var(--muted-2); font-size:9px; }
+.career-header .manager-chip { border:0; padding:0; }
+.career-header .avatar { border-radius:7px; color:#06141e; background:#67d8d1; }
+.career-primary-nav { display:flex; align-items:stretch; gap:clamp(12px,2.4vw,36px); min-height:54px; padding:0 clamp(16px,3vw,46px); border-bottom:1px solid var(--line); background:#0c1625; overflow-x:auto; }
+.career-primary-item { position:relative; flex:0 0 auto; display:flex; align-items:center; gap:9px; min-width:90px; padding:0 5px; border:0; border-radius:0; background:transparent; color:#a0b2ca; text-transform:uppercase; font:800 10px Manrope; letter-spacing:.10em; }
+.career-primary-item span { font-size:16px; color:#85a2c2; }
+.career-primary-item:hover { color:#fff; }
+.career-primary-item.active { color:#f4fbff; }
+.career-primary-item.active span { color:var(--green-bright); }
+.career-primary-item.active:after { content:''; position:absolute; left:0; right:0; bottom:0; height:3px; background:var(--green); box-shadow:0 0 14px rgba(57,214,208,.42); }
+.career-secondary-nav { display:flex; align-items:center; gap:7px; min-height:48px; padding:0 clamp(16px,3vw,46px); border-bottom:1px solid var(--line); background:rgba(14,24,39,.88); overflow-x:auto; }
+.career-secondary-item { flex:0 0 auto; border:1px solid transparent; border-radius:5px; background:transparent; color:#8fa4bf; padding:8px 13px; font-size:10px; font-weight:800; white-space:nowrap; }
+.career-secondary-item:hover { color:#f3f8ff; background:rgba(255,255,255,.04); }
+.career-secondary-item.active { color:#8cf0e7; border-color:rgba(57,214,208,.24); background:rgba(57,214,208,.09); }
+.career-main { flex:1; min-width:0; width:min(100%,1700px); margin:0 auto; padding:17px clamp(14px,2.6vw,42px) 55px; }
+.career-breadcrumb { display:flex; align-items:center; gap:9px; margin:0 0 8px; color:#7188a5; font-size:9px; text-transform:uppercase; letter-spacing:.12em; }
+.career-breadcrumb i { color:#4f6b8c; font-style:normal; font-size:15px; }
+.career-breadcrumb b { color:#c2d2e7; font-weight:800; }
+.career-main .page-head { margin:13px 0 20px; align-items:center; }
+.career-main .page-head h1 { font-size:clamp(24px,2.5vw,32px); letter-spacing:-.035em; }
+.career-main .eyebrow { color:#70ddd8; }
+.career-main .panel { background:linear-gradient(145deg,rgba(18,31,50,.98),rgba(12,23,39,.98)); border:1px solid rgba(177,205,237,.11); border-radius:11px; box-shadow:0 10px 24px rgba(0,0,0,.12); }
+.career-main .panel-head h3 { font-size:12px; letter-spacing:.035em; text-transform:uppercase; }
+.career-main .hero-match { background:radial-gradient(circle at 50% 80%,rgba(57,214,208,.12),transparent 43%),linear-gradient(120deg,#153a54,#10243a 60%,#0d1a2c); }
+.career-main .btn-primary { background:linear-gradient(120deg,#65e1db,#a2f1e7); color:#071a25; border-radius:6px; box-shadow:none; }
+.career-main .btn-secondary { background:rgba(57,214,208,.10); border:1px solid rgba(57,214,208,.22); color:#86eee6; border-radius:6px; }
+.career-main .btn-quiet { border-radius:6px; }
+.career-main .position-tag { color:#91e8e4; background:rgba(57,214,208,.10); }
+.career-main .rating { color:#eaf5ff; }
+.career-main .table-wrap { border-radius:7px; }
+.career-main th { color:#7f9ab9; }
+.career-main td { border-top-color:rgba(181,205,235,.07); }
+.career-main tr.me-row td { color:#80e7e1; background:rgba(57,214,208,.065); }
+.career-club-context .crest .crest-fallback { color:#9eece7; }
+.scouting-panel { margin-top:12px; }
+.market-filters { display:grid; grid-template-columns:minmax(240px,1fr) minmax(150px,220px) auto; gap:12px; align-items:end; margin:4px 0 20px; }
+.market-filters label { display:grid; gap:7px; color:#8199b7; font-size:8px; font-weight:900; letter-spacing:.12em; }
+.market-filters .search-input,.market-filters .select-input { min-height:41px; background:#0b1727; border-color:rgba(177,205,237,.16); border-radius:6px; }
+.market-filters .btn-primary { min-height:41px; padding:0 22px; }
+.market-results-meta { display:flex; justify-content:space-between; gap:12px; margin:6px 0 12px; color:#91a7c3; font-size:9px; }
+.market-results-meta b { color:#e9f2ff; font-size:10px; }
+.market-table td { vertical-align:middle; }
+.player-name-text { display:block; color:#f2f7ff; font-size:11px; }
+.market-player-nationality { display:block; margin-top:4px; color:#8299b6; font-size:8px; }
+.market-table .team-cell { min-width:130px; font-size:10px; }
+.market-table .team-cell .crest { width:27px; height:27px; flex-basis:27px; border-radius:5px; }
+.market-table .team-cell .crest img { background:transparent; }
+.office-layout { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(280px,.7fr); gap:14px; align-items:start; }
+.office-club-panel { grid-row:span 2; }
+.office-club-identity { display:flex; align-items:center; gap:16px; padding:6px 0 22px; border-bottom:1px solid var(--line); }
+.office-club-identity .crest { width:66px; height:66px; flex-basis:66px; border-radius:10px; }
+.office-club-identity .crest img { background:transparent; }
+.office-club-identity h2 { margin:6px 0 4px; font:900 23px Manrope; }
+.office-club-identity p { margin:0; color:var(--muted); font-size:10px; }
+.office-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; padding-top:17px; }
+.office-metric { min-width:0; padding:13px; border:1px solid var(--line); border-radius:7px; background:rgba(255,255,255,.025); }
+.office-metric small { display:block; color:#7d94b2; font-size:8px; font-weight:900; letter-spacing:.10em; }
+.office-metric b { display:block; overflow:hidden; margin-top:9px; color:#f1f7ff; font:800 17px Manrope; text-overflow:ellipsis; white-space:nowrap; }
+.office-next-match { margin:8px 0 15px; color:#d5e4f5; font-size:11px; line-height:1.55; }
+.office-shortcuts { display:grid; gap:7px; }
+.office-shortcut { display:grid; grid-template-columns:minmax(0,1fr) 18px; gap:3px 12px; width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:7px; background:rgba(255,255,255,.025); color:#dce9f8; text-align:left; }
+.office-shortcut:hover { border-color:rgba(57,214,208,.32); background:rgba(57,214,208,.055); }
+.office-shortcut b { font-size:10px; }
+.office-shortcut span { color:#8097b4; font-size:8px; }
+.office-shortcut i { grid-column:2; grid-row:1 / span 2; align-self:center; color:#77e1dc; font-style:normal; }
+.office-danger-zone { display:flex; justify-content:space-between; align-items:center; gap:14px; }
+.office-danger-zone h3 { margin:7px 0 4px; font-size:12px; }
+.office-danger-zone p { margin:0; color:#899fba; font-size:9px; line-height:1.5; }
+.office-danger-zone .btn-danger { flex:0 0 auto; border-radius:6px; }
+@media (max-width:900px) {
+  .career-header { flex-wrap:wrap; gap:12px; }
+  .career-club-context { margin-left:0; margin-right:auto; }
+  .career-header-right { gap:10px; }
+  .office-layout { grid-template-columns:1fr; }
+  .office-club-panel { grid-row:auto; }
+}
+@media (max-width:600px) {
+  .career-header { padding:11px 13px; min-height:0; }
+  .career-brand strong { font-size:11px; }
+  .career-brand small { font-size:7px; }
+  .career-brand .brand-icon { width:35px; height:35px; }
+  .career-club-context { order:3; flex:1 1 100%; }
+  .career-header-right { margin-left:auto; }
+  .career-date { display:none; }
+  .career-primary-nav { gap:18px; min-height:48px; padding:0 13px; }
+  .career-primary-item { min-width:auto; font-size:9px; }
+  .career-secondary-nav { min-height:42px; padding:0 13px; }
+  .career-main { padding:15px 11px 38px; }
+  .career-main .page-head { align-items:flex-start; }
+  .market-filters { grid-template-columns:1fr; }
+  .market-filters .btn-primary { width:100%; }
+  .office-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .office-danger-zone { align-items:flex-start; flex-direction:column; }
+}

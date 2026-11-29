@@ -1,6 +1,6 @@
 const app = document.getElementById('app');
 const toastRoot = document.getElementById('toast-root');
-const state = { manager: null, save: null, summary: null, clubs: [], leagues: [], tab: 'home', squad: [], fixtures: [], tactics: null, search: '', league: '', clubTotal: 0, clubOffset: 0, calendarMonth: null, calendarRefreshPending: false, selectedCalendarDate: null, selectedTournamentId: null, tacticSlots: [], tacticBench: [], selectedTacticSlot: null, selectedTacticPlayer: null, tacticReserve: [], tacticSettings: {}, tacticFormation: '4-3-3', tabCache: {}, tabLoads: {}, cacheEpoch: 0, preloadStarted: false, creatingSave: false };
+const state = { manager: null, save: null, summary: null, clubs: [], leagues: [], tab: 'home', squad: [], fixtures: [], tactics: null, search: '', league: '', clubTotal: 0, clubOffset: 0, calendarMonth: null, calendarRefreshPending: false, selectedCalendarDate: null, selectedTournamentId: null, tacticSlots: [], tacticBench: [], selectedTacticSlot: null, selectedTacticPlayer: null, tacticReserve: [], tacticSettings: {}, tacticFormation: '4-3-3', tabCache: {}, tabLoads: {}, cacheEpoch: 0, preloadStarted: false, creatingSave: false, marketSearch: '', marketPosition: '' };
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const initials = (value) => String(value || 'SM').split(/[\s-]+/).slice(0,2).map((part) => part[0] || '').join('').toUpperCase();
@@ -214,7 +214,7 @@ const POSITION_TRAINING_OPTIONS = {
 function marketValueSourceLabel(player) {
   if (player.market_value_source === 'SofaScore') return 'SofaScore';
   if (player.market_value_source === 'Transfermarkt') return 'Transfermarkt';
-  if (player.market_value_source === 'SM27 estimate') return 'Оценка TacticOn';
+  if (player.market_value_source === 'SM27 estimate') return 'Оценка Soccer Master';
   return 'Источник не указан';
 }
 function crest(name, logo, size = 'normal') {
@@ -230,12 +230,12 @@ function renderAuth(mode = 'login', error = '') {
   app.innerHTML = `
     <div class="auth-wrap">
       <section class="auth-hero">
-        <div class="auth-brand"><div class="brand-icon">T27</div><div><strong>TACTICON 27</strong><span>BUILD YOUR LEGACY</span></div></div>
+        <div class="auth-brand"><div class="brand-icon">SM27</div><div><strong>SOCCER MASTER 27</strong><span>BUILD YOUR LEGACY</span></div></div>
         <div class="auth-copy"><div class="eyebrow">Сезон 2026 / 27</div><h1>Твоя команда.<br><em>Твои правила.</em></h1><p>Строй клуб, управляй составом, меняй тактику и веди команду к вершине. Каждое решение меняет твою историю.</p></div>
-        <div class="auth-facts"><div><b>до 750</b>клубов в мире TacticOn 27</div><div><b>2026/27</b>игровой сезон</div><div><b>∞</b>новые карьеры</div></div>
+        <div class="auth-facts"><div><b>до 750</b>клубов в мире Soccer Master 27</div><div><b>2026/27</b>игровой сезон</div><div><b>∞</b>новые карьеры</div></div>
       </section>
       <section class="auth-card-wrap"><div class="auth-card">
-        <div class="eyebrow">Добро пожаловать в TacticOn 27</div><h2>${register ? 'Создать аккаунт' : 'С возвращением'}</h2>
+        <div class="eyebrow">Добро пожаловать в Soccer Master 27</div><h2>${register ? 'Создать аккаунт' : 'С возвращением'}</h2>
         <p class="subtext">${register ? 'Создай менеджера и выбери клуб, который приведёшь к славе.' : 'Войди в аккаунт, чтобы продолжить свою карьеру.'}</p>
         <div class="auth-tabs"><button data-auth-mode="login" class="${!register?'active':''}">Войти</button><button data-auth-mode="register" class="${register?'active':''}">Регистрация</button></div>
         <form id="auth-form">
@@ -245,7 +245,7 @@ function renderAuth(mode = 'login', error = '') {
           <div class="form-error" id="auth-error">${esc(error)}</div>
           <button class="btn-primary block" type="submit">${register ? 'Создать аккаунт →' : 'Войти в игру →'}</button>
         </form>
-        <div class="form-foot">Продолжая, ты создаёшь игровое сохранение в TacticOn 27.<br>Не используй пароль от других сервисов.</div>
+        <div class="form-foot">Продолжая, ты создаёшь игровое сохранение в Soccer Master 27.<br>Не используй пароль от других сервисов.</div>
       </div></section>
     </div>`;
   document.querySelectorAll('[data-auth-mode]').forEach((button) => button.addEventListener('click', () => renderAuth(button.dataset.authMode)));
@@ -280,7 +280,7 @@ function renderClubSelection() {
     </button>`).join('');
   const leagueOptions = ['<option value="">Все лиги</option>', ...state.leagues.map((league) => `<option value="${esc(league.code)}" ${state.league===league.code?'selected':''}>${esc(league.name)} · ${league.clubs}</option>`)].join('');
   app.innerHTML = `<main class="onboard">
-    <div class="auth-brand"><div class="brand-icon">T27</div><div><strong>TACTICON 27</strong><span>BUILD YOUR LEGACY</span></div><div style="margin-left:auto"><button id="logout" class="btn-quiet">Выйти</button></div></div>
+    <div class="auth-brand"><div class="brand-icon">SM27</div><div><strong>SOCCER MASTER 27</strong><span>BUILD YOUR LEGACY</span></div><div style="margin-left:auto"><button id="logout" class="btn-quiet">Выйти</button></div></div>
     <div class="onboard-head"><div class="eyebrow">Твоя история начинается здесь</div><h1>Выбери свой <span style="color:var(--green)">клуб</span></h1><p>Управляй командой, строй тактику и создавай собственную футбольную династию.</p></div>
     <div class="filters"><input class="search-input" id="club-search" placeholder="Поиск клуба, страны или лиги…" value="${esc(state.search)}"><select class="select-input" id="league-filter">${leagueOptions}</select></div>
     <div class="club-grid" id="club-grid">${clubCards || '<div class="empty-state"><strong>Каталог ещё не загружен</strong>Запусти команду импорта, указанную в README.md</div>'}</div>
@@ -377,31 +377,67 @@ async function selectClub(sourceId) {
     state.creatingSave = false;
   }
 }
-function navItems() {
-  return [
-    ['home','⌂','Обзор'],['squad','♟','Состав'],['tactics','⌖','Тактика'],['fixtures','▦','Календарь'],['table','≡','Таблицы']
-  ];
+const CAREER_NAV_GROUPS = [
+  {id:'central',label:'Центр',icon:'⌂',tabs:[['home','Обзор'],['fixtures','Календарь'],['table','Турнирная таблица']]},
+  {id:'squad',label:'Состав',icon:'♟',tabs:[['squad','Команда'],['tactics','Тактика']]},
+  {id:'transfers',label:'Трансферы',icon:'⇄',tabs:[['transfers','Скаутинг']]},
+  {id:'office',label:'Офис',icon:'▤',tabs:[['office','Клуб']]}
+];
+function navItems() { return CAREER_NAV_GROUPS; }
+function careerGroupForTab(tab) {
+  return CAREER_NAV_GROUPS.find(group => group.tabs.some(([id]) => id === tab)) || CAREER_NAV_GROUPS[0];
 }
 function shell(content, title = 'Обзор') {
   const name = state.manager?.name || 'Менеджер';
   const club = state.save?.club_name || 'Без клуба';
-  app.innerHTML = `<div class="game-shell">
-    <aside class="sidebar">
-      <div class="sidebar-brand"><div class="brand-icon">T27</div><div><strong>TACTICON 27</strong><small>FOOTBALL MANAGER</small></div></div>
-      <div class="nav-label">МЕНЕДЖМЕНТ</div>
-      <nav class="nav-list">${navItems().map(([id,icon,label])=>`<button class="nav-item ${state.tab===id?'active':''}" data-nav="${id}"><span class="nav-ico">${icon}</span>${label}</button>`).join('')}</nav>
-      <div class="nav-label">АККАУНТ</div><nav class="nav-list account-nav">
-        <button class="nav-item" id="restart-career"><span class="nav-ico">↻</span>Сброс карьеры</button>
-        <button class="nav-item" id="logout"><span class="nav-ico">↪</span>Выйти</button>
-      </nav>
-      <div class="sidebar-bottom"><div class="club-mini">${crest(club,state.save?.logo_url)}<span><b>${esc(club)}</b><small>${esc(state.save?.league || 'Сезон 2026/27')}</small></span></div></div>
-    </aside>
-    <main class="main-area">
-      <header class="topbar"><div class="breadcrumb">Карьера <span style="color:#456253"> / </span> <b>${esc(title)}</b></div><div class="top-actions"><div class="season-pill">СЕЗОН 2026 / 27</div><div class="manager-chip"><button type="button" class="avatar profile-menu-toggle" id="profile-menu-toggle" aria-label="Меню профиля" aria-expanded="false">${esc(initials(name))}</button><span class="manager-info"><b>${esc(name)}</b><small>Главный тренер</small></span><div class="profile-menu" id="profile-menu" hidden><button type="button" id="profile-hard-refresh"><span>⟳</span>Жёсткое обновление</button><button type="button" id="profile-restart-career"><span>↻</span>Сброс карьеры</button><button type="button" id="profile-logout"><span>↪</span>Выйти</button></div></div></div></header>
+  const activeGroup = careerGroupForTab(state.tab);
+  const primaryNav = CAREER_NAV_GROUPS.map(group =>
+    '<button type="button" class="career-primary-item ' + (group.id === activeGroup.id ? 'active' : '') +
+    '" data-main-nav="' + group.id + '"><span>' + group.icon + '</span>' + group.label + '</button>'
+  ).join('');
+  const secondaryNav = activeGroup.tabs.map(([id,label]) =>
+    '<button type="button" class="career-secondary-item ' + (state.tab === id ? 'active' : '') +
+    '" data-nav="' + id + '">' + label + '</button>'
+  ).join('');
+  const season = state.save?.season || '2026/27';
+  const currentDate = state.save?.game_date ? dateLabel(state.save.game_date) : '';
+  app.innerHTML = `<div class="career-shell">
+    <header class="career-header">
+      <div class="career-brand">
+        <div class="brand-icon">SM27</div>
+        <div><strong>SOCCER MASTER 27</strong><small>КАРЬЕРА МЕНЕДЖЕРА</small></div>
+      </div>
+      <div class="career-club-context">
+        ${crest(club,state.save?.logo_url,'large')}
+        <span><b>${esc(club)}</b><small>${esc(state.save?.league || 'Выбери клуб')}</small></span>
+      </div>
+      <div class="career-header-right">
+        <div class="career-date"><b>${esc(season)}</b><small>${esc(currentDate)}</small></div>
+        <div class="manager-chip">
+          <button type="button" class="avatar profile-menu-toggle" id="profile-menu-toggle" aria-label="Меню профиля" aria-expanded="false">${esc(initials(name))}</button>
+          <span class="manager-info"><b>${esc(name)}</b><small>Главный тренер</small></span>
+          <div class="profile-menu" id="profile-menu" hidden>
+            <button type="button" id="profile-hard-refresh"><span>⟳</span>Обновить игру</button>
+            <button type="button" id="profile-restart-career"><span>↻</span>Сбросить карьеру</button>
+            <button type="button" id="profile-logout"><span>↪</span>Выйти</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <nav class="career-primary-nav" aria-label="Основные разделы">${primaryNav}</nav>
+    <nav class="career-secondary-nav" aria-label="Подразделы">${secondaryNav}</nav>
+    <main class="career-main">
+      <div class="career-breadcrumb"><span>Карьера</span><i>›</i><b>${esc(title)}</b></div>
       ${content}
     </main>
   </div>`;
-  document.querySelectorAll('[data-nav]').forEach((button) => button.addEventListener('click', () => {
+  document.querySelectorAll('[data-main-nav]').forEach(button => button.addEventListener('click', () => {
+    const group = CAREER_NAV_GROUPS.find(item => item.id === button.dataset.mainNav);
+    if (!group) return;
+    state.tab = group.tabs[0][0];
+    renderCurrent();
+  }));
+  document.querySelectorAll('[data-nav]').forEach(button => button.addEventListener('click', () => {
     state.tab = button.dataset.nav;
     if (state.tab === 'fixtures') {
       state.calendarMonth = null;
@@ -411,8 +447,6 @@ function shell(content, title = 'Обзор') {
     }
     renderCurrent();
   }));
-  document.getElementById('logout').addEventListener('click', logout);
-  document.getElementById('restart-career').addEventListener('click', restartCareer);
   const profileToggle = document.getElementById('profile-menu-toggle');
   const profileMenu = document.getElementById('profile-menu');
   profileToggle?.addEventListener('click', () => {
@@ -420,7 +454,9 @@ function shell(content, title = 'Обзор') {
     profileMenu.hidden = isOpen;
     profileToggle.setAttribute('aria-expanded', String(!isOpen));
   });
-  document.getElementById('profile-hard-refresh')?.addEventListener('click', () => { window.location.href = window.location.pathname + '?sm27-refresh=' + Date.now(); });
+  document.getElementById('profile-hard-refresh')?.addEventListener('click', () => {
+    window.location.href = window.location.pathname + '?sm27-refresh=' + Date.now();
+  });
   document.getElementById('profile-restart-career')?.addEventListener('click', restartCareer);
   document.getElementById('profile-logout')?.addEventListener('click', logout);
   document.onclick = (event) => {
@@ -431,7 +467,7 @@ function shell(content, title = 'Обзор') {
   };
 }
 async function restartCareer() {
-  if (!window.confirm('Сбросить карьеру? Все сохранения этого менеджера и игровые данные будут удалены. При выборе клуба новая карьера будет создана из базовых данных каталога TacticOn 27.')) return;
+  if (!window.confirm('Сбросить карьеру? Все сохранения этого менеджера и игровые данные будут удалены. При выборе клуба новая карьера будет создана из базовых данных каталога Soccer Master 27.')) return;
   const button=document.getElementById('restart-career'); if(button) button.disabled=true;
   try {
     await api('/api/saves/restart',{method:'POST',body:'{}'});
@@ -453,7 +489,7 @@ function renderHome(data) {
     <div class="grid-main"><div>${matchCard}<div class="stats-strip">
       <div class="stat-card"><span>МЕСТО В ЛИГЕ</span><b>${data.my_position || '—'}<small style="font-size:11px;color:var(--muted)"> / ${data.standings.length}</small></b><small>Текущая позиция</small></div>
       <div class="stat-card"><span>СОСТАВ</span><b>${data.squad.players}</b><small>Игроков в команде</small></div>
-      <div class="stat-card"><span>СРЕДНИЙ OVERALL</span><b>${data.squad.avg_overall || '—'}</b><small>Оценка TacticOn</small></div>
+      <div class="stat-card"><span>СРЕДНИЙ OVERALL</span><b>${data.squad.avg_overall || '—'}</b><small>Оценка Soccer Master</small></div>
     </div><section class="panel" style="margin-top:17px"><div class="panel-head"><h3>Последние новости клуба</h3><span>TACTICON DAILY</span></div><div class="empty-state" style="padding:18px 10px"><strong>Начало новой истории</strong>Настрой тактику, оцени состав и проведи первый тур. Дальше сезон будет развиваться по твоим решениям.</div></section></div>
     <section class="panel"><div class="panel-head"><h3>Турнирная таблица</h3><button class="btn-quiet" data-nav="table">Вся таблица →</button></div><div class="table-wrap"><table><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>РМ</th><th>О</th></tr></thead><tbody>${standingRows || '<tr><td colspan="5">Таблица пока пустая</td></tr>'}</tbody></table></div></section></div>`;
 }
@@ -496,7 +532,7 @@ function renderSquad(players) {
         <thead><tr><th>OVR</th><th>ИГРОК</th><th>ПОЗ.</th><th>ДОП. ПОЗ.</th><th>ВОЗР.</th><th>POT</th><th>РЫНОЧНАЯ СТОИМОСТЬ</th><th>КОНТРАКТ</th><th>ЗАРПЛАТА</th><th>ФОРМА</th><th>НАСТРОЙ</th><th>ГОТОВНОСТЬ</th></tr></thead>
         <tbody>${rows || '<tr><td colspan="12">Состав не загружен</td></tr>'}</tbody>
       </table></div>
-      <div class="catalog-note" style="margin-top:18px"><span>ⓘ</span><span>Оценка стоимости учитывает источник данных, лигу, возраст, OVR, потенциал и игровые атрибуты. У каждой цены указан источник: SofaScore, Transfermarkt или расчёт TacticOn.</span></div>
+      <div class="catalog-note" style="margin-top:18px"><span>ⓘ</span><span>Оценка стоимости учитывает источник данных, лигу, возраст, OVR, потенциал и игровые атрибуты. У каждой цены указан источник: SofaScore, Transfermarkt или расчёт Soccer Master.</span></div>
     </section>`;
 }
 function showPlayerDetails(playerId) {
@@ -1549,14 +1585,94 @@ function renderTable(tournaments, detail = null, detailError = '') {
     </div>`;
 }
 
+function renderTransfers(payload) {
+  const players = payload.items || [];
+  const rows = players.map(player => {
+    const ovr = Number(player.overall || 0);
+    const pot = Number(player.potential || ovr);
+    const value = Number(player.market_value || 0);
+    return `<tr>
+      <td><span class="rating">${ovr}</span></td>
+      <td><span class="potential-rating">${pot}</span></td>
+      <td><b class="player-name-text">${esc(player.name)}</b><small class="market-player-nationality">${esc(nationalityLabel(player.nationality || ''))}</small></td>
+      <td><div class="team-cell">${crest(player.club_name || 'Свободный игрок',player.logo_url)}<span>${esc(player.club_name || 'Клуб не указан')}</span></div></td>
+      <td>${esc(player.league_name || '—')}</td>
+      <td class="value">${value > 0 ? money(value) : '—'}</td>
+    </tr>`;
+  }).join('');
+  const positions = ['GK','RB','LB','CB','RWB','LWB','CDM','CM','CAM','RM','LM','RW','LW','ST','CF'];
+  const positionOptions = ['<option value="">Все позиции</option>', ...positions.map(position =>
+    '<option value="' + position + '" ' + (state.marketPosition === position ? 'selected' : '') + '>' + position + '</option>'
+  )].join('');
+  return `${pageHead('ТРАНСФЕРНЫЙ ЦЕНТР','Скаутинг','Ищи футболистов во всём игровом каталоге. Здесь показаны стартовые значения, а не изменённые данные карьеры.')}
+    <section class="panel scouting-panel">
+      <div class="panel-head"><h3>Глобальный поиск игроков</h3><span>${Number(payload.total || 0).toLocaleString('ru-RU')} профилей</span></div>
+      <form class="market-filters" id="market-search-form">
+        <label class="market-search-field"><span>ИМЯ, КЛУБ ИЛИ СТРАНА</span><input id="market-query" class="search-input" value="${esc(state.marketSearch)}" placeholder="Например, Jude Bellingham"></label>
+        <label><span>ПОЗИЦИЯ</span><select id="market-position" class="select-input">${positionOptions}</select></label>
+        <button type="submit" class="btn-primary">Найти игрока</button>
+      </form>
+      <div class="market-results-meta"><b>Результаты поиска</b><span>Первые ${players.length} из ${Number(payload.total || 0).toLocaleString('ru-RU')}</span></div>
+      <div class="table-wrap">
+        <table class="market-table">
+          <thead><tr><th>OVR</th><th>POT</th><th>ИГРОК</th><th>КЛУБ</th><th>ЛИГА</th><th>СТОИМОСТЬ</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="6"><div class="empty-state"><strong>Игроки не найдены</strong>Измени запрос или фильтр позиции.</div></td></tr>'}</tbody>
+        </table>
+      </div>
+      <div class="catalog-note"><span>ⓘ</span><span>Каталог работает в режиме скаутинга: открытие карточки или покупка из этого списка пока не выполняются. Цены и рейтинги новой карьеры будут взяты из базовых профилей.</span></div>
+    </section>`;
+}
+function renderOffice(data) {
+  const save = data.save || state.save || {};
+  const squad = data.squad || {};
+  const match = data.next_match;
+  const nextMatch = match
+    ? esc(match.home_name) + ' — ' + esc(match.away_name) + ' · ' + dateLabel(match.match_date)
+    : 'Нет запланированного матча';
+  return `${pageHead('ОФИС КЛУБА','Клуб','Сводка твоей карьеры, состояние команды и быстрые переходы к управлению.')}
+    <div class="office-layout">
+      <section class="panel office-club-panel">
+        <div class="office-club-identity">${crest(save.club_name || 'Клуб',save.logo_url,'large')}
+          <div><div class="eyebrow">ТВОЙ КЛУБ</div><h2>${esc(save.club_name || '—')}</h2><p>${esc(save.league || '—')}</p></div>
+        </div>
+        <div class="office-metrics">
+          <div class="office-metric"><small>СЕЗОН</small><b>${esc(save.season || '—')}</b></div>
+          <div class="office-metric"><small>ИГРОВАЯ ДАТА</small><b>${dateLabel(save.game_date)}</b></div>
+          <div class="office-metric"><small>МЕСТО В ЛИГЕ</small><b>${data.my_position || '—'}</b></div>
+          <div class="office-metric"><small>ИГРОКИ</small><b>${squad.players || 0}</b></div>
+          <div class="office-metric"><small>СРЕДНИЙ OVR</small><b>${squad.avg_overall || '—'}</b></div>
+          <div class="office-metric"><small>СТОИМОСТЬ СОСТАВА</small><b>${money(squad.squad_value || 0)}</b></div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h3>Следующий матч</h3><span>КАЛЕНДАРЬ</span></div>
+        <div class="office-next-match">${nextMatch}</div>
+        <button class="btn-secondary" data-nav="fixtures">Открыть календарь →</button>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h3>Быстрые действия</h3><span>УПРАВЛЕНИЕ</span></div>
+        <div class="office-shortcuts">
+          <button class="office-shortcut" data-nav="squad"><b>Состав</b><span>Роли, характеристики, форма и мораль</span><i>→</i></button>
+          <button class="office-shortcut" data-nav="tactics"><b>Тактика</b><span>Схема, стартовый состав и запас</span><i>→</i></button>
+          <button class="office-shortcut" data-nav="transfers"><b>Скаутинг</b><span>Поиск футболистов в каталоге</span><i>→</i></button>
+          <button class="office-shortcut" data-nav="table"><b>Турнирная таблица</b><span>Место клуба и статистика турнира</span><i>→</i></button>
+        </div>
+      </section>
+      <section class="panel office-danger-zone">
+        <div><div class="eyebrow">УПРАВЛЕНИЕ СОХРАНЕНИЕМ</div><h3>Начать новую карьеру</h3><p>Сброс удалит игровые данные карьеры. Базовые профили каталога останутся нетронутыми.</p></div>
+        <button class="btn-danger" id="office-restart-career">Сбросить карьеру</button>
+      </section>
+    </div>`;
+}
+
 async function renderCurrent() {
   const tab = state.tab;
-  const titles = {home:'Обзор',squad:'Состав',tactics:'Тактика',fixtures:'Календарь',table:'Таблицы'};
-  const title = titles[tab] || 'TacticOn 27';
+  const titles = {home:'Обзор',squad:'Команда',tactics:'Тактика',fixtures:'Календарь',table:'Турнирная таблица',transfers:'Скаутинг',office:'Клуб'};
+  const title = titles[tab] || 'Soccer Master 27';
   const cacheKey = tab === 'table' ? 'tournaments' : tab;
   const cached = Object.prototype.hasOwnProperty.call(state.tabCache, cacheKey);
   if (!cached) {
-    shell(pageHead('ЦЕНТР УПРАВЛЕНИЯ', 'Загружаем ' + title.toLowerCase(), 'Получаем данные карьеры…') +
+    shell(pageHead('КАРЬЕРА', 'Загружаем ' + title.toLowerCase(), 'Получаем данные карьеры…') +
       '<section class="panel"><div class="empty-state"><strong>Загрузка…</strong>Загружаем данные карьеры…</div></section>', title);
   }
   try {
@@ -1565,12 +1681,13 @@ async function renderCurrent() {
       state.save = data.save;
       shell(renderHome(data), 'Обзор');
       document.getElementById('advance-game')?.addEventListener('click', advanceGame);
-      document.querySelectorAll('[data-nav="table"]').forEach(button => button.addEventListener('click',()=>{state.tab='table';renderCurrent();}));
     } else if (tab === 'squad') {
       const players = await loadTabData('squad', () => api('/api/squad'));
       state.squad = players;
-      shell(renderSquad(players), 'Состав');
-      document.querySelectorAll('[data-player-details]').forEach(row => row.addEventListener('click', () => showPlayerDetails(row.dataset.playerDetails)));
+      shell(renderSquad(players), 'Команда');
+      document.querySelectorAll('[data-player-details]').forEach(row =>
+        row.addEventListener('click', () => showPlayerDetails(row.dataset.playerDetails))
+      );
     } else if (tab === 'tactics') {
       const data = await loadTabData('tactics', async () => {
         const [players, tactics] = await Promise.all([
@@ -1587,10 +1704,7 @@ async function renderCurrent() {
     } else if (tab === 'fixtures') {
       let rows;
       if (state.calendarRefreshPending) {
-        const [me, freshRows] = await Promise.all([
-          api('/api/me'),
-          api('/api/fixtures?limit=400')
-        ]);
+        const [me, freshRows] = await Promise.all([api('/api/me'), api('/api/fixtures?limit=400')]);
         if (me.save) state.save = { ...(state.save || {}), ...me.save };
         rows = freshRows;
         state.tabCache.fixtures = rows;
@@ -1618,19 +1732,37 @@ async function renderCurrent() {
           detailError = error.message;
         }
       }
-      shell(renderTable(rows, detail, detailError), 'Таблицы');
+      shell(renderTable(rows, detail, detailError), 'Турнирная таблица');
       document.getElementById('tournament-select')?.addEventListener('change', event => {
         state.selectedTournamentId = event.target.value;
         renderCurrent();
       });
-      document.querySelectorAll('[data-fixture-id]').forEach(button => button.addEventListener('click', () => {
-        showMatchDetails(button.dataset.fixtureId);
-      }));
+      document.querySelectorAll('[data-fixture-id]').forEach(button =>
+        button.addEventListener('click', () => showMatchDetails(button.dataset.fixtureId))
+      );
+    } else if (tab === 'transfers') {
+      const params = new URLSearchParams({q:state.marketSearch || '',position:state.marketPosition || '',limit:'60'});
+      const payload = await api('/api/market/players?' + params.toString());
+      shell(renderTransfers(payload), 'Скаутинг');
+      document.getElementById('market-search-form')?.addEventListener('submit', event => {
+        event.preventDefault();
+        state.marketSearch = document.getElementById('market-query')?.value || '';
+        state.marketPosition = document.getElementById('market-position')?.value || '';
+        renderCurrent();
+      });
+    } else if (tab === 'office') {
+      const data = await loadTabData('home', () => api('/api/dashboard'));
+      state.save = data.save;
+      shell(renderOffice(data), 'Клуб');
+      document.getElementById('office-restart-career')?.addEventListener('click', restartCareer);
     }
     if (state.save && !state.preloadStarted) void preloadCareerTabs();
   } catch (err) {
-    if (err.message.includes('Сохранение не найдено')) { state.save = null; state.cacheEpoch += 1; state.tabCache = {}; await loadClubPage(); }
-    else toast(err.message, true);
+    if (err.message.includes('Сохранение не найдено')) {
+      state.save = null; state.cacheEpoch += 1; state.tabCache = {}; await loadClubPage();
+    } else {
+      toast(err.message, true);
+    }
   }
 }
 async function saveTactics() {

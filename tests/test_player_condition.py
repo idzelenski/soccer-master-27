@@ -62,3 +62,28 @@ def test_form_and_morale_are_updated_from_individual_ratings_not_team_result():
     assert "participation.average_rating" in updater
     assert 'result == "win"' not in updater
     assert 'result == "loss"' not in updater
+
+
+
+def test_squad_endpoint_binds_date_and_season_parameters_in_sql_order():
+    from pathlib import Path
+
+    source = Path("app/main.py").read_text(encoding="utf-8")
+    route = source.split('@app.get("/api/squad")', 1)[1].split(
+        '@app.post("/api/players/', 1
+    )[0]
+    assert "AND f.match_date::date>=%s" in route
+    assert "AND f.season=%s AND f.status='completed'" in route
+    assert '(save["game_date"], save["season"], save["id"], save["managed_club_id"])' in route
+
+
+def test_match_development_runs_for_each_fixture_before_next_fixture():
+    from pathlib import Path
+
+    source = Path("app/main.py").read_text(encoding="utf-8")
+    simulation = source.split("def simulate_matchday(", 1)[1].split(
+        '@app.post("/api/game/advance")', 1
+    )[0]
+    assert "update_players_after_matchday(" in simulation
+    assert '[uuid.UUID(str(fixture["id"]))]' in simulation
+    assert "if completed:" not in simulation

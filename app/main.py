@@ -298,7 +298,7 @@ async def lifespan(_: FastAPI):
     close_pool()
 
 
-app = FastAPI(title="TacticOn 27 API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Soccer Master 27 API", version="0.1.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
@@ -1084,12 +1084,12 @@ def health() -> dict | JSONResponse:
     if not settings.database_url:
         return JSONResponse(
             status_code=503,
-            content={"status": "degraded", "database": "not_configured", "app": "TacticOn 27"},
+            content={"status": "degraded", "database": "not_configured", "app": "Soccer Master 27"},
         )
     try:
         with connection() as conn:
             conn.execute("SELECT 1").fetchone()
-        return {"status": "ok", "database": "connected", "app": "TacticOn 27"}
+        return {"status": "ok", "database": "connected", "app": "Soccer Master 27"}
     except Exception as exc:  # pragma: no cover - platform health response
         LOGGER.warning("Health check could not reach Neon: %s", type(exc).__name__)
         return JSONResponse(
@@ -1196,6 +1196,57 @@ def catalog_clubs(
     ).fetchall()
     total = conn.execute(f"SELECT count(*) AS n FROM sm27_club_pool WHERE {where}", params).fetchone()["n"]
     return {"items": serialise([dict(row) for row in rows]), "total": total, "limit": limit, "offset": offset}
+
+
+@app.get("/api/market/players")
+def market_players(
+    q: str = "",
+    position: str | None = None,
+    league: str | None = None,
+    limit: int = 60,
+    offset: int = 0,
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    """Read-only global scouting search backed by the immutable player catalog."""
+    limit = max(1, min(int(limit or 60), 80))
+    offset = max(0, int(offset or 0))
+    clauses = ["b.baseline_overall IS NOT NULL"]
+    params: list[Any] = []
+    if q.strip():
+        term = f"%{q.strip()}%"
+        clauses.append("(w.name ILIKE %s OR coalesce(w.nationality,'') ILIKE %s OR coalesce(c.club_name,'') ILIKE %s)")
+        params.extend([term, term, term])
+    if position and position.strip().upper() in POSITION_CODES:
+        clauses.append("coalesce(b.baseline_position,w.position)=%s")
+        params.append(position.strip().upper())
+    if league and league.strip():
+        clauses.append("c.league_code=%s")
+        params.append(league.strip())
+    where = " AND ".join(clauses)
+    joins = """FROM world_player_catalog w
+               LEFT JOIN sm27_player_baseline_catalog b ON b.source_id=w.source_id
+               LEFT JOIN sm27_club_pool c ON c.source_id=w.club_source_id"""
+    rows = conn.execute(
+        f"""SELECT w.source_id,w.name,w.nationality,
+                   coalesce(b.baseline_position,w.position) AS position,
+                   coalesce(b.baseline_age,24)::int AS age,
+                   b.baseline_overall AS overall,
+                   coalesce(b.baseline_potential,b.baseline_overall) AS potential,
+                   coalesce(b.baseline_market_value,w.market_value_eur,0)::bigint AS market_value,
+                   coalesce(b.baseline_market_value_source,
+                            CASE WHEN coalesce(w.market_value_eur,0)>0 THEN 'Transfermarkt' ELSE 'SM27 estimate' END) AS market_value_source,
+                   c.club_name,c.country,c.league_name,c.league_code,c.logo_url
+            {joins}
+            WHERE {where}
+            ORDER BY b.baseline_overall DESC,w.name
+            LIMIT %s OFFSET %s""",
+        (*params, limit, offset),
+    ).fetchall()
+    total = conn.execute(
+        f"SELECT count(*) AS n {joins} WHERE {where}",
+        params,
+    ).fetchone()["n"]
+    return {"items": serialise([dict(row) for row in rows]), "total": int(total), "limit": limit, "offset": offset}
 
 
 @app.post("/api/saves")
@@ -1799,7 +1850,7 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
                      WHEN 'CDM' THEN 2 WHEN 'CM' THEN 2 WHEN 'CAM' THEN 2
                      WHEN 'RM' THEN 3 WHEN 'LM' THEN 3 WHEN 'RW' THEN 4 WHEN 'LW' THEN 4 ELSE 5 END,
                     p.overall DESC, p.name""",
-        (save["season"], save["game_date"], save["id"], save["managed_club_id"]),
+        (save["game_date"], save["season"], save["id"], save["managed_club_id"]),
     ).fetchall()
     result = []
     game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
@@ -2857,7 +2908,7 @@ def update_players_after_matchday(
             original_data.get("market_value_source")
             or player.get("catalog_baseline_market_value_source")
             or player.get("market_value_source")
-            or "TacticOn estimate"
+            or "SM27 estimate"
         )
 
         minutes = int(player.get("minutes_played") or 0)
@@ -2939,9 +2990,9 @@ def update_players_after_matchday(
         ))
 
         if baseline_source in {"Transfermarkt", "SofaScore"}:
-            new_value_source = f"{baseline_source} + TacticOn live adjustment"
+            new_value_source = f"{baseline_source} + SM27 live adjustment"
         else:
-            new_value_source = "TacticOn live estimate"
+            new_value_source = "SM27 live estimate"
 
         # Fill missing snapshot fields from the immutable baseline catalog. Existing
         # saved baseline values are preserved; generated players fall back to their
