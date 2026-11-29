@@ -1,10 +1,6 @@
 name: Import verified EA FC 27 ratings
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "scripts/import_fc27_ratings.py"
   workflow_dispatch:
 
 permissions:
