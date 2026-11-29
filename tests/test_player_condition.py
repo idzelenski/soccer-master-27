@@ -49,3 +49,16 @@ def test_available_player_can_return_to_the_lineup():
     assert player_available_for_match(
         {"injury_until": None, "suspension_matches": 0}, date(2026, 11, 24)
     )
+
+
+def test_form_and_morale_are_updated_from_individual_ratings_not_team_result():
+    from pathlib import Path
+
+    source = Path("app/main.py").read_text(encoding="utf-8")
+    updater = source.split("def update_player_condition(", 1)[1].split(
+        "def advance_position_training(", 1
+    )[0]
+    assert "avg(rating)::float AS average_rating" in updater
+    assert "participation.average_rating" in updater
+    assert 'result == "win"' not in updater
+    assert 'result == "loss"' not in updater
