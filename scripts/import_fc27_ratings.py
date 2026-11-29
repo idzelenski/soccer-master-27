@@ -407,17 +407,13 @@ def club_match_score(left, right):
 
 
 def choose_match(name, nationality, club_name, position, index):
-    """Match exact names, requiring compatible country, club and EA primary/alternate role."""
+    """Match exact names using nationality, club and EA primary/alternate positions."""
     candidates = index.get(normalise_name(name), [])
     if not candidates:
         return None
     nation = alpha3(nationality)
     source_group = position_group(position)
     raw_position = (position or "").strip().upper()
-    broad_source_position = raw_position in {
-        "DF","MF","FW","D","M","F","DEFENDER","DEFENCE",
-        "MIDFIELDER","MIDFIELD","FORWARD","ATTACKER","STRIKER",
-    }
     ranked = []
     for candidate in candidates:
         candidate_nation = candidate["nationality_code"]
@@ -426,7 +422,7 @@ def choose_match(name, nationality, club_name, position, index):
         club_score = club_match_score(club_name, candidate["club_name"])
         if club_score < 3 and len(candidates) > 1:
             continue
-        # An unknown nationality is safe only when the club also confirms identity.
+        # Unknown nationality is acceptable only when the club confirms identity.
         if (not nation or not candidate_nation) and club_score < 3:
             continue
         candidate_positions = [
@@ -435,13 +431,13 @@ def choose_match(name, nationality, club_name, position, index):
         ]
         candidate_groups = {position_group(value) for value in candidate_positions}
         candidate_groups.discard("")
-        if broad_source_position:
-            if not source_group or source_group not in candidate_groups:
-                continue
-        elif raw_position in POSITION_CODES:
-            if raw_position not in candidate_positions:
-                continue
-        elif candidate.get("position") != raw_position:
+        wide_role_match = (
+            (source_group == "FW" and any(value in {"LM","RM"} for value in candidate_positions))
+            or (source_group == "MF" and any(value in {"LW","RW"} for value in candidate_positions))
+        )
+        if source_group and source_group not in candidate_groups and not wide_role_match:
+            continue
+        if not source_group and raw_position not in candidate_positions:
             continue
 
         score = club_score
@@ -449,7 +445,7 @@ def choose_match(name, nationality, club_name, position, index):
             score += 10
         if raw_position in candidate_positions:
             score += 4
-        elif source_group:
+        elif source_group in candidate_groups or wide_role_match:
             score += 3
         ranked.append((score,club_score,candidate))
     if not ranked:
