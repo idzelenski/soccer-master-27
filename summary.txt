@@ -81,3 +81,15 @@ undefined
 - Renamed the career-clearing action and profile-menu action from “Новая карьера” to “Сброс карьеры”. Updated confirmation wording to clearly warn that this manager's saves and career-scoped data will be deleted and the next career will be initialized from the SM27 baseline catalog. Updated success toast. Commit: 7b14e03940ba2d8feec767db849c52a7a30d35a5.
 - Reset endpoint inspected: POST /api/saves/restart deletes this manager's game_states; career data is scoped/cascade-linked to game_states. New save creation uses immutable baseline catalog values when available. This was code-inspection only, not a destructive end-to-end reset test.
 - RPL Transfermarkt page checked for 2026/27; teams/squad counts differ across page snapshots, so source-specific roster imports still require reconciliation. No RPL data was changed in this commit.
+
+
+
+## 72. RPL TRANSFERMARKT SOURCE WIRING + CAREER RESET VERIFICATION — 2026-11-29
+- Added Transfermarkt season 2026/27 club IDs and squad-page URLs for Akron (71985), Baltika (2741), Dinamo Makhachkala (75231), Fakel (1124), Orenburg (14589), Krylia Sovetov (2696) and Rodina (59024) to the hand-curated club metadata. The same idempotent migration was applied to Neon.
+- Fixed the general importer so it reconciles Transfermarkt snapshot values for every RPL source player by exact club ID + normalized player name, updates the immutable starting market value to the Transfermarkt value when a positive exact match exists, and records the player ID, source URL and value date. This is a safe, repeatable update; it does not invent unmatched prices.
+- Fixed squad flags to derive `has_squad` and `squad_count` from actual World Player Catalog rows rather than stale source booleans. Neon now reports Akhmat as 23 players and all nine clubs with existing squads correctly flagged. The other seven clubs remain explicitly incomplete (zero source rows); their IDs are prepared for Transfermarkt value matching after their verified roster rows are added. No placeholder players or guessed market values were inserted.
+- UI: both the sidebar and profile-menu action now say `Сброс карьеры`; confirmation and success text explicitly describe a reset.
+- Reset verification: `POST /api/saves/restart` locks the manager row and deletes only that manager's `game_states`; career tables cascade from the save. It does not update/delete `sm27_player_baseline_catalog`. New career creation reads frozen baseline age, position, OVR, POT, attributes, market value, weekly wage and contract end. This was verified by code-path regression tests; no user's career was actually deleted as part of this verification.
+- Regression tests/compile/JavaScript syntax checks: GitHub Actions `SM27 checks` succeeded for commit `0ade9d79b30f5f506f95b6c3ec70723bcbe52493`.
+- Render auto-deploy is enabled on main; the deployment for this commit must be verified before calling the release live.
+- Remaining RPL work: import and identity-check the seven missing 2026/27 squads and fill current Transfermarkt values for every player that has an exact snapshot match. Do not mark the league complete until all 16 squads are present and checked.
