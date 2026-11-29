@@ -36,3 +36,13 @@ undefined
 - Matched the Atlético record by exact DOB (21 Dec 2009), full name Jorge Domínguez Lituba and club. The official Atlético profile confirms his identity/DOB; Transfermarkt identifies his natural position as centre-back and lists him at 192 cm, right-footed.
 - Corrected the primary position from LB to CB in the immutable baseline, world catalogue and active career. OVR 68, POT 69, market value €2.02m and detailed attributes were not represented as official: all remain explicitly marked SM27 estimates because no exact EA FC 27 player profile was found.
 - Added idempotent migration sql/012_jorge_dominguez_position_correction.sql and a regression test. Source URLs are stored with the player record.
+
+
+## 69. FIVE LEAGUE DATA RECONCILIATION — 2026-11-29
+- Scope: Russian Premier League (RPL), Liga Portugal, Turkish Süper Lig, Eredivisie and Belgian Pro League, season 2026/27.
+- Verified league catalog counts: RPL 16 clubs / 222 source players / only 7 clubs with source rosters; Portugal 18 / 526 players; Turkey 18 / 512; Netherlands 18 / 495; Belgium 18 / 508. The four non-Russian leagues have source rosters for all 18 clubs.
+- The four non-Russian leagues have 517 source players not yet matched to FC 27 in the existing catalog. A local reconciliation dry-run found 74 exact-name candidates with same club and compatible nationality; this is a candidate set, not yet a production change.
+- Four existing RPL saves contain 576 fictional academy placeholders across nine clubs whose real source squads are absent. Some placeholders have match-event and fixture-player-stat references. Do not delete, rename or replace historical save players; source-roster remediation must target the world/baseline catalog and future careers only.
+- Existing RPL league source coverage remains incomplete: 7/16 clubs have World Player Catalog squads. The official 2026/27 league list contains 16 teams; absent WPC squads must be researched and sourced before creating new real-player baselines.
+- All five leagues currently have zero imported source market values in world_player_catalog. Their current baseline values are therefore SM27 estimates, not official market values.
+- Code work in this change: improved localized nationality parsing/flag correction; conservative EA FC 27 matching for broad DF/MF/FW source positions; safe rebuild path for already-captured model-only baselines when verified EA matches are added. EA OVR/attributes/position remain official only where matched; potential and market values remain estimates unless separately sourced.
