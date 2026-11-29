@@ -192,11 +192,33 @@ def _run_rpl_transfermarkt_import() -> None:
             LOGGER.exception("Could not record Transfermarkt RPL import failure")
 
 
+def _run_missing_league_roster_import() -> None:
+    try:
+        from scripts.import_missing_league_rosters import import_missing_league_rosters
+        result = import_missing_league_rosters()
+        LOGGER.info(
+            "Transfermarkt missing-league roster import completed: candidates=%s clubs=%s players=%s "
+            "values=%s EA_matches=%s skipped=%s hydration_errors=%s",
+            result.get("candidate_clubs", 0), result.get("imported_clubs", 0),
+            result.get("players", 0), result.get("market_values", 0),
+            result.get("ea_matches", 0), result.get("skipped_clubs", 0),
+            result.get("player_hydration_errors", 0),
+        )
+        for item in result.get("club_results", []):
+            LOGGER.info(
+                "Transfermarkt roster result: league=%s club=%s players=%s status=%s",
+                item["league"], item["club"], item["players"], item["status"],
+            )
+    except Exception:
+        LOGGER.exception("Transfermarkt missing-league roster import failed; existing career data was preserved")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     if settings.database_url:
         start_fc27_import = False
         start_rpl_import = False
+        start_missing_roster_import = False
         with connection() as conn:
             migrate(conn)
             repaired_flags = backfill_player_nationality_flags(conn)
@@ -235,12 +257,33 @@ async def lifespan(_: FastAPI):
                            attempted_at=now(),finished_at=NULL,error_message=NULL"""
                 )
                 start_rpl_import = True
+            if rpl_state and rpl_state["status"] == "succeeded" and not start_fc27_import:
+                pending_rosters = conn.execute(
+                    """SELECT count(*) AS pending
+                       FROM sm27_club_pool p
+                       JOIN world_club_catalog c ON c.source_id=p.source_id
+                       WHERE p.league_code IS NOT NULL AND p.league_code<>'RUS-L1'
+                         AND nullif(c.raw_data->>'transfermarkt_id','') IS NOT NULL
+                         AND NOT EXISTS (
+                             SELECT 1 FROM world_player_catalog w
+                             WHERE w.club_source_id=p.source_id
+                         )
+                         AND (
+                             c.raw_data->>'sm27_missing_roster_attempted_at' IS NULL
+                             OR c.raw_data->>'sm27_missing_roster_attempted_at'
+                                < (current_date-14)::text
+                         )"""
+                ).fetchone()
+                start_missing_roster_import = int(pending_rosters["pending"] or 0) > 0
         if start_fc27_import:
             LOGGER.info("FC 27 rating catalog is empty; starting one-time import in the app process")
             asyncio.create_task(asyncio.to_thread(_run_fc27_rating_import))
         if start_rpl_import:
             LOGGER.info("Starting the validated live Transfermarkt 2026/27 RPL catalog refresh")
             asyncio.create_task(asyncio.to_thread(_run_rpl_transfermarkt_import))
+        if start_missing_roster_import:
+            LOGGER.info("Starting Transfermarkt 2026/27 import for clubs missing player rosters")
+            asyncio.create_task(asyncio.to_thread(_run_missing_league_roster_import))
     yield
     close_pool()
 
