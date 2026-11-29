@@ -119,3 +119,11 @@ undefined
 - app/player_baselines.py now uses the Transfermarkt-reported age stored in raw_data when a new roster row has no date of birth. Captured baselines with a real DOB continue to calculate age from DOB.
 - Four clubs still have no verified current squad rows in the catalog: Baltika, Dynamo Makhachkala, Fakel, and Krylia Sovetov. Do not mark the RPL as complete until these are sourced and identity-matched. Older Transfermarkt pages crawled months earlier were deliberately not substituted for a current November snapshot.
 - The migration is idempotent and catalog-only. The reset endpoint continues to delete only a manager's career state; baseline catalog rows are preserved. The 91 new baseline rows are awaiting the application startup backfill on the upcoming deploy.
+
+
+## RPL deployment verification — 2026-11-29
+- Commit `b46d3c9593f866330247f759958198781b4197b6` passed GitHub Actions `SM27 checks` (run 46253574695) and is live on Render deployment `dep-dc603em1egvs73dh3tv0`.
+- Startup baseline backfill completed: all 336 RPL source-player baselines now have captured starting values, OVR, potential, attributes, wage, contract and age. No RPL baseline row has a missing age or OVR.
+- Transfermarkt provenance is recorded for 201 RPL player market values: 110 exact existing-catalog matches refreshed from the 2026-11-15 snapshot, plus 91 newly added Akron/Orenburg/Rodina roster entries.
+- RPL status remains INCOMPLETE: 12 of 16 clubs have roster rows (336 players). Baltika, Dynamo Makhachkala, Fakel and Krylia Sovetov still require a current, independently verified 2026/27 roster/value source. Do not copy stale pages or infer those squads.
+- The career reset endpoint and immutable-baseline flow were not modified destructively; existing career saves remain untouched.
