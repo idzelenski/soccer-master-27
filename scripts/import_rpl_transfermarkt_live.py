@@ -434,6 +434,10 @@ def _prepare_rows(records: list[dict], existing_rows: list[dict], baseline_rows:
             values["baseline_market_value"] = tm_value
             values["baseline_market_value_source"] = "Transfermarkt"
             values["baseline_market_value_as_of"] = record.get("market_value_as_of")
+        elif old_baseline.get("baseline_market_value_source") == "Transfermarkt":
+            values["baseline_market_value"] = 0
+            values["baseline_market_value_source"] = "Transfermarkt — no published value"
+            values["baseline_market_value_as_of"] = None
         elif old_baseline.get("baseline_market_value") is not None:
             values["baseline_market_value"] = old_baseline["baseline_market_value"]
             values["baseline_market_value_source"] = old_baseline.get("baseline_market_value_source") or "SM27 estimate"
