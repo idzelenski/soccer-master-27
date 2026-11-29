@@ -87,7 +87,11 @@ def build_baseline_values(row: dict[str, Any]) -> dict[str, Any]:
 
     if ea_id and row.get("fc27_overall") is not None:
         overall = int(row["fc27_overall"])
-        position = str(row.get("fc27_position") or _position(row.get("source_position"),source_id))
+        tm_position = str(row.get("source_position") or "").strip().upper()
+        if isinstance(raw_data, dict) and raw_data.get("rpl_roster_current") and tm_position in POSITION_CODES:
+            position = tm_position
+        else:
+            position = str(row.get("fc27_position") or _position(row.get("source_position"),source_id))
         attrs = dict(row.get("fc27_attributes") or {}) or _attributes(overall,position)
         profile = "EA SPORTS FC 27 official ratings database"
         source_name, source_url = "EA FC 27", row.get("ea_source_url") or row.get("source_url")
@@ -101,7 +105,7 @@ def build_baseline_values(row: dict[str, Any]) -> dict[str, Any]:
         position = _position(row.get("source_position"),source_id)
         overall = overall_from_market_value(int(row.get("market_value_eur") or 0),age,reputation,_seed(source_id))
         attrs = _attributes(overall,position)
-        profile, source_name, source_url = "SM27 model estimate · no EA FC 27 player match", "OpenFootballBase", row.get("source_url")
+        profile, source_name, source_url = "SM27 model estimate · no EA FC 27 player match", str(row.get("source_name") or "OpenFootballBase"), row.get("source_url")
         rating_source = "SM27 deterministic model estimate"
 
     if researched and researched.get("potential") is not None and not ea_id:
@@ -111,10 +115,10 @@ def build_baseline_values(row: dict[str, Any]) -> dict[str, Any]:
 
     research_value = int(researched["market_value"]) if researched and researched.get("market_value") else 0
     source_value = int(row.get("market_value_eur") or 0)
-    if research_value:
-        value, value_source, value_date = research_value, "SofaScore", researched.get("market_value_as_of")
-    elif source_value:
+    if source_value:
         value, value_source, value_date = source_value, "Transfermarkt", row.get("market_value_as_of")
+    elif research_value:
+        value, value_source, value_date = research_value, "SofaScore", researched.get("market_value_as_of")
     else:
         value = estimate_transfer_value(overall,potential,age,league,country,attrs)
         value_source, value_date = "SM27 estimate", None
@@ -124,12 +128,20 @@ def build_baseline_values(row: dict[str, Any]) -> dict[str, Any]:
     research = dict(researched.get("research") or {}) if researched else {}
     research.update({"rating_source":rating_source,"potential_source":potential_source,"market_value_source":value_source})
     wage_source = "Capology 2026/27 estimate" if _name_key(name).startswith(("cristianoronaldo","inigomartinez")) else "SM27 career wage model"
+    contract_end = _contract_end(age,source_id)
+    if isinstance(raw_data,dict):
+        contract_value = str(raw_data.get("contract_until") or raw_data.get("transfermarkt_contract_until") or "")[:10]
+        if contract_value:
+            try:
+                contract_end = date.fromisoformat(contract_value)
+            except ValueError:
+                pass
 
     return {
         "baseline_age":age,"baseline_position":position,"baseline_overall":overall,"baseline_potential":potential,
         "baseline_market_value":value,"baseline_market_value_as_of":value_date,"baseline_market_value_source":value_source,
         "baseline_weekly_wage":_weekly_wage(overall,age,reputation,display_name),
-        "baseline_contract_end":_contract_end(age,source_id),"baseline_attributes":attrs,
+        "baseline_contract_end":contract_end,"baseline_attributes":attrs,
         "baseline_profile_source":profile,"baseline_source_name":source_name,"baseline_source_url":source_url,
         "baseline_research":research,"baseline_wage_source":wage_source,
         "baseline_model_version":"sm27-full-catalog-baseline-v1",
