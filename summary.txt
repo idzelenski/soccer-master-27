@@ -111,3 +111,11 @@ undefined
 - Career reset path remains correct by code inspection and existing regression assertions: it removes only the manager's `game_states`, does not update/delete `sm27_player_baseline_catalog`, and new saves reconstruct player profiles from frozen baseline values. Both reset entry points already display `Сброс карьеры`. No user's save was reset during this audit.
 - This audit made no Neon row changes and no application-code changes. Latest Render production deploy observed remains live on app commit `25a1c1ff5222b9b0b28dd21a46a4a4565da71f2c` (2026-11-29 08:21 UTC); no new deploy was triggered for a documentation-only audit.
 - Status: RPL is NOT complete. Keep it open until all 16 real 2026/27 squads and exact current Transfermarkt values are identity-matched and baseline-captured. Never claim completion based only on 16 club records.
+
+
+## RPL Transfermarkt reconciliation — 2026-11-29
+- Live Neon catalog now contains 336 RPL player rows across 12 of 16 clubs. Akron (28), Orenburg (33), and Rodina (30) were populated from the 2026-11-15 Transfermarkt squad/value snapshot, adding 91 player identities and corresponding immutable baseline rows.
+- Transfermarkt values dated 2026-11-15 were refreshed for 110 exact player/club identity matches across CSKA, Spartak, Akhmat, Rubin, and Rostov. EA FC 27 OVR, potential, attributes, and existing career-save data were not overwritten.
+- app/player_baselines.py now uses the Transfermarkt-reported age stored in raw_data when a new roster row has no date of birth. Captured baselines with a real DOB continue to calculate age from DOB.
+- Four clubs still have no verified current squad rows in the catalog: Baltika, Dynamo Makhachkala, Fakel, and Krylia Sovetov. Do not mark the RPL as complete until these are sourced and identity-matched. Older Transfermarkt pages crawled months earlier were deliberately not substituted for a current November snapshot.
+- The migration is idempotent and catalog-only. The reset endpoint continues to delete only a manager's career state; baseline catalog rows are preserved. The 91 new baseline rows are awaiting the application startup backfill on the upcoming deploy.

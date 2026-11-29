@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 import unicodedata
@@ -20,9 +21,13 @@ def _name_key(value: str | None) -> str:
     text = unicodedata.normalize("NFKD", value or "").casefold()
     return re.sub(r"[^a-z0-9]", "", "".join(c for c in text if not unicodedata.combining(c)))
 
-def _age(dob: date | None, league_code: str | None) -> int:
+def _age(dob: date | None, league_code: str | None, source_age: Any = None) -> int:
     if not dob:
-        return 24
+        try:
+            age = int(source_age)
+        except (TypeError, ValueError):
+            return 24
+        return max(16, min(43, age))
     code = (league_code or "").upper()
     reference = date(2026, 2, 1) if code == "USA-MLS" else date(2026, 1, 1) if code in {"BRA-SA","ARG-PD"} else date(2026, 7, 1)
     return max(16, min(43, int((reference - dob).days / 365.2425)))
@@ -68,7 +73,14 @@ def build_baseline_values(row: dict[str, Any]) -> dict[str, Any]:
     league = str(row.get("league_name") or "")
     country = str(row.get("country") or "")
     reputation = max(10,min(100,int(row.get("team_strength") or 50)))
-    age = _age(row.get("date_of_birth"),row.get("league_code"))
+    raw_data = row.get("raw_data") or {}
+    if isinstance(raw_data, str):
+        try:
+            raw_data = json.loads(raw_data)
+        except (TypeError, ValueError):
+            raw_data = {}
+    source_age = raw_data.get("transfermarkt_age") if isinstance(raw_data, dict) else None
+    age = _age(row.get("date_of_birth"),row.get("league_code"),source_age)
     display_name = "Fabián Ruiz" if source_id=="Q18637930" and club=="Paris Saint-Germain" else name
     ea_id = row.get("fc27_player_id")
     researched = get_researched_profile(display_name,club) if not ea_id else None
@@ -128,7 +140,7 @@ def backfill_player_baseline_catalog(conn: Any, batch_size: int = 1000) -> int:
     rows = conn.execute(
         """SELECT b.source_id,b.name,b.date_of_birth,b.nationality,b.source_position,
                   b.market_value_eur,b.market_value_as_of,b.source_url,b.fc27_player_id,
-                  b.fc27_overall,b.fc27_attributes,b.fc27_position,fc.source_url AS ea_source_url,
+                  b.fc27_overall,b.fc27_attributes,b.fc27_position,fc.source_url AS ea_source_url,b.raw_data,
                   c.club_name,c.country,c.league_name,c.league_code,c.team_strength
            FROM sm27_player_baseline_catalog b
            JOIN sm27_club_pool c ON c.source_id=b.club_source_id
