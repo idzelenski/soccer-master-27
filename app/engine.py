@@ -33,6 +33,206 @@ def player_match_fitness_modifier(player: dict[str, Any]) -> int:
     return int(round(clamp(penalty, -3, 0)))
 
 
+
+
+def dynamic_overall_modifier(player: dict[str, Any]) -> int:
+    """Temporary Dynamic OVR from form, morale and match fitness."""
+    try:
+        form = 50.0 if player.get("form") is None else float(player["form"])
+    except (TypeError, ValueError):
+        form = 50.0
+    form_modifier = int(round(clamp((clamp(form, 0, 100) - 50) * 0.04, -2, 2)))
+    morale_modifier = morale_overall_modifier(player.get("morale"))
+    fitness_modifier = player_match_fitness_modifier(player)
+    return int(clamp(form_modifier + morale_modifier + fitness_modifier, -9, 6))
+
+
+POSITION_OVR_WEIGHTS: dict[str, dict[str, float]] = {
+    "GK": {"DIV": 0.22, "HAN": 0.16, "KIC": 0.06, "REF": 0.24, "SPE": 0.06, "POS": 0.16, "GKP": 0.10},
+    "CB": {"PAC": 0.06, "SHO": 0.03, "PAS": 0.08, "DRI": 0.05, "DEF": 0.43, "PHY": 0.35},
+    "RB": {"PAC": 0.17, "SHO": 0.05, "PAS": 0.13, "DRI": 0.14, "DEF": 0.29, "PHY": 0.22},
+    "LB": {"PAC": 0.17, "SHO": 0.05, "PAS": 0.13, "DRI": 0.14, "DEF": 0.29, "PHY": 0.22},
+    "RWB": {"PAC": 0.20, "SHO": 0.05, "PAS": 0.14, "DRI": 0.16, "DEF": 0.25, "PHY": 0.20},
+    "LWB": {"PAC": 0.20, "SHO": 0.05, "PAS": 0.14, "DRI": 0.16, "DEF": 0.25, "PHY": 0.20},
+    "CDM": {"PAC": 0.08, "SHO": 0.07, "PAS": 0.18, "DRI": 0.14, "DEF": 0.30, "PHY": 0.23},
+    "CM": {"PAC": 0.10, "SHO": 0.12, "PAS": 0.23, "DRI": 0.18, "DEF": 0.17, "PHY": 0.20},
+    "CAM": {"PAC": 0.14, "SHO": 0.18, "PAS": 0.22, "DRI": 0.23, "DEF": 0.07, "PHY": 0.16},
+    "RM": {"PAC": 0.22, "SHO": 0.18, "PAS": 0.15, "DRI": 0.22, "DEF": 0.06, "PHY": 0.17},
+    "LM": {"PAC": 0.22, "SHO": 0.18, "PAS": 0.15, "DRI": 0.22, "DEF": 0.06, "PHY": 0.17},
+    "RW": {"PAC": 0.22, "SHO": 0.18, "PAS": 0.15, "DRI": 0.22, "DEF": 0.06, "PHY": 0.17},
+    "LW": {"PAC": 0.22, "SHO": 0.18, "PAS": 0.15, "DRI": 0.22, "DEF": 0.06, "PHY": 0.17},
+    "ST": {"PAC": 0.18, "SHO": 0.30, "PAS": 0.10, "DRI": 0.18, "DEF": 0.06, "PHY": 0.18},
+    "CF": {"PAC": 0.16, "SHO": 0.25, "PAS": 0.18, "DRI": 0.18, "DEF": 0.06, "PHY": 0.17},
+}
+
+MATCH_ATTRIBUTE_WEIGHTS: dict[str, tuple[str, ...]] = {
+    "GK": ("REA", "DIV", "REF", "HAN", "POS", "KIC", "GKP"),
+    "CB": ("AWR", "INT", "AGR", "STR", "JMP", "HEA", "STA"),
+    "RB": ("AWR", "INT", "CRS", "ACC", "SPR", "STA", "BAL"),
+    "LB": ("AWR", "INT", "CRS", "ACC", "SPR", "STA", "BAL"),
+    "RWB": ("AWR", "INT", "CRS", "ACC", "SPR", "STA", "BAL"),
+    "LWB": ("AWR", "INT", "CRS", "ACC", "SPR", "STA", "BAL"),
+    "CDM": ("AWR", "INT", "AGR", "COM", "LP", "SP", "STA", "STR"),
+    "CM": ("VIS", "COM", "AWR", "LP", "SP", "STA", "BAL", "REA"),
+    "CAM": ("VIS", "COM", "BC", "DRB", "AGI", "CRV", "FIN"),
+    "RM": ("ACC", "SPR", "CRS", "VIS", "DRB", "AGI", "STA"),
+    "LM": ("ACC", "SPR", "CRS", "VIS", "DRB", "AGI", "STA"),
+    "RW": ("ACC", "SPR", "CRS", "VIS", "DRB", "AGI", "FIN"),
+    "LW": ("ACC", "SPR", "CRS", "VIS", "DRB", "AGI", "FIN"),
+    "ST": ("FIN", "POS", "HEA", "STR", "JMP", "COM", "VOL"),
+    "CF": ("FIN", "POS", "VIS", "BC", "DRB", "COM", "HEA"),
+}
+
+
+def overall_from_attribute_delta(
+    position: str,
+    baseline_overall: int,
+    baseline_attributes: dict[str, Any] | None,
+    current_attributes: dict[str, Any] | None,
+) -> int:
+    """Derive base OVR from positional attribute changes; POT is never a ceiling."""
+    baseline = {str(key).upper(): value for key, value in (baseline_attributes or {}).items()}
+    current = {str(key).upper(): value for key, value in (current_attributes or {}).items()}
+    weights = POSITION_OVR_WEIGHTS.get((position or "CM").upper(), POSITION_OVR_WEIGHTS["CM"])
+    weighted_delta = 0.0
+    total_weight = 0.0
+    for key, weight in weights.items():
+        if key not in baseline or key not in current:
+            continue
+        try:
+            delta = float(current[key]) - float(baseline[key])
+        except (TypeError, ValueError):
+            continue
+        weighted_delta += delta * weight
+        total_weight += weight
+    if total_weight <= 0:
+        return int(clamp(int(baseline_overall), 40, 100))
+    average_delta = weighted_delta / total_weight
+    rounded_delta = math.floor(average_delta + 0.5) if average_delta >= 0 else math.ceil(average_delta - 0.5)
+    return int(clamp(int(baseline_overall) + rounded_delta, 40, 100))
+
+
+def apply_match_attribute_progress(
+    position: str,
+    attributes: dict[str, Any] | None,
+    stats: dict[str, Any],
+    *,
+    growth_multiplier: float = 1.0,
+    random_factor: float = 0.0,
+) -> dict[str, float]:
+    """Apply small, immediate, position-aware skill changes after one match."""
+    updated: dict[str, float] = {}
+    for key, value in (attributes or {}).items():
+        try:
+            updated[str(key).upper()] = float(clamp(float(value), 1, 99))
+        except (TypeError, ValueError):
+            continue
+    try:
+        minutes = max(0, min(90, int(stats.get("minutes_played") or 0)))
+        rating = float(stats.get("rating") if stats.get("rating") is not None else 6.5)
+    except (TypeError, ValueError):
+        return updated
+    if minutes <= 0 or not updated:
+        return updated
+
+    role = (position or "CM").upper()
+    role_weights = POSITION_OVR_WEIGHTS.get(role, POSITION_OVR_WEIGHTS["CM"])
+    minutes_factor = minutes / 90.0
+    growth = clamp(float(growth_multiplier), 0.45, 1.40)
+    random_adjustment = clamp(float(random_factor), -0.025, 0.025)
+    # A small training-by-playing component exists even in an average-rated match;
+    # exceptional displays accelerate growth and weak displays can cause regression.
+    performance = clamp(0.008 + (rating - 6.5) * 0.055 + random_adjustment, -0.12, 0.13)
+    performance *= minutes_factor * growth
+
+    additions: dict[str, float] = {}
+
+    def add(key: str, amount: float) -> None:
+        code = str(key).upper()
+        if code in updated and amount:
+            additions[code] = additions.get(code, 0.0) + float(amount)
+
+    for key, weight in role_weights.items():
+        add(key, performance * (0.50 + weight * 1.35))
+
+    for key in MATCH_ATTRIBUTE_WEIGHTS.get(role, MATCH_ATTRIBUTE_WEIGHTS["CM"]):
+        add(key, performance * 0.46)
+
+    goals = max(0, int(stats.get("goals") or 0))
+    assists = max(0, int(stats.get("assists") or 0))
+    shots = max(0, int(stats.get("shots") or 0))
+    shots_on_target = max(0, int(stats.get("shots_on_target") or 0))
+    passes = max(0, int(stats.get("passes") or 0))
+    accurate_passes = max(0, int(stats.get("accurate_passes") or 0))
+    tackles = max(0, int(stats.get("tackles") or 0))
+    interceptions = max(0, int(stats.get("interceptions") or 0))
+    key_passes = max(0, int(stats.get("key_passes") or 0))
+    saves = max(0, int(stats.get("saves") or 0))
+    yellow_cards = max(0, int(stats.get("yellow_cards") or 0))
+    red_cards = max(0, int(stats.get("red_cards") or 0))
+    clean_sheet = bool(stats.get("clean_sheet"))
+    is_mvp = bool(stats.get("is_mvp"))
+
+    add("SHO", goals * 0.14 + shots_on_target * 0.025 + shots * 0.008)
+    add("FIN", goals * 0.20 + shots_on_target * 0.025)
+    add("POS", goals * 0.07)
+    add("HEA", goals * 0.06 if role in {"CB", "ST", "CF"} else 0)
+    add("PAS", assists * 0.10 + key_passes * 0.018)
+    add("VIS", assists * 0.18 + key_passes * 0.03)
+    add("CRS", assists * 0.05 + key_passes * 0.012)
+    if passes >= 5 and accurate_passes / max(1, passes) >= 0.90:
+        add("PAS", 0.05)
+        add("LP", 0.035)
+        add("SP", 0.035)
+    add("DEF", tackles * 0.018 + interceptions * 0.022)
+    add("INT", tackles * 0.012 + interceptions * 0.04)
+    add("AWR", interceptions * 0.018)
+    add("REF", saves * 0.04)
+    add("DIV", saves * 0.025)
+    add("REA", saves * 0.025)
+    if clean_sheet and role == "GK":
+        add("REF", 0.08)
+        add("DIV", 0.06)
+        add("POS", 0.035)
+    elif clean_sheet and role in {"CB", "RB", "LB", "RWB", "LWB"}:
+        add("DEF", 0.06)
+        add("INT", 0.04)
+        add("AWR", 0.025)
+    add("AGR", -(yellow_cards * 0.04 + red_cards * 0.18))
+    add("DEF", -red_cards * 0.08)
+    if is_mvp:
+        add("COM", 0.045)
+        add("AWR", 0.025)
+
+    for key, amount in additions.items():
+        updated[key] = round(clamp(updated[key] + amount, 1, 99), 4)
+    return updated
+
+
+def calculate_team_hype_percentage(wins: int, draws: int) -> float:
+    """Team results affect market attention only, capped at a small premium."""
+    premium = max(0, int(wins)) * 0.003 + max(0, int(draws)) * 0.001
+    return round(clamp(premium, 0.0, 0.02), 4)
+
+
+def player_market_performance_multiplier(
+    average_rating: float | None,
+    goals: int = 0,
+    assists: int = 0,
+    saves: int = 0,
+    clean_sheets: int = 0,
+) -> float:
+    """Individual recent form and production create a restrained value adjustment."""
+    rating_delta = 0.0 if average_rating is None else clamp((float(average_rating) - 6.5) * 0.008, -0.02, 0.02)
+    production = (
+        max(0, int(goals)) * 0.0010
+        + max(0, int(assists)) * 0.0007
+        + max(0, int(saves)) * 0.00012
+        + max(0, int(clean_sheets)) * 0.0005
+    )
+    return round(clamp(1.0 + rating_delta + min(0.025, production), 0.97, 1.05), 5)
+
+
 def calculate_season_development(
     *,
     overall: int,
