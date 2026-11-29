@@ -145,6 +145,32 @@ async function preloadCareerTabs() {
   const results = await Promise.allSettled(tasks);
   if (results.some(result => result.status === 'rejected')) state.preloadStarted = false;
 }
+
+function nationalityLabel(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return 'Национальность не указана';
+  const map = {
+    'ARM':'Armenia','Armenie':'Armenia','Armenia':'Armenia','BLR':'Belarus','Belorusie':'Belarus','Biélorussie':'Belarus','Belorussia':'Belarus',
+    'Alemania':'Germany','Allemagne':'Germany','Almanya':'Germany','Deutschland':'Germany','DEU':'Germany','GER':'Germany',
+    'Angleterre':'England','ENG':'England','Espagne':'Spain','España':'Spain','ESP':'Spain','Francia':'France','FRA':'France',
+    'Italie':'Italy','ITA':'Italy','Italia':'Italy','Portugal':'Portugal','POR':'Portugal','Pays-Bas':'Netherlands','Holland':'Netherlands',
+    'Nederland':'Netherlands','NLD':'Netherlands','Belgique':'Belgium','BEL':'Belgium','Autriche':'Austria','AUT':'Austria',
+    'Danemark':'Denmark','DEN':'Denmark','Suède':'Sweden','Sverige':'Sweden','Norvège':'Norway','Norge':'Norway',
+    'Finlande':'Finland','Polska':'Poland','Pologne':'Poland','Croatie':'Croatia','Hrvatska':'Croatia','Serbie':'Serbia',
+    'République tchèque':'Czechia','Czech Republic':'Czechia','Tchéquie':'Czechia','Grèce':'Greece','Turkiye':'Turkey','Türkiye':'Turkey',
+    'Russie':'Russia','RUS':'Russia','Ukraine':'Ukraine','Ukraina':'Ukraine','Irlande':'Ireland','Écosse':'Scotland','Scotland':'Scotland',
+    'Pays de Galles':'Wales','Wales':'Wales','Afrique du Sud':'South Africa','Brésil':'Brazil','Brasil':'Brazil','BRA':'Brazil',
+    'Argentine':'Argentina','ARG':'Argentina','Côte d’Ivoire':'Ivory Coast','Côte d\'Ivoire':'Ivory Coast','Algérie':'Algeria','ALG':'Algeria',
+    'Maroc':'Morocco','MAR':'Morocco','Sénégal':'Senegal','Cameroun':'Cameroon','CAM':'Cameroon','Chili':'Chile','CHI':'Chile',
+    'Colombie':'Colombia','COL':'Colombia','Mexique':'Mexico','MEX':'Mexico','États-Unis':'United States','USA':'United States',
+    'Japon':'Japan','JPN':'Japan','Corée du Sud':'South Korea','China':'China','Chine':'China','Australie':'Australia',
+    'Géorgie':'Georgia','GEORGIA':'Georgia','Bosnie-Herzégovine':'Bosnia and Herzegovina','Bosnie-Herzegovine':'Bosnia and Herzegovina',
+    'Cap-Vert':'Cape Verde','Cabo Verde':'Cape Verde','RD Congo':'DR Congo','République démocratique du Congo':'DR Congo',
+    'République du Congo':'Congo','Arabie saoudite':'Saudi Arabia','Arabie-Saoudite':'Saudi Arabia','Qatar':'Qatar'
+  };
+  return map[raw] || raw;
+}
+
 function flagIcon(code, label = 'Флаг страны') {
   const src = flagAssetUrl(code || label);
   if (!src) return '';
@@ -505,7 +531,7 @@ function showPlayerDetails(playerId) {
       <button class="modal-close" id="close-player-modal" aria-label="Закрыть">×</button>
       <div class="player-modal-head">
         <div class="player-modal-flag">${flagIcon(player.nationality_flag || player.nationality, player.nationality || 'Флаг страны')}</div>
-        <div><div class="eyebrow">ПРОФИЛЬ ФУТБОЛИСТА</div><h2>${esc(player.name)}</h2><p>${esc(player.nationality || 'Национальность не указана')} · ${player.age} лет · ${esc(player.position)}</p></div>
+        <div><div class="eyebrow">ПРОФИЛЬ ФУТБОЛИСТА</div><h2>${esc(player.name)}</h2><p>${esc(nationalityLabel(player.nationality))} · ${player.age} лет · ${esc(player.position)}</p></div>
         <div class="player-modal-ratings"><b>${player.dynamic_overall ?? player.overall}</b><span>ОВР ${player.dynamic_overall !== player.overall ? `(база ${player.overall})` : ''}</span><b>${player.potential}</b><span>POT</span></div>
       </div>
       <div class="player-modal-grid">
