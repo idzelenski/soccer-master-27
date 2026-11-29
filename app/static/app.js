@@ -214,7 +214,7 @@ const POSITION_TRAINING_OPTIONS = {
 function marketValueSourceLabel(player) {
   if (player.market_value_source === 'SofaScore') return 'SofaScore';
   if (player.market_value_source === 'Transfermarkt') return 'Transfermarkt';
-  if (player.market_value_source === 'SM27 estimate') return 'Оценка SM27';
+  if (player.market_value_source === 'SM27 estimate') return 'Оценка TacticOn';
   return 'Источник не указан';
 }
 function crest(name, logo, size = 'normal') {
@@ -230,12 +230,12 @@ function renderAuth(mode = 'login', error = '') {
   app.innerHTML = `
     <div class="auth-wrap">
       <section class="auth-hero">
-        <div class="auth-brand"><div class="brand-icon">SM</div><div><strong>SOCCER MASTER 27</strong><span>BUILD YOUR LEGACY</span></div></div>
+        <div class="auth-brand"><div class="brand-icon">T27</div><div><strong>TACTICON 27</strong><span>BUILD YOUR LEGACY</span></div></div>
         <div class="auth-copy"><div class="eyebrow">Сезон 2026 / 27</div><h1>Твоя команда.<br><em>Твои правила.</em></h1><p>Строй клуб, управляй составом, меняй тактику и веди команду к вершине. Каждое решение меняет твою историю.</p></div>
-        <div class="auth-facts"><div><b>до 750</b>клубов в мире SM27</div><div><b>2026/27</b>игровой сезон</div><div><b>∞</b>новые карьеры</div></div>
+        <div class="auth-facts"><div><b>до 750</b>клубов в мире TacticOn 27</div><div><b>2026/27</b>игровой сезон</div><div><b>∞</b>новые карьеры</div></div>
       </section>
       <section class="auth-card-wrap"><div class="auth-card">
-        <div class="eyebrow">Добро пожаловать в SM27</div><h2>${register ? 'Создать аккаунт' : 'С возвращением'}</h2>
+        <div class="eyebrow">Добро пожаловать в TacticOn 27</div><h2>${register ? 'Создать аккаунт' : 'С возвращением'}</h2>
         <p class="subtext">${register ? 'Создай менеджера и выбери клуб, который приведёшь к славе.' : 'Войди в аккаунт, чтобы продолжить свою карьеру.'}</p>
         <div class="auth-tabs"><button data-auth-mode="login" class="${!register?'active':''}">Войти</button><button data-auth-mode="register" class="${register?'active':''}">Регистрация</button></div>
         <form id="auth-form">
@@ -245,7 +245,7 @@ function renderAuth(mode = 'login', error = '') {
           <div class="form-error" id="auth-error">${esc(error)}</div>
           <button class="btn-primary block" type="submit">${register ? 'Создать аккаунт →' : 'Войти в игру →'}</button>
         </form>
-        <div class="form-foot">Продолжая, ты создаёшь игровое сохранение в Soccer Master 27.<br>Не используй пароль от других сервисов.</div>
+        <div class="form-foot">Продолжая, ты создаёшь игровое сохранение в TacticOn 27.<br>Не используй пароль от других сервисов.</div>
       </div></section>
     </div>`;
   document.querySelectorAll('[data-auth-mode]').forEach((button) => button.addEventListener('click', () => renderAuth(button.dataset.authMode)));
@@ -280,7 +280,7 @@ function renderClubSelection() {
     </button>`).join('');
   const leagueOptions = ['<option value="">Все лиги</option>', ...state.leagues.map((league) => `<option value="${esc(league.code)}" ${state.league===league.code?'selected':''}>${esc(league.name)} · ${league.clubs}</option>`)].join('');
   app.innerHTML = `<main class="onboard">
-    <div class="auth-brand"><div class="brand-icon">SM</div><div><strong>SOCCER MASTER 27</strong><span>BUILD YOUR LEGACY</span></div><div style="margin-left:auto"><button id="logout" class="btn-quiet">Выйти</button></div></div>
+    <div class="auth-brand"><div class="brand-icon">T27</div><div><strong>TACTICON 27</strong><span>BUILD YOUR LEGACY</span></div><div style="margin-left:auto"><button id="logout" class="btn-quiet">Выйти</button></div></div>
     <div class="onboard-head"><div class="eyebrow">Твоя история начинается здесь</div><h1>Выбери свой <span style="color:var(--green)">клуб</span></h1><p>Управляй командой, строй тактику и создавай собственную футбольную династию.</p></div>
     <div class="filters"><input class="search-input" id="club-search" placeholder="Поиск клуба, страны или лиги…" value="${esc(state.search)}"><select class="select-input" id="league-filter">${leagueOptions}</select></div>
     <div class="club-grid" id="club-grid">${clubCards || '<div class="empty-state"><strong>Каталог ещё не загружен</strong>Запусти команду импорта, указанную в README.md</div>'}</div>
@@ -387,7 +387,7 @@ function shell(content, title = 'Обзор') {
   const club = state.save?.club_name || 'Без клуба';
   app.innerHTML = `<div class="game-shell">
     <aside class="sidebar">
-      <div class="sidebar-brand"><div class="brand-icon">SM</div><div><strong>SOCCER MASTER 27</strong><small>FOOTBALL MANAGER</small></div></div>
+      <div class="sidebar-brand"><div class="brand-icon">T27</div><div><strong>TACTICON 27</strong><small>FOOTBALL MANAGER</small></div></div>
       <div class="nav-label">МЕНЕДЖМЕНТ</div>
       <nav class="nav-list">${navItems().map(([id,icon,label])=>`<button class="nav-item ${state.tab===id?'active':''}" data-nav="${id}"><span class="nav-ico">${icon}</span>${label}</button>`).join('')}</nav>
       <div class="nav-label">АККАУНТ</div><nav class="nav-list account-nav">
@@ -431,7 +431,7 @@ function shell(content, title = 'Обзор') {
   };
 }
 async function restartCareer() {
-  if (!window.confirm('Сбросить карьеру? Все сохранения этого менеджера и игровые данные будут удалены. При выборе клуба новая карьера будет создана из базовых данных каталога SM27.')) return;
+  if (!window.confirm('Сбросить карьеру? Все сохранения этого менеджера и игровые данные будут удалены. При выборе клуба новая карьера будет создана из базовых данных каталога TacticOn 27.')) return;
   const button=document.getElementById('restart-career'); if(button) button.disabled=true;
   try {
     await api('/api/saves/restart',{method:'POST',body:'{}'});
@@ -453,8 +453,8 @@ function renderHome(data) {
     <div class="grid-main"><div>${matchCard}<div class="stats-strip">
       <div class="stat-card"><span>МЕСТО В ЛИГЕ</span><b>${data.my_position || '—'}<small style="font-size:11px;color:var(--muted)"> / ${data.standings.length}</small></b><small>Текущая позиция</small></div>
       <div class="stat-card"><span>СОСТАВ</span><b>${data.squad.players}</b><small>Игроков в команде</small></div>
-      <div class="stat-card"><span>СРЕДНИЙ OVERALL</span><b>${data.squad.avg_overall || '—'}</b><small>Оценка SM27</small></div>
-    </div><section class="panel" style="margin-top:17px"><div class="panel-head"><h3>Последние новости клуба</h3><span>SM27 DAILY</span></div><div class="empty-state" style="padding:18px 10px"><strong>Начало новой истории</strong>Настрой тактику, оцени состав и проведи первый тур. Дальше сезон будет развиваться по твоим решениям.</div></section></div>
+      <div class="stat-card"><span>СРЕДНИЙ OVERALL</span><b>${data.squad.avg_overall || '—'}</b><small>Оценка TacticOn</small></div>
+    </div><section class="panel" style="margin-top:17px"><div class="panel-head"><h3>Последние новости клуба</h3><span>TACTICON DAILY</span></div><div class="empty-state" style="padding:18px 10px"><strong>Начало новой истории</strong>Настрой тактику, оцени состав и проведи первый тур. Дальше сезон будет развиваться по твоим решениям.</div></section></div>
     <section class="panel"><div class="panel-head"><h3>Турнирная таблица</h3><button class="btn-quiet" data-nav="table">Вся таблица →</button></div><div class="table-wrap"><table><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>РМ</th><th>О</th></tr></thead><tbody>${standingRows || '<tr><td colspan="5">Таблица пока пустая</td></tr>'}</tbody></table></div></section></div>`;
 }
 function renderSquad(players) {
@@ -470,9 +470,10 @@ function renderSquad(players) {
         : ''
     ].filter(Boolean).join('');
     const currentOverall = Number(player.dynamic_overall ?? player.overall);
-    const overallLabel = currentOverall === Number(player.overall)
+    const overallDelta = currentOverall - Number(player.overall);
+    const overallLabel = overallDelta === 0
       ? String(player.overall)
-      : String(player.overall) + ' <small class="rating-adjustment">↓ ' + currentOverall + '</small>';
+      : String(player.overall) + ' <small class="rating-adjustment ' + (overallDelta > 0 ? 'up' : 'down') + '">' + (overallDelta > 0 ? '↑ ' : '↓ ') + currentOverall + '</small>';
     return `<tr class="player-row" data-player-details="${esc(player.id)}">
       <td><span class="rating">${overallLabel}</span></td>
       <td><div class="player-identity"><span class="player-name">${flagIcon(player.nationality_flag || player.nationality, player.nationality || 'Флаг страны')} ${esc(player.name)}</span><span class="player-status-group">${status}</span></div></td>
@@ -494,7 +495,7 @@ function renderSquad(players) {
         <thead><tr><th>OVR</th><th>ИГРОК</th><th>ПОЗ.</th><th>ДОП. ПОЗ.</th><th>ВОЗР.</th><th>POT</th><th>РЫНОЧНАЯ СТОИМОСТЬ</th><th>КОНТРАКТ</th><th>ЗАРПЛАТА</th><th>ТОНУС</th><th>НАСТРОЙ</th></tr></thead>
         <tbody>${rows || '<tr><td colspan="11">Состав не загружен</td></tr>'}</tbody>
       </table></div>
-      <div class="catalog-note" style="margin-top:18px"><span>ⓘ</span><span>Оценка стоимости учитывает источник данных, лигу, возраст, OVR, потенциал и игровые атрибуты. У каждой цены указан источник: SofaScore, Transfermarkt или расчёт SM27.</span></div>
+      <div class="catalog-note" style="margin-top:18px"><span>ⓘ</span><span>Оценка стоимости учитывает источник данных, лигу, возраст, OVR, потенциал и игровые атрибуты. У каждой цены указан источник: SofaScore, Transfermarkt или расчёт TacticOn.</span></div>
     </section>`;
 }
 function showPlayerDetails(playerId) {
@@ -506,13 +507,9 @@ function showPlayerDetails(playerId) {
   const labels = keeper
     ? [['DIV','Отражение'],['HAN','Игра руками'],['KIC','Удар'],['REF','Реакция'],['SPE','Скорость'],['POS','Позиционирование']]
     : [['PAC','Скорость'],['SHO','Удар'],['PAS','Пас'],['DRI','Дриблинг'],['DEF','Защита'],['PHY','Физика']];
-  const conditionModifier = Number(player.condition_modifier || 0);
   const bars = labels.map(([code,label]) => {
-    const base = Number(stats[code] ?? player.overall);
-    const current = Math.max(1, Math.min(99, base + conditionModifier));
-    const changed = current !== base;
-    const indicator = current < base ? '↓' : '↑';
-    return `<div class="attribute-item"><div><b>${code}</b><span>${label}</span><strong>${changed ? `<s>${base}</s> <em class="attribute-adjustment ${current < base ? 'down' : 'up'}">${indicator} ${current}</em>` : base}</strong></div><i><span style="width:${current}%"></span></i></div>`;
+    const current = Math.max(1, Math.min(99, Number(stats[code] ?? player.overall)));
+    return '<div class="attribute-item"><div><b>' + code + '</b><span>' + label + '</span><strong>' + current + '</strong></div><i><span style="width:' + current + '%"></span></i></div>';
   }).join('');
   const trainOptions = (POSITION_TRAINING_OPTIONS[player.position] || [])
     .filter(position => !(player.secondary_positions || []).includes(position));
@@ -532,7 +529,7 @@ function showPlayerDetails(playerId) {
       <div class="player-modal-head">
         <div class="player-modal-flag">${flagIcon(player.nationality_flag || player.nationality, player.nationality || 'Флаг страны')}</div>
         <div><div class="eyebrow">ПРОФИЛЬ ФУТБОЛИСТА</div><h2>${esc(player.name)}</h2><p>${esc(nationalityLabel(player.nationality))} · ${player.age} лет · ${esc(player.position)}</p></div>
-        <div class="player-modal-ratings"><b>${player.dynamic_overall ?? player.overall}</b><span>ОВР ${player.dynamic_overall !== player.overall ? `(база ${player.overall})` : ''}</span><b>${player.potential}</b><span>POT</span></div>
+        <div class="player-modal-ratings"><b>${player.dynamic_overall ?? player.overall}</b><span>ДИНАМИЧЕСКИЙ OVR · БАЗА ${player.overall}</span><b>${player.potential}</b><span>POT · ПРОГНОЗ</span></div>
       </div>
       <div class="player-modal-grid">
         <div class="player-metric"><small>Дополнительные позиции</small><b>${(player.secondary_positions || []).map(esc).join(' · ') || 'Не освоены'}</b></div>
@@ -540,12 +537,29 @@ function showPlayerDetails(playerId) {
         <div class="player-metric"><small>Контракт до</small><b>${player.contract_end ? dateLabel(player.contract_end) : 'Не указано'}</b></div>
         <div class="player-metric"><small>Зарплата в неделю</small><b>${money(player.weekly_wage)}</b></div>
       </div>
+      <div class="dynamic-ovr-breakdown">
+        <div><small>Базовый OVR</small><b>${player.overall}</b></div>
+        <div><small>Форма</small><b class="${Number(player.form_modifier || 0) >= 0 ? 'positive' : 'negative'}">${Number(player.form_modifier || 0) > 0 ? '+' : ''}${Number(player.form_modifier || 0)}</b></div>
+        <div><small>Настрой</small><b class="${Number(player.morale_modifier || 0) >= 0 ? 'positive' : 'negative'}">${Number(player.morale_modifier || 0) > 0 ? '+' : ''}${Number(player.morale_modifier || 0)}</b></div>
+        <div><small>Готовность</small><b class="${Number(player.fitness_modifier || 0) >= 0 ? 'positive' : 'negative'}">${Number(player.fitness_modifier || 0) > 0 ? '+' : ''}${Number(player.fitness_modifier || 0)}</b></div>
+      </div>
+      <div class="player-season-stats">
+        <div><small>Матчи</small><b>${Number(player.appearances || 0)}</b></div>
+        <div><small>Голы</small><b>${Number(player.season_goals || 0)}</b></div>
+        <div><small>Ассисты</small><b>${Number(player.season_assists || 0)}</b></div>
+        <div><small>Средняя оценка</small><b>${player.season_average_rating == null ? '—' : Number(player.season_average_rating).toFixed(2)}</b></div>
+      </div>
+      <div class="player-extra-stats">
+        Удары: ${Number(player.season_shots || 0)} · Отборы: ${Number(player.season_tackles || 0)} · Перехваты: ${Number(player.season_interceptions || 0)} · Сейвы: ${Number(player.season_saves || 0)} · Сухие матчи: ${Number(player.season_clean_sheets || 0)}
+      </div>
       <div class="player-state-grid">
-        <div class="condition-metric"><small>Тонус</small><b>${player.sharpness ?? 85}/100</b>${renderToneCrystals(player.sharpness)}</div>
-        <div class="condition-metric"><small>Настрой</small><b>${player.morale ?? 70}/100</b>${renderMoodFaces(player.morale)}</div>
+        <div class="condition-metric"><small>Форма</small><b>${player.form ?? 50}/100</b><i><span style="width:${Math.max(0,Math.min(100,Number(player.form ?? 50)))}%"></span></i></div>
+        <div class="condition-metric"><small>Настрой</small><b>${player.morale ?? 70}/100</b><i><span style="width:${Math.max(0,Math.min(100,Number(player.morale ?? 70)))}%"></span></i></div>
+        <div class="condition-metric"><small>Матчевая готовность</small><b>${player.match_fitness ?? player.sharpness ?? 85}/100</b><i><span style="width:${Math.max(0,Math.min(100,Number(player.match_fitness ?? player.sharpness ?? 85)))}%"></span></i></div>
         ${Number(player.injury_days_remaining || 0) > 0 ? `<div class="condition-metric"><small>Травма</small><b>${esc(player.injury_name || "Травма")} · ${player.injury_days_remaining} дн. · до ${dateLabel(player.injury_return_date)}</b></div>` : ''}
         ${Number(player.suspension_matches || 0) > 0 ? `<div class="condition-metric"><small>Дисквалификация</small><b>Осталось ${player.suspension_matches} матч. · ${esc(player.suspension_reason || "причина не записана")} · до ${dateLabel(player.suspension_return_date)}</b></div>` : ''}
       </div>
+      <div class="potential-explanation">POT — прогноз вероятного уровня игрока к пику карьеры, а не жёсткий потолок. Он может быть превышен или не достигнут.</div>
       <div class="position-training-panel">
         <div class="panel-head"><h3>Развитие позиции</h3><span>${isTraining ? 'ИДЁТ ТРЕНИРОВКА' : 'ВЫБЕРИ НОВУЮ РОЛЬ'}</span></div>
         ${trainingBlock}
@@ -1537,7 +1551,7 @@ function renderTable(tournaments, detail = null, detailError = '') {
 async function renderCurrent() {
   const tab = state.tab;
   const titles = {home:'Обзор',squad:'Состав',tactics:'Тактика',fixtures:'Календарь',table:'Таблицы'};
-  const title = titles[tab] || 'SM27';
+  const title = titles[tab] || 'TacticOn 27';
   const cacheKey = tab === 'table' ? 'tournaments' : tab;
   const cached = Object.prototype.hasOwnProperty.call(state.tabCache, cacheKey);
   if (!cached) {
