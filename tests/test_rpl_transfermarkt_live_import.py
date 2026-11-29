@@ -64,8 +64,9 @@ def test_jsonb_roster_season_parameters_are_explicitly_typed():
     from pathlib import Path
 
     source = Path("scripts/import_rpl_transfermarkt_live.py").read_text(encoding="utf-8")
-    assert source.count("rpl_roster_season',%s::text") == 2
-    assert "rpl_roster_season',%s)" not in source
+    import re
+    assert len(re.findall(r"rpl_roster_season'\\s*,\\s*%s::text", source)) == 2
+    assert not re.search(r"rpl_roster_season'\\s*,\\s*%s(?!::text)", source)
 
 
 def test_failed_rpl_import_is_retried_after_the_type_fix():
