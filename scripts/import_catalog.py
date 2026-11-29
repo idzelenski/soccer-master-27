@@ -487,6 +487,7 @@ def main() -> None:
                      SELECT c.source_id,count(w.source_id)::int AS squad_count
                      FROM sm27_club_pool c
                      LEFT JOIN world_player_catalog w ON w.club_source_id=c.source_id
+                       AND (c.league_code<>'RUS-L1' OR COALESCE((w.raw_data->>'rpl_roster_current')::boolean,false))
                      GROUP BY c.source_id
                    )
                    UPDATE sm27_club_pool p
@@ -502,6 +503,7 @@ def main() -> None:
                             coalesce(sum(w.market_value_eur),0)::bigint AS squad_value
                      FROM sm27_club_pool p
                      LEFT JOIN world_player_catalog w ON w.club_source_id=p.source_id
+                       AND (p.league_code<>'RUS-L1' OR COALESCE((w.raw_data->>'rpl_roster_current')::boolean,false))
                      GROUP BY p.source_id,p.league_level
                    ), rated AS (
                      SELECT source_id,
