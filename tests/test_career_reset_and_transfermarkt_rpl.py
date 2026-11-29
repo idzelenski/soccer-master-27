@@ -11,6 +11,7 @@ def test_career_reset_keeps_immutable_baselines_and_rebuilds_from_them():
     )[0]
 
     assert "FROM sm27_player_baseline_catalog b" in create_save
+    assert "rpl_roster_current" in create_save
     assert "baseline_overall=coalesce(baseline_overall,%s)" in create_save
     assert "baseline_potential=coalesce(baseline_potential,%s)" in create_save
     assert "baseline_market_value=coalesce(baseline_market_value,%s)" in create_save
