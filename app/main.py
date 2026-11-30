@@ -3625,6 +3625,259 @@ def update_players_after_matchday(
     return {"players": len(updates), "overall_changes": total_overall_change}
 
 
+
+
+def _transfer_window_name(game_date: date) -> str | None:
+    if game_date.month in (6, 7, 8):
+        return "summer"
+    if game_date.month == 1:
+        return "winter"
+    return None
+
+
+def process_career_transfer_market(
+    conn: Connection, game_state_id: str, game_date: date, managed_club_id: str
+) -> None:
+    """Complete delayed arrivals/loan returns and generate bounded AI market activity."""
+    returned = conn.execute(
+        """SELECT id,name,external_id FROM players
+           WHERE game_state_id=%s AND loan_until IS NOT NULL AND loan_until<=%s
+             AND loan_parent_club_id IS NOT NULL""",
+        (game_state_id, game_date),
+    ).fetchall()
+    for player in returned:
+        conn.execute(
+            """UPDATE players SET club_id=loan_parent_club_id,loan_parent_club_id=NULL,
+                       loan_until=NULL,updated_at=now()
+               WHERE id=%s AND game_state_id=%s""",
+            (player["id"], game_state_id),
+        )
+        conn.execute(
+            """INSERT INTO sm27_news_items
+               (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+               VALUES (%s,%s,'transfer',%s,%s,%s,%s)
+               ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+            (game_state_id, "loan-return:" + str(player["id"]),
+             player["name"] + " вернулся из аренды",
+             player["name"] + " завершил арендное соглашение и вернулся в родной клуб.",
+             game_date, player["external_id"]),
+        )
+
+    due = conn.execute(
+        """SELECT d.*,p.name AS player_name,seller.name AS seller_name,
+                  buyer.name AS buyer_name
+           FROM sm27_transfer_deals d
+           JOIN players p ON p.id=d.player_id
+           LEFT JOIN clubs seller ON seller.id=d.selling_club_id
+           LEFT JOIN clubs buyer ON buyer.id=d.buying_club_id
+           WHERE d.game_state_id=%s AND d.stage='pending_arrival'
+             AND d.arrival_on<=%s
+           ORDER BY d.arrival_on,d.created_at""",
+        (game_state_id, game_date),
+    ).fetchall()
+    for deal in due:
+        arrival_date = deal["arrival_on"] or game_date
+        if deal["deal_type"] == "loan":
+            loan_end = arrival_date + timedelta(days=30 * int(deal["loan_months"] or 12))
+            conn.execute(
+                """UPDATE players SET club_id=%s,
+                       weekly_wage=CASE WHEN %s>0 THEN %s ELSE weekly_wage END,
+                       loan_parent_club_id=%s,loan_until=%s,updated_at=now()
+                   WHERE id=%s AND game_state_id=%s""",
+                (deal["buying_club_id"], deal["weekly_wage_offer"], deal["weekly_wage_offer"],
+                 deal["selling_club_id"], loan_end, deal["player_id"], game_state_id),
+            )
+        else:
+            conn.execute(
+                """UPDATE players SET club_id=%s,
+                       weekly_wage=CASE WHEN %s>0 THEN %s ELSE weekly_wage END,
+                       contract_end=make_date(%s,6,30),last_transfer_date=%s,
+                       release_clause=NULL,updated_at=now()
+                   WHERE id=%s AND game_state_id=%s""",
+                (deal["buying_club_id"], deal["weekly_wage_offer"], deal["weekly_wage_offer"],
+                 arrival_date.year + int(deal["contract_years"] or 3), arrival_date,
+                 deal["player_id"], game_state_id),
+            )
+            if deal["selling_club_id"]:
+                conn.execute(
+                    "UPDATE clubs SET budget=budget+%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+                    (deal["transfer_fee"], deal["selling_club_id"], game_state_id),
+                )
+        conn.execute(
+            """UPDATE sm27_transfer_deals SET stage='completed',visible_on=%s,
+                   last_message=%s,updated_at=now() WHERE id=%s""",
+            (arrival_date + timedelta(days=1),
+             deal["player_name"] + " прибыл в " + (deal["buyer_name"] or "новый клуб"),
+             deal["id"]),
+        )
+        headline = (
+            deal["player_name"] + " перешёл в " + (deal["buyer_name"] or "новый клуб")
+            if deal["deal_type"] == "permanent"
+            else deal["player_name"] + " арендован клубом " + (deal["buyer_name"] or "новый клуб")
+        )
+        body = (
+            (deal["seller_name"] or "Свободный агент") + " → " + (deal["buyer_name"] or "новый клуб")
+            + ". Сумма: €" + f"{int(deal['transfer_fee'] or 0):,}".replace(",", " ")
+            + (f". Аренда на {deal['loan_months']} мес." if deal["deal_type"] == "loan" else "")
+        )
+        conn.execute(
+            """INSERT INTO sm27_news_items
+               (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+               VALUES (%s,%s,'transfer',%s,%s,%s,%s)
+               ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+            (game_state_id, "transfer-arrived:" + str(deal["id"]), headline, body,
+             arrival_date, deal["player_source_id"]),
+        )
+
+    window = _transfer_window_name(game_date)
+    if not window:
+        return
+    run = conn.execute(
+        """INSERT INTO sm27_transfer_window_runs
+           (game_state_id,window_year,window_name,processed_on,transfers_generated)
+           VALUES (%s,%s,%s,%s,0)
+           ON CONFLICT (game_state_id,window_year,window_name) DO NOTHING
+           RETURNING game_state_id""",
+        (game_state_id, game_date.year, window, game_date),
+    ).fetchone()
+    if not run:
+        return
+
+    target_count = random.randint(0, 10 if window == "summer" else 4)
+    generated = 0
+    for _ in range(target_count):
+        candidates = conn.execute(
+            """SELECT p.id,p.external_id,p.name,p.club_id,p.position,p.overall,p.market_value,
+                      seller.reputation AS seller_reputation,seller.name AS seller_name,
+                      (SELECT count(*) FROM players squad
+                       WHERE squad.game_state_id=p.game_state_id AND squad.club_id=p.club_id
+                         AND coalesce(squad.original_data->>'roster_excluded','false')<>'true') AS squad_size
+               FROM players p
+               JOIN clubs seller ON seller.id=p.club_id
+               WHERE p.game_state_id=%s AND p.club_id<>%s AND p.market_value>100000
+                 AND (p.last_transfer_date IS NULL OR p.last_transfer_date<=%s-interval '6 months')
+                 AND NOT EXISTS (
+                     SELECT 1 FROM sm27_transfer_deals active
+                     WHERE active.game_state_id=p.game_state_id
+                       AND active.player_source_id=p.external_id
+                       AND active.stage IN ('club','player','pending_arrival')
+                 )
+               ORDER BY random() LIMIT 40""",
+            (game_state_id, managed_club_id, game_date),
+        ).fetchall()
+        if not candidates:
+            break
+        moved = False
+        random.shuffle(candidates)
+        for candidate in candidates:
+            if int(candidate["squad_size"] or 0) <= 16:
+                continue
+            fee = max(50000, int(int(candidate["market_value"]) * random.uniform(0.82, 1.28)))
+            buyer = conn.execute(
+                """SELECT c.id,c.name,c.reputation,c.budget,count(p.id)::int AS squad_size
+                   FROM clubs c LEFT JOIN players p
+                     ON p.game_state_id=c.game_state_id AND p.club_id=c.id
+                     AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
+                   WHERE c.game_state_id=%s AND c.id<>%s AND c.id<>%s
+                   GROUP BY c.id
+                   HAVING count(p.id)<32 AND c.budget>=%s
+                      AND abs(c.reputation-%s)<=28
+                   ORDER BY abs(c.reputation-%s),random() LIMIT 1""",
+                (game_state_id, candidate["club_id"], managed_club_id, fee,
+                 candidate["seller_reputation"], candidate["seller_reputation"]),
+            ).fetchone()
+            if not buyer:
+                continue
+            arrival = game_date + timedelta(days=random.randint(2, 3))
+            created = conn.execute(
+                """INSERT INTO sm27_transfer_deals
+                   (game_state_id,player_id,player_source_id,selling_club_id,buying_club_id,
+                    deal_type,stage,transfer_fee,weekly_wage_offer,proposed_on,accepted_on,
+                    arrival_on,visible_on,last_message,is_ai)
+                   VALUES (%s,%s,%s,%s,%s,'permanent','pending_arrival',%s,0,%s,%s,%s,%s,%s,true)
+                   RETURNING id""",
+                (game_state_id, candidate["id"], candidate["external_id"], candidate["club_id"],
+                 buyer["id"], fee, game_date, game_date, arrival, arrival + timedelta(days=1),
+                 candidate["name"] + " переходит в " + buyer["name"]),
+            ).fetchone()
+            conn.execute(
+                "UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+                (fee, buyer["id"], game_state_id),
+            )
+            conn.execute(
+                """INSERT INTO sm27_news_items
+                   (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+                   VALUES (%s,%s,'transfer',%s,%s,%s,%s)
+                   ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+                (game_state_id, "ai-transfer-agreed:" + str(created["id"]),
+                 candidate["name"] + " согласовал переход в " + buyer["name"],
+                 candidate["seller_name"] + " и " + buyer["name"] +
+                 " договорились о трансфере за €" + f"{fee:,}".replace(",", " ") +
+                 ". Прибытие ожидается через 2–3 игровых дня.",
+                 game_date, candidate["external_id"]),
+            )
+            generated += 1
+            moved = True
+            break
+        if not moved:
+            break
+
+    # AI clubs occasionally submit a formal bid for a player at the user's club.
+    if random.random() < 0.72:
+        managed = conn.execute(
+            """SELECT p.id,p.external_id,p.name,p.overall,p.market_value,c.reputation
+               FROM players p JOIN clubs c ON c.id=p.club_id
+               WHERE p.game_state_id=%s AND p.club_id=%s
+                 AND p.market_value>=1000000
+                 AND (SELECT count(*) FROM players x
+                      WHERE x.game_state_id=p.game_state_id AND x.club_id=p.club_id)>16
+                 AND NOT EXISTS (
+                     SELECT 1 FROM transfer_offers o
+                     WHERE o.game_state_id=p.game_state_id AND o.player_id=p.id
+                       AND o.status IN ('pending','negotiating','accepted')
+                 )
+               ORDER BY p.overall DESC,random() LIMIT 1""",
+            (game_state_id, managed_club_id),
+        ).fetchone()
+        if managed:
+            interested = conn.execute(
+                """SELECT c.id,c.name,c.reputation,c.budget
+                   FROM clubs c
+                   WHERE c.game_state_id=%s AND c.id<>%s
+                     AND c.budget>=%s AND c.reputation>=%s
+                   ORDER BY c.reputation DESC,random() LIMIT 1""",
+                (game_state_id, managed_club_id,
+                 int(managed["market_value"] * 1.05), int(managed["reputation"]) - 12),
+            ).fetchone()
+            if interested:
+                amount = int(managed["market_value"] * random.uniform(1.05, 1.35))
+                conn.execute(
+                    """INSERT INTO transfer_offers
+                       (game_state_id,player_id,buying_club_id,selling_club_id,offer_amount,
+                        status,offered_at,expires_at,terms)
+                       VALUES (%s,%s,%s,%s,%s,'pending',now(),now()+interval '7 days',%s)""",
+                    (game_state_id, managed["id"], interested["id"], managed_club_id,
+                     amount, Jsonb({"kind": "ai_incoming_offer", "game_date": game_date.isoformat()})),
+                )
+                conn.execute(
+                    """INSERT INTO sm27_news_items
+                       (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+                       VALUES (%s,%s,'transfer',%s,%s,%s,%s)
+                       ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+                    (game_state_id, "ai-offer:" + str(managed["id"]) + ":" + game_date.isoformat(),
+                     interested["name"] + " сделал предложение по " + managed["name"],
+                     "На стол твоего клуба поступило официальное предложение: €" +
+                     f"{amount:,}".replace(",", " ") + ". Решение остаётся за руководством.",
+                     game_date, managed["external_id"]),
+                )
+    conn.execute(
+        """UPDATE sm27_transfer_window_runs SET transfers_generated=%s
+           WHERE game_state_id=%s AND window_year=%s AND window_name=%s""",
+        (generated, game_state_id, game_date.year, window),
+    )
+
+
+
 def simulate_matchday(
     conn: Connection,
     save: dict,
@@ -3725,6 +3978,9 @@ def simulate_matchday(
             """UPDATE game_states SET game_date=%s,simulation_cursor=%s,last_simulated_at=now(),
                       last_autosave_at=now(),updated_at=now() WHERE id=%s""",
             (last_match_date, last_match_date, save["id"]),
+        )
+        process_career_transfer_market(
+            conn, str(save["id"]), last_match_date, str(save["managed_club_id"])
         )
     return completed, manager_results
 
@@ -3845,6 +4101,9 @@ def advance_game_to_date(
         """UPDATE game_states SET game_date=%s,simulation_cursor=%s,
                   last_autosave_at=now(),updated_at=now() WHERE id=%s""",
         (target_date, target_date, save["id"]),
+    )
+    process_career_transfer_market(
+        conn, str(save["id"]), target_date, str(save["managed_club_id"])
     )
     return {
         "ok": True,
