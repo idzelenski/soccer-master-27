@@ -430,6 +430,8 @@ def flag_for_nationality(value: str | None) -> str:
     for candidate in (key, ascii_key):
         if candidate in FLAG_SPECIAL_CODES:
             return FLAG_SPECIAL_CODES[candidate]
+    aliases = globals().get("NATIONALITY_ENGLISH_OVERRIDES", {})
+    lookup_name = aliases.get(key) or aliases.get(ascii_key) or ascii_key or key
     try:
         import pycountry
         country = None
@@ -438,7 +440,7 @@ def flag_for_nationality(value: str | None) -> str:
         elif len(key) == 2 and key.isalpha():
             country = pycountry.countries.get(alpha_2=key.upper())
         if country is None:
-            country = pycountry.countries.lookup(ascii_key or key)
+            country = pycountry.countries.lookup(lookup_name)
         return (country.alpha_2 or "").lower()
     except (ImportError, LookupError, AttributeError):
         return ""
@@ -452,6 +454,7 @@ NATIONALITY_ENGLISH_OVERRIDES = {
     "argentine": "Argentina", "australie": "Australia", "autriche": "Austria",
     "avusturya": "Austria", "belçika": "Belgium", "belgique": "Belgium",
     "biélorussie": "Belarus", "bielorussie": "Belarus", "belorussie": "Belarus",
+    "belorusie": "Belarus", "belorussiya": "Belarus", "belarus": "Belarus",
     "bosna-hersek": "Bosnia and Herzegovina", "bosnie-herzégovine": "Bosnia and Herzegovina",
     "brasil": "Brazil", "brésil": "Brazil", "bulgarie": "Bulgaria",
     "cap-vert": "Cape Verde", "cape verde islands": "Cape Verde",
