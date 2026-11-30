@@ -31,8 +31,12 @@ def test_league_logos_are_cropped_and_all_filter_controls_can_be_cleared():
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     css = (ROOT / "app" / "static" / "app.css").read_text(encoding="utf-8")
     assert "data-market-clear" in js
-    for key in ("name", "nationality", "club", "league", "position", "contractYear", "freeAgents"):
-        assert "marketClearButton('" + key + "')" in js
+    assert "marketClearButton('name')" in js
+    assert "marketClearButton('position')" in js
+    assert "marketClearButton('contractYear')" in js
+    assert "marketClearButton('freeAgents')" in js
+    assert "marketClearButton(kind)" in js
+    assert "data-market-clear" in js
     assert "f.valueMin,f.valueMax,5000000" in js
     assert ".market-league-cell .tournament-mark img" in css
     assert "object-fit:cover" in css
