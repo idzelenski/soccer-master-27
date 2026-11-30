@@ -1836,6 +1836,15 @@ function setupMarketScouting() {
     age:function(v){return v+' лет';}, value:function(v){return money(v);},
     overall:function(v){return String(v);}, potential:function(v){return String(v);}
   };
+  function hasFilters(f) {
+    return Boolean(f.name||f.nationality||f.club||f.league||f.position||f.contractYear||f.freeAgents||
+      f.ageMin!==16||f.ageMax!==50||f.valueMin!==0||f.valueMax!==1000000000||
+      f.overallMin!==40||f.overallMax!==99||f.potentialMin!==40||f.potentialMax!==99);
+  }
+  function rerunAfterClear() {
+    state.marketSubmitted=state.marketSubmitted && hasFilters(state.marketFilters);
+    void renderCurrent();
+  }
   ['age','value','overall','potential'].forEach(function(key){
     const low=document.getElementById('market-'+key+'-min');
     const high=document.getElementById('market-'+key+'-max');
@@ -1852,6 +1861,18 @@ function setupMarketScouting() {
     };
     low.addEventListener('input',function(){update(low);});
     high.addEventListener('input',function(){update(high);});
+  });
+  document.getElementById('market-name')?.addEventListener('input',function(event){
+    state.marketFilters.name=event.target.value.trim();
+  });
+  document.getElementById('market-position')?.addEventListener('change',function(event){
+    state.marketFilters.position=event.target.value;
+  });
+  document.getElementById('market-contract-year')?.addEventListener('change',function(event){
+    state.marketFilters.contractYear=Number(event.target.value||0);
+  });
+  document.getElementById('market-free-agents')?.addEventListener('change',function(event){
+    state.marketFilters.freeAgents=Boolean(event.target.checked);
   });
   document.querySelectorAll('[data-market-combo-input]').forEach(function(input){
     const kind=input.dataset.marketComboInput;
@@ -1888,20 +1909,58 @@ function setupMarketScouting() {
     });
     input.addEventListener('blur',function(){setTimeout(function(){menu.hidden=true;},140);});
   });
+  document.querySelectorAll('[data-market-clear]').forEach(function(button){
+    button.addEventListener('click',function(event){
+      event.preventDefault();
+      event.stopPropagation();
+      const key=button.dataset.marketClear;
+      const f=state.marketFilters;
+      if(key==='name'){
+        f.name='';
+        const input=document.getElementById('market-name'); if(input)input.value='';
+      } else if(key==='position'){
+        f.position='';
+        const input=document.getElementById('market-position'); if(input)input.value='';
+      } else if(key==='contractYear'){
+        f.contractYear=0;
+        const input=document.getElementById('market-contract-year'); if(input)input.value='0';
+      } else if(key==='freeAgents'){
+        f.freeAgents=false;
+        const input=document.getElementById('market-free-agents'); if(input)input.checked=false;
+      } else if(['nationality','club','league'].includes(key)){
+        f[key]='';
+        state.marketFilterLabels[key]='';
+        const input=document.querySelector('[data-market-combo-input="'+key+'"]');
+        const menu=document.querySelector('[data-market-combo-menu="'+key+'"]');
+        if(input){input.value='';input.dataset.selectedValue='';}
+        if(menu)menu.hidden=true;
+      } else if(['age','value','overall','potential'].includes(key)){
+        const box=document.querySelector('[data-market-range="'+key+'"]');
+        const low=box?.querySelector('input[id$="-min"]');
+        const high=box?.querySelector('input[id$="-max"]');
+        if(low&&high){
+          low.value=low.min;high.value=high.max;
+          f[key+'Min']=Number(low.value);f[key+'Max']=Number(high.value);
+          const label=document.getElementById('market-'+key+'-label');
+          if(label)label.textContent=rangeFormatters[key](Number(low.value))+' — '+rangeFormatters[key](Number(high.value));
+        }
+      }
+      rerunAfterClear();
+    });
+  });
   form?.addEventListener('submit',async function(event){
     event.preventDefault();
     const f=state.marketFilters;
     f.name=document.getElementById('market-name')?.value.trim() || '';
     f.position=document.getElementById('market-position')?.value || '';
+    f.contractYear=Number(document.getElementById('market-contract-year')?.value || 0);
+    f.freeAgents=Boolean(document.getElementById('market-free-agents')?.checked);
     document.querySelectorAll('[data-market-combo-input]').forEach(function(input){
       const kind=input.dataset.marketComboInput;
       f[kind]=input.dataset.selectedValue || input.value.trim();
       state.marketFilterLabels[kind]=input.value.trim();
     });
-    const applied=Boolean(f.name||f.nationality||f.club||f.league||f.position||
-      f.ageMin!==16||f.ageMax!==50||f.valueMin!==0||f.valueMax!==1000000000||
-      f.overallMin!==40||f.overallMax!==99||f.potentialMin!==40||f.potentialMax!==99);
-    if(!applied){toast('Настрой хотя бы один фильтр перед поиском.');return;}
+    if(!hasFilters(f)){toast('Настрой хотя бы один фильтр перед поиском.');return;}
     state.marketSubmitted=true;
     await renderCurrent();
   });
@@ -1909,10 +1968,7 @@ function setupMarketScouting() {
     state.marketFilters={name:'',nationality:'',club:'',league:'',position:'',contractYear:0,freeAgents:false,ageMin:16,ageMax:50,valueMin:0,valueMax:1000000000,overallMin:40,overallMax:99,potentialMin:40,potentialMax:99};
     state.marketFilterLabels={};
     state.marketSubmitted=false;
-    renderCurrent();
-  });
-  document.querySelectorAll('[data-market-player]').forEach(function(row){
-    row.addEventListener('click',function(){showMarketPlayerDetails(row.dataset.marketPlayer);});
+    void renderCurrent();
   });
 }
 function renderOffice(data) {
