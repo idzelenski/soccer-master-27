@@ -352,3 +352,14 @@
 - The calendar selector now falls back to evenly distributed dates across that league's existing season window only when the preferred candidates cannot satisfy the rest interval. This keeps the minimum three-day match-date difference instead of silently reverting to closely packed rounds.
 - Argentine Primera keeps its explicit weekend/midweek split, including exactly two Wednesday rounds for the 32-round calendar, while applying the same rest constraint.
 - Re-run CI and Render deployment remain pending.
+
+
+## 95. SM27 — TRANSFER ARRIVAL VISIBILITY AND MATCH STAT PARITY — 2026-11-30
+- Root cause of the missing transfer feed: daily processing changed a deal to `completed` while setting `visible_on=arrival_on+1`; the world feed then filtered by `arrival_on=current_game_date` and required `visible_on<=current_game_date`. A completed deal therefore missed its only matching arrival date and was never displayed.
+- Corrected world and career transfer completion/proposal paths so `visible_on` equals the actual `arrival_on`; history queries expose completed deals on the arrival date, and "My transfers" remains restricted to moves involving the managed club.
+- Added an additive/idempotent migration 022 to repair existing saved transfer rows by aligning visibility dates to arrival dates. It does not delete or replace any career data.
+- Added an "In transit" queue for already agreed deals whose arrival date is still in the future. The same-day world feed renders every arrival without the previous 10-row limit and includes same-day career-market transfers.
+- Updated match-report player rows to show the same five numeric season-stat values for outfield players and goalkeepers: shots, tackles, interceptions, saves, and clean sheets (including zeros).
+- Hardened Turkish nationality flag resolution to map Turkey/Türkiye/TUR/TR variants to ISO `tr`; startup flag backfill corrects existing career rows.
+- Added regression tests for exact-day transfer visibility, all same-day world arrivals, pending in-transit deals, position-independent match stats, and Turkish flag variants.
+- Neon business data was inspected read-only before the migration; no career was reset, no match date was advanced, and no player/club/financial rows were manually altered. Migration 022 runs additively on the next app startup.

@@ -1407,10 +1407,12 @@ async function showMatchDetails(fixtureId) {
       </div>`;
     }).join('');
     const playerRows = players.map(player => {
-      const goalkeeper = String(player.position || '').toUpperCase() === 'GK';
-      const specialStats = goalkeeper
-        ? 'Сейвы: ' + Number(player.saves || 0) + (player.clean_sheet ? ' · Сухой матч' : '')
-        : 'Удары: ' + Number(player.shots || 0) + ' · Отборы: ' + Number(player.tackles || 0) + ' · Перехваты: ' + Number(player.interceptions || 0);
+      const specialStats =
+        'Удары: ' + Number(player.shots || 0) +
+        ' · Отборы: ' + Number(player.tackles || 0) +
+        ' · Перехваты: ' + Number(player.interceptions || 0) +
+        ' · Сейвы: ' + Number(player.saves || 0) +
+        ' · Сухие матчи: ' + (player.clean_sheet ? 1 : 0);
       return '<tr class="' + (player.is_mvp ? 'mvp-row' : '') + '">' +
         '<td>' + (player.is_mvp ? '<b class="mvp-mark">MVP</b>' : '') + esc(player.name) + '</td>' +
         '<td>' + esc(player.club_name) + '</td><td><b class="rating">' + Number(player.rating).toFixed(1) + '</b></td>' +
@@ -1745,8 +1747,11 @@ function renderMarketTransfers(payload) {
     Number(b.overall || 0)-Number(a.overall || 0) || Number(b.transfer_fee || 0)-Number(a.transfer_fee || 0)
   );
   const incoming = payload.incoming || [];
-  const visibleWorldCount = Math.max(10,Number(state.worldTransfersVisibleCount || 10));
-  const worldItems = allWorldItems.slice(0,visibleWorldCount);
+  const worldItems = allWorldItems;
+  const upcomingItems = (payload.upcoming_items || []).slice().sort((a,b) =>
+    String(a.arrival_on || '').localeCompare(String(b.arrival_on || '')) ||
+    Number(b.overall || 0)-Number(a.overall || 0)
+  );
   const offerCards = incoming.map(function(offer) {
     return '<article class="incoming-offer-card">' +
       '<div class="incoming-offer-club">' + crest(offer.buyer_name,offer.buyer_logo) +
@@ -1805,14 +1810,19 @@ function renderMarketTransfers(payload) {
     String(b.proposed_on || b.transferred_at || '').localeCompare(String(a.proposed_on || a.transferred_at || ''))
   ) : [];
   const worldRows = rowsFor(worldItems,true);
+  const upcomingRows = rowsFor(upcomingItems,true);
   const careerRows = rowsFor(careerItems,false);
   const incomingSection = '<section class="panel incoming-offers-panel"><div class="panel-head"><h3>Предложения по игрокам твоего клуба</h3><span>' + incoming.length + ' АКТИВНЫХ</span></div>' +
     (offerCards || '<div class="market-awaiting compact"><b>Новых предложений нет</b><small>Когда другие клубы заинтересуются твоими футболистами, предложения появятся здесь.</small></div>') +
     '</section>';
   const worldSection = '<section class="panel scouting-panel"><div class="panel-head"><h3>Мировые трансферы за сегодня</h3><span>' + allWorldItems.length + ' СДЕЛОК</span></div>' +
     (worldRows ? '<div class="table-wrap"><table class="market-table"><thead><tr><th>ИГРОК</th><th>ОВР</th><th>ОТКУДА</th><th>КУДА</th><th>ТИП</th><th>СУММА</th><th>КОНТРАКТ ДО</th><th>ДАТА</th></tr></thead><tbody>' + worldRows + '</tbody></table></div>' +
-      (allWorldItems.length > worldItems.length ? '<div class="market-filter-actions"><button type="button" class="btn-secondary" id="world-transfers-load-more">Посмотреть ещё 10</button></div>' : '') :
-      '<div class="market-awaiting"><span class="market-search-mark">⇄</span><b>Сегодня мировых трансферов пока нет</b><small>Список содержит только сделки текущей игровой даты и обновляется при продвижении календаря.</small></div>') +
+      '' :
+      '<div class="market-awaiting"><span class="market-search-mark">⇄</span><b>Сегодня новых прибытий нет</b><small>Список содержит только сделки текущей игровой даты и обновляется при продвижении календаря.</small></div>') +
+    '</section>';
+  const upcomingSection = '<section class="panel scouting-panel"><div class="panel-head"><h3>Трансферы в пути</h3><span>' + upcomingItems.length + ' ОЖИДАЮТ ПРИБЫТИЯ</span></div>' +
+    (upcomingRows ? '<div class="table-wrap"><table class="market-table"><thead><tr><th>ИГРОК</th><th>ОВР</th><th>ОТКУДА</th><th>КУДА</th><th>ТИП</th><th>СУММА</th><th>КОНТРАКТ ДО</th><th>ПРИБЫТИЕ</th></tr></thead><tbody>' + upcomingRows + '</tbody></table></div>' :
+      '<div class="market-awaiting compact"><b>Нет согласованных трансферов в пути</b></div>') +
     '</section>';
   const careerNavigation = windowGroups.length > 1
     ? '<div class="career-window-nav"><button type="button" class="btn-quiet" id="career-window-prev" ' + (selectedWindowIndex >= windowGroups.length-1 ? 'disabled' : '') + '>←</button><b>' + esc(selectedWindow ? windowLabel(selectedWindow[0]) : '') + '</b><button type="button" class="btn-quiet" id="career-window-next" ' + (selectedWindowIndex <= 0 ? 'disabled' : '') + '>→</button></div>'
@@ -1822,7 +1832,7 @@ function renderMarketTransfers(payload) {
       '<div class="market-awaiting compact"><b>В выбранной карьере пока нет моих трансферов</b></div>') +
     '</section>';
   return pageHead('ТРАНСФЕРНЫЙ ЦЕНТР','Трансферы','Ежедневные мировые сделки и твои трансферы по каждому трансферному окну.') +
-    incomingSection + worldSection + careerSection;
+    incomingSection + worldSection + upcomingSection + careerSection;
 }
 
 function renderWatchlist(players) {
@@ -2432,10 +2442,6 @@ async function renderCurrent() {
       const payload=await api('/api/market/transfers');
       shell(renderMarketTransfers(payload),'Трансферы');
       bindMarketPlayerRows();
-      document.getElementById('world-transfers-load-more')?.addEventListener('click',function(){
-        state.worldTransfersVisibleCount = Math.max(10,Number(state.worldTransfersVisibleCount || 10)) + 10;
-        renderCurrent();
-      });
       const careerWindowKeys = Array.from(new Set((payload.items || []).map(item => {
         const date=String(item.proposed_on || item.transferred_at || '').slice(0,10);
         return (date.slice(5,7)==='01'?'winter-':'summer-')+date.slice(0,4);

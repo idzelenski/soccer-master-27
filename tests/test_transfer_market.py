@@ -98,7 +98,7 @@ def test_club_player_negotiations_release_clause_refusals_and_installments():
     assert "release_clause BIGINT" in migration
 
 
-def test_loans_arrivals_returns_and_history_visibility_are_delayed():
+def test_loans_arrivals_returns_and_history_visibility_match_arrival_day():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
     migration = (ROOT / "sql" / "019_realistic_transfer_market.sql").read_text(encoding="utf-8")
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
@@ -107,8 +107,9 @@ def test_loans_arrivals_returns_and_history_visibility_are_delayed():
     assert "loan_parent_club_id" in main
     assert "loan_original_wage" in main
     assert "loan_until" in main
-    assert "d.visible_on<=%s" in main
-    assert "arrival_date + timedelta(days=1)" in main
+    assert "visible_on=arrival_on" in main
+    assert "arrival_date + timedelta(days=1)" not in main
+    assert "d.arrival_on=%s" in main
     assert "data-offer-decision" in js or "market-loan-action" in js
     assert "CREATE TABLE IF NOT EXISTS sm27_transfer_deals" in migration
     assert "CREATE TABLE IF NOT EXISTS sm27_transfer_payments" in migration

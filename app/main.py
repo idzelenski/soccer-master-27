@@ -616,6 +616,9 @@ def flag_for_nationality(value: str | None) -> str:
     """Resolve canonical country labels and football-specific nations to rectangular flag codes."""
     label = canonical_nationality_name(value)
     key = (label or str(value or "")).strip().casefold()
+    raw_key = _nationality_key(str(value or ""))
+    if raw_key in {"turkey", "turkiye", "turkish", "tur"} or str(value or "").strip().upper() in {"TR", "TUR"}:
+        return "tr"
     if not key:
         return ""
     ascii_key = unicodedata.normalize("NFKD", key).encode("ascii", "ignore").decode("ascii")
@@ -2252,7 +2255,7 @@ def start_market_negotiations(
                SET stage='pending_arrival',weekly_wage_offer=%s,contract_years=%s,
                    accepted_on=%s,arrival_on=%s,visible_on=%s,last_message=%s,updated_at=now()
                WHERE id=%s""",
-            (weekly_wage, years, game_date, arrival_on, arrival_on + timedelta(days=1),
+            (weekly_wage, years, game_date, arrival_on, arrival_on,
              "Личный контракт согласован. Прибытие ожидается " + arrival_on.isoformat(),
              current_deal["id"]),
         )
@@ -2574,10 +2577,9 @@ def market_transfer_history(
            JOIN sm27_club_pool seller ON seller.source_id=d.from_club_source_id
            JOIN sm27_club_pool buyer ON buyer.source_id=d.to_club_source_id
            WHERE d.game_state_id=%s AND d.arrival_on=%s
-             AND (d.stage='pending_arrival'
-                  OR (d.stage='completed' AND d.visible_on<=%s))
+             AND d.stage IN ('pending_arrival','completed')
            ORDER BY overall DESC,d.transfer_fee DESC""",
-        (save["id"],game_date,game_date),
+        (save["id"],game_date),
     ).fetchall()
     world_items = []
     for row in world_rows:
@@ -2598,15 +2600,53 @@ def market_transfer_history(
            LEFT JOIN clubs buyer ON buyer.id=d.buying_club_id
            WHERE d.game_state_id=%s AND d.arrival_on=%s
              AND d.stage IN ('pending_arrival','completed')
-             AND (d.stage='pending_arrival' OR d.visible_on<=%s)
            ORDER BY d.transfer_fee DESC""",
-        (save["id"],game_date,game_date),
+        (save["id"],game_date),
     ).fetchall()
     for row in local_today_rows:
         item = dict(row)
         item["nationality_flag"] = flag_for_nationality(item.get("nationality"))
         item["scope"] = "career"
         world_items.append(item)
+
+    upcoming_rows = conn.execute(
+        """SELECT * FROM (
+               SELECT d.player_source_id AS source_id,w.name,w.nationality,
+                      coalesce(b.baseline_overall,b.fc27_overall,0)::int AS overall,
+                      d.contract_end,d.transfer_fee,d.deal_type,d.loan_months,d.stage,
+                      d.arrival_on AS transferred_at,d.arrival_on,
+                      seller.club_name AS from_club,seller.logo_url AS from_logo,
+                      seller.league_name AS from_league,
+                      buyer.club_name AS to_club,buyer.logo_url AS to_logo,
+                      buyer.league_name AS to_league,'world'::text AS scope
+               FROM sm27_world_transfer_deals d
+               JOIN world_player_catalog w ON w.source_id=d.player_source_id
+               LEFT JOIN sm27_player_baseline_catalog b ON b.source_id=d.player_source_id
+               JOIN sm27_club_pool seller ON seller.source_id=d.from_club_source_id
+               JOIN sm27_club_pool buyer ON buyer.source_id=d.to_club_source_id
+               WHERE d.game_state_id=%s AND d.stage='pending_arrival' AND d.arrival_on>%s
+               UNION ALL
+               SELECT p.external_id AS source_id,p.name,p.nationality,p.overall::int AS overall,
+                      p.contract_end,d.transfer_fee,d.deal_type,d.loan_months,d.stage,
+                      d.arrival_on AS transferred_at,d.arrival_on,
+                      seller.name AS from_club,seller.logo_url AS from_logo,seller.league AS from_league,
+                      buyer.name AS to_club,buyer.logo_url AS to_logo,buyer.league AS to_league,
+                      'career'::text AS scope
+               FROM sm27_transfer_deals d
+               JOIN players p ON p.id=d.player_id
+               LEFT JOIN clubs seller ON seller.id=d.selling_club_id
+               LEFT JOIN clubs buyer ON buyer.id=d.buying_club_id
+               WHERE d.game_state_id=%s AND d.stage='pending_arrival' AND d.arrival_on>%s
+           ) upcoming
+           ORDER BY arrival_on,overall DESC,transfer_fee DESC
+           LIMIT 100""",
+        (save["id"],game_date,save["id"],game_date),
+    ).fetchall()
+    upcoming_items = []
+    for row in upcoming_rows:
+        item = dict(row)
+        item["nationality_flag"] = flag_for_nationality(item.get("nationality"))
+        upcoming_items.append(item)
 
     incoming_rows = conn.execute(
         """SELECT o.id AS offer_id,o.offer_amount,o.offered_at,o.expires_at,o.expires_on,
@@ -2627,6 +2667,7 @@ def market_transfer_history(
         "world_items": serialise(world_items),
         "total": len(items),
         "world_total": len(world_items),
+        "upcoming_items": serialise(upcoming_items),
         "incoming": serialise(incoming),
     }
 
@@ -4740,7 +4781,7 @@ def process_world_transfer_market(
     """Generate cross-league transfers from the complete 756-club world catalog."""
     conn.execute(
         """UPDATE sm27_world_transfer_deals
-           SET stage='completed',visible_on=arrival_on+1,updated_at=now()
+           SET stage='completed',visible_on=arrival_on,updated_at=now()
            WHERE game_state_id=%s AND stage='pending_arrival' AND arrival_on<=%s""",
         (game_state_id, game_date),
     )
@@ -4929,7 +4970,7 @@ def process_world_transfer_market(
                     deal_type,stage,transfer_fee,proposed_on,arrival_on,visible_on,contract_end)
                    VALUES (%s,%s,%s,%s,'permanent','pending_arrival',%s,%s,%s,%s,%s)""",
                 (game_state_id,candidate["source_id"],candidate["seller_source_id"],
-                 buyer["source_id"],fee,game_date,arrival,arrival+timedelta(days=1),contract_end),
+                 buyer["source_id"],fee,game_date,arrival,arrival,contract_end),
             )
             generated += 1
             moved = True
@@ -5099,7 +5140,7 @@ def process_career_transfer_market(
         conn.execute(
             """UPDATE sm27_transfer_deals SET stage='completed',visible_on=%s,
                    last_message=%s,updated_at=now() WHERE id=%s""",
-            (arrival_date + timedelta(days=1),
+            (arrival_date,
              deal["player_name"] + " прибыл в " + (deal["buyer_name"] or "новый клуб"),
              deal["id"]),
         )

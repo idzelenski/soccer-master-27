@@ -38,7 +38,7 @@ def test_world_ai_market_uses_all_catalog_clubs_and_generates_cross_league_moves
     assert "AND abs(coalesce(target.team_strength,50)-%s)<=22" in helper
     assert "pending.stage='pending_arrival'" in helper
     assert "arrival_on<=%s" in helper
-    assert "visible_on=arrival_on+1" in helper
+    assert "visible_on=arrival_on" in helper
 
 
 def test_global_market_runs_during_career_simulation_and_is_returned_by_api():
@@ -57,7 +57,9 @@ def test_global_market_runs_during_career_simulation_and_is_returned_by_api():
     assert '"world_items": serialise(world_items)' in history
     assert '"world_total": len(world_items)' in history
     assert "d.stage='pending_arrival'" in history
-    assert "d.visible_on<=%s" in history
+    world_history = history.split("FROM sm27_world_transfer_deals d", 1)[1].split("world_items = []", 1)[0]
+    assert "d.arrival_on=%s" in world_history
+    assert "d.visible_on<=%s" not in world_history
     assert '@app.post("/api/market/world-transfers/process")' in main
     starter = main.split('@app.post("/api/market/world-transfers/process")', 1)[1].split(
         '@app.get("/api/market/transfers")', 1
@@ -69,7 +71,9 @@ def test_global_market_runs_during_career_simulation_and_is_returned_by_api():
 def test_transfers_screen_separates_world_history_from_current_career_history():
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert "const allWorldItems = (payload.world_items || []).slice().sort" in js
-    assert "const worldItems = allWorldItems.slice(0,visibleWorldCount)" in js
+    assert "const worldItems = allWorldItems;" in js
+    assert "const upcomingItems = (payload.upcoming_items || [])" in js
+    assert "Трансферы в пути" in js
     assert "Мировые трансферы" in js
     assert "Мои трансферы" in js
     assert "rowsFor(worldItems,true)" in js
