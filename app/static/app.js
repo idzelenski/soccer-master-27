@@ -483,18 +483,18 @@ function renderHome(data) {
   const save = data.save;
   const match = data.next_match;
   const matchCard = match ? `<section class="panel hero-match">
-    <div class="match-top"><span class="live-tag">СЛЕДУЮЩИЙ МАТЧ · ТУР \${esc(match.matchday||'—')}</span><span class="match-date">\${dateLabel(match.match_date)}</span></div>
-    <div class="match-teams"><div class="match-team">\${crest(match.home_name, match.home_logo, 'large')}<b>\${esc(match.home_name)}</b><small>\${match.is_home?'Хозяева':'Гости'}</small></div><div class="vs">VS</div><div class="match-team">\${crest(match.away_name, match.away_logo, 'large')}<b>\${esc(match.away_name)}</b><small>\${match.is_home?'Гости':'Хозяева'}</small></div></div>
+    <div class="match-top"><span class="live-tag">СЛЕДУЮЩИЙ МАТЧ · ТУР ${esc(match.matchday||'—')}</span><span class="match-date">${dateLabel(match.match_date)}</span></div>
+    <div class="match-teams"><div class="match-team">${crest(match.home_name, match.home_logo, 'large')}<b>${esc(match.home_name)}</b><small>${match.is_home?'Хозяева':'Гости'}</small></div><div class="vs">VS</div><div class="match-team">${crest(match.away_name, match.away_logo, 'large')}<b>${esc(match.away_name)}</b><small>${match.is_home?'Гости':'Хозяева'}</small></div></div>
     <div class="match-bottom"><small>Время продолжить сезон</small><button class="btn-primary" id="advance-game" type="button">Сыграть тур →</button></div>
-  </section>` : `<section class="panel hero-match"><div class="match-top"><span class="live-tag">СЕЗОН</span><span class="match-date">\${esc(save.season || '—')}</span></div><div class="empty-state"><strong>Матчи сезона завершены</strong>Новая глава начнётся со следующего сезона.</div></section>`;
-  const standingRows = data.standings.slice(0,6).map((row,index) => `<tr class="\${row.name===save.club_name?'me-row':''}"><td>\${index+1}</td><td><div class="team-cell">\${crest(row.name, row.logo_url)}\${esc(row.name)}</div></td><td>\${row.played}</td><td>\${row.goal_difference || 0}</td><td><b>\${row.points}</b></td></tr>`).join('');
-  return `\${pageHead('ЦЕНТР УПРАВЛЕНИЯ', 'Добро пожаловать, '+(state.manager?.name || 'тренер'), `\${esc(save.club_name)} · \${esc(save.league)} · \${dateLabel(save.game_date)}`)}
-    <div class="grid-main"><div>\${matchCard}<div class="stats-strip">
-      <div class="stat-card"><span>МЕСТО В ЛИГЕ</span><b>\${data.my_position || '—'}<small style="font-size:11px;color:var(--muted)"> / \${data.standings.length}</small></b><small>Текущая позиция</small></div>
-      <div class="stat-card"><span>СОСТАВ</span><b>\${data.squad.players}</b><small>Игроков в команде</small></div>
-      <div class="stat-card"><span>СРЕДНИЙ OVERALL</span><b>\${data.squad.avg_overall || '—'}</b><small>Оценка Soccer Master</small></div>
-    </div><section class="panel office-news-panel" style="margin-top:17px"><div class="panel-head"><h3>Новости СМИ</h3><span>\${(data.news || []).length} НОВОСТЕЙ</span></div><section class="news-feed">\${renderNewsCards(data.news || [])}</section></section></div>
-    <section class="panel"><div class="panel-head"><h3>Турнирная таблица</h3><button class="btn-quiet" data-nav="table" type="button">Вся таблица →</button></div><div class="table-wrap"><table><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>РМ</th><th>О</th></tr></thead><tbody>\${standingRows || '<tr><td colspan="5">Таблица пока пустая</td></tr>'}</tbody></table></div></section></div>`;
+  </section>` : `<section class="panel hero-match"><div class="match-top"><span class="live-tag">СЕЗОН</span><span class="match-date">${esc(save.season || '—')}</span></div><div class="empty-state"><strong>Матчи сезона завершены</strong>Новая глава начнётся со следующего сезона.</div></section>`;
+  const standingRows = data.standings.slice(0,6).map((row,index) => `<tr class="${row.name===save.club_name?'me-row':''}"><td>${index+1}</td><td><div class="team-cell">${crest(row.name, row.logo_url)}${esc(row.name)}</div></td><td>${row.played}</td><td>${row.goal_difference || 0}</td><td><b>${row.points}</b></td></tr>`).join('');
+  return `${pageHead('ЦЕНТР УПРАВЛЕНИЯ', 'Добро пожаловать, '+(state.manager?.name || 'тренер'), `${esc(save.club_name)} · ${esc(save.league)} · ${dateLabel(save.game_date)}`)}
+    <div class="grid-main"><div>${matchCard}<div class="stats-strip">
+      <div class="stat-card"><span>МЕСТО В ЛИГЕ</span><b>${data.my_position || '—'}<small style="font-size:11px;color:var(--muted)"> / ${data.standings.length}</small></b><small>Текущая позиция</small></div>
+      <div class="stat-card"><span>СОСТАВ</span><b>${data.squad.players}</b><small>Игроков в команде</small></div>
+      <div class="stat-card"><span>СРЕДНИЙ OVERALL</span><b>${data.squad.avg_overall || '—'}</b><small>Оценка Soccer Master</small></div>
+    </div><section class="panel office-news-panel" style="margin-top:17px"><div class="panel-head"><h3>Новости СМИ</h3><span>${(data.news || []).length} НОВОСТЕЙ</span></div><section class="news-feed">${renderNewsCards(data.news || [])}</section></section></div>
+    <section class="panel"><div class="panel-head"><h3>Турнирная таблица</h3><button class="btn-quiet" data-nav="table" type="button">Вся таблица →</button></div><div class="table-wrap"><table><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>РМ</th><th>О</th></tr></thead><tbody>${standingRows || '<tr><td colspan="5">Таблица пока пустая</td></tr>'}</tbody></table></div></section></div>`;
 }
 function renderSquad(players) {
   const rows = players.map((player) => {
