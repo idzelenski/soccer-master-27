@@ -1373,10 +1373,21 @@ def market_players(
             clauses.append("w.nationality ILIKE %s")
             params.append(f"%{nationality.strip()}%")
     if club.strip():
-        clauses.append("(w.club_source_id=%s OR c.club_name ILIKE %s)")
+        clauses.append(
+            """(
+                CASE WHEN cp.id IS NOT NULL THEN career_club.external_id ELSE w.club_source_id END=%s
+                OR CASE WHEN cp.id IS NOT NULL THEN career_club.name ELSE c.club_name END ILIKE %s
+            )"""
+        )
         params.extend([club.strip(), f"%{club.strip()}%"])
     if league.strip():
-        clauses.append("(c.league_code=%s OR c.league_name ILIKE %s)")
+        clauses.append(
+            """(
+                CASE WHEN cp.id IS NOT NULL THEN career_pool.league_code ELSE c.league_code END=%s
+                OR CASE WHEN cp.id IS NOT NULL THEN coalesce(career_pool.league_name,career_club.league)
+                        ELSE c.league_name END ILIKE %s
+            )"""
+        )
         params.extend([league.strip(), f"%{league.strip()}%"])
     position_code = position.strip().upper()
     if position_code in POSITION_CODES:
@@ -1392,7 +1403,16 @@ def market_players(
         clauses.append("extract(year FROM coalesce(cp.contract_end,b.baseline_contract_end))=%s")
         params.append(max(2026, min(2040, int(contract_year))))
     if free_agents:
-        clauses.append("(coalesce(cp.contract_end,b.baseline_contract_end) IS NULL OR coalesce(cp.contract_end,b.baseline_contract_end)<%s)")
+        clauses.append(
+            """(
+                (cp.id IS NOT NULL AND cp.club_id IS NULL)
+                OR (cp.id IS NULL AND w.club_source_id IS NULL)
+                OR (
+                    coalesce(cp.contract_end,b.baseline_contract_end) IS NOT NULL
+                    AND coalesce(cp.contract_end,b.baseline_contract_end)<%s
+                )
+            )"""
+        )
         params.append(save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"])
     clauses.extend([
         "coalesce(cp.age,b.baseline_age,24) BETWEEN %s AND %s",
@@ -1409,7 +1429,10 @@ def market_players(
                JOIN sm27_player_baseline_catalog b ON b.source_id=w.source_id
                LEFT JOIN sm27_club_pool c ON c.source_id=w.club_source_id
                LEFT JOIN fc27_player_catalog fc ON fc.ea_player_id=b.fc27_player_id
-               LEFT JOIN players cp ON cp.game_state_id=%s AND cp.external_id=w.source_id"""
+               LEFT JOIN players cp ON cp.game_state_id=%s AND cp.external_id=w.source_id
+               LEFT JOIN clubs career_club ON career_club.id=cp.club_id
+                    AND career_club.game_state_id=cp.game_state_id
+               LEFT JOIN sm27_club_pool career_pool ON career_pool.source_id=career_club.external_id"""
     rows = conn.execute(
         f"""SELECT w.source_id,w.name,w.nationality,
                    coalesce(cp.position,b.baseline_position,w.position) AS position,
@@ -1421,10 +1444,18 @@ def market_players(
                    coalesce(cp.market_value,b.baseline_market_value,w.market_value_eur,0)::bigint AS market_value,
                    coalesce(cp.market_value_source,b.baseline_market_value_source,
                             CASE WHEN coalesce(w.market_value_eur,0)>0 THEN 'Transfermarkt' ELSE 'SM27 estimate' END) AS market_value_source,
-                   w.club_source_id,c.club_name,c.country,c.league_name,c.league_code,c.logo_url,
+                   CASE WHEN cp.id IS NOT NULL THEN career_club.external_id ELSE w.club_source_id END AS club_source_id,
+                   CASE WHEN cp.id IS NOT NULL THEN career_club.name ELSE c.club_name END AS club_name,
+                   CASE WHEN cp.id IS NOT NULL THEN career_club.country ELSE c.country END AS country,
+                   CASE WHEN cp.id IS NOT NULL THEN coalesce(career_pool.league_name,career_club.league) ELSE c.league_name END AS league_name,
+                   CASE WHEN cp.id IS NOT NULL THEN career_pool.league_code ELSE c.league_code END AS league_code,
+                   CASE WHEN cp.id IS NOT NULL THEN career_club.logo_url ELSE c.logo_url END AS logo_url,
                    t.logo_url AS league_logo_url
             {joins}
-            LEFT JOIN tournaments t ON lower(t.name)=lower(c.league_name)
+            LEFT JOIN tournaments t ON lower(t.name)=lower(
+                CASE WHEN cp.id IS NOT NULL THEN coalesce(career_pool.league_name,career_club.league)
+                     ELSE c.league_name END
+            )
             WHERE {where}
             ORDER BY coalesce(cp.overall,b.baseline_overall) DESC,w.name
             LIMIT 20""",
