@@ -1940,6 +1940,8 @@ def offer_market_player_loan(
     ).fetchone()
     if not player:
         raise HTTPException(status_code=409, detail="Игрок не входит в составы клубов текущей карьеры")
+    if player["club_id"] is None:
+        raise HTTPException(status_code=409, detail="Свободный агент подписывается постоянным контрактом, а не берётся в аренду")
     if player["loan_until"] and player["loan_until"] > game_date:
         raise HTTPException(status_code=409, detail="Игрок уже находится в аренде")
     if player["seller_squad_size"] is not None and int(player["seller_squad_size"]) <= 16:
@@ -4017,15 +4019,16 @@ def process_career_transfer_market(
 ) -> None:
     """Complete delayed arrivals/loan returns and generate bounded AI market activity."""
     returned = conn.execute(
-        """SELECT id,name,external_id FROM players
+        """SELECT id,name,external_id,loan_original_wage FROM players
            WHERE game_state_id=%s AND loan_until IS NOT NULL AND loan_until<=%s
              AND loan_parent_club_id IS NOT NULL""",
         (game_state_id, game_date),
     ).fetchall()
     for player in returned:
         conn.execute(
-            """UPDATE players SET club_id=loan_parent_club_id,loan_parent_club_id=NULL,
-                       loan_until=NULL,updated_at=now()
+            """UPDATE players SET club_id=loan_parent_club_id,
+                       weekly_wage=coalesce(loan_original_wage,weekly_wage),
+                       loan_parent_club_id=NULL,loan_until=NULL,loan_original_wage=NULL,updated_at=now()
                WHERE id=%s AND game_state_id=%s""",
             (player["id"], game_state_id),
         )
@@ -4058,6 +4061,7 @@ def process_career_transfer_market(
             loan_end = arrival_date + timedelta(days=30 * int(deal["loan_months"] or 12))
             conn.execute(
                 """UPDATE players SET club_id=%s,
+                       loan_original_wage=weekly_wage,
                        weekly_wage=CASE WHEN %s>0 THEN %s ELSE weekly_wage END,
                        loan_parent_club_id=%s,loan_until=%s,updated_at=now()
                    WHERE id=%s AND game_state_id=%s""",
@@ -4165,6 +4169,7 @@ def process_career_transfer_market(
                FROM players p
                JOIN clubs seller ON seller.id=p.club_id
                WHERE p.game_state_id=%s AND p.club_id<>%s AND p.market_value>100000
+                 AND (p.loan_until IS NULL OR p.loan_until<=%s)
                  AND (p.last_transfer_date IS NULL OR p.last_transfer_date<=%s-interval '6 months')
                  AND NOT EXISTS (
                      SELECT 1 FROM sm27_transfer_deals active
@@ -4173,7 +4178,7 @@ def process_career_transfer_market(
                        AND active.stage IN ('club','player','pending_arrival')
                  )
                ORDER BY random() LIMIT 40""",
-            (game_state_id, managed_club_id, game_date),
+            (game_state_id, managed_club_id, game_date, game_date),
         ).fetchall()
         if not candidates:
             break
