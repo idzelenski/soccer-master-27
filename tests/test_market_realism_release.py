@@ -1,0 +1,117 @@
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_daily_world_market_and_personal_transfer_windows_are_distinct():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    history = main.split('@app.get("/api/market/transfers")', 1)[1].split(
+        '@app.post("/api/market/incoming-offers/{offer_id}")', 1
+    )[0]
+    assert 'd.proposed_on=%s' in history
+    assert '"game_date": serialise(game_date)' in history
+    assert 'ORDER BY overall DESC,d.transfer_fee DESC LIMIT 200' in history
+    assert "Мировые трансферы за сегодня" in js
+    assert "state.worldTransfersVisibleCount = 10" in js
+    assert "Посмотреть ещё 10" in js
+    assert 'id="world-transfers-load-more"' in js
+    assert "items.length > worldItems.length" in js
+    assert "Мои трансферы" in js
+    assert "career-window-prev" in js and "career-window-next" in js
+
+
+def test_ai_transfer_decisions_consider_development_position_need_and_rivalries():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    career = main.split("def process_career_transfer_market", 1)[1].split(
+        "def simulate_matchday", 1
+    )[0]
+    assert "HISTORIC_RIVALRY_GROUPS" in main
+    assert "def clubs_are_historic_rivals(" in main
+    assert 'if random.random() >= 0.01' in career
+    assert "p.potential,p.age" in career
+    assert "position_depth" in career
+    assert "target.league_code<>%s" in career
+    assert "seller_continent" in career
+    assert "premium_fee >= 1.8" in main
+    assert "random.random() < 0.012" in main
+    assert "_ensure_market_club_identity_in_save" in career
+    assert "_ensure_market_club_roster_in_save(conn,save_context,target" not in career
+
+
+def test_match_simulation_batches_player_development_once_per_round():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    simulation = main.split("def simulate_matchday(", 1)[1].split(
+        '@app.post("/api/game/advance")', 1
+    )[0]
+    assert simulation.count("update_players_after_matchday(") == 1
+    assert "[uuid.UUID(result[\"fixture_id\"]) for result in completed]" in simulation
+    advance = main.split('@app.post("/api/game/advance")', 1)[1].split(
+        '@app.post("/api/game/advance-to-date")', 1
+    )[0]
+    assert "for day_offset in range(1, (match_date - current_date).days + 1)" not in advance
+    date_advance = main.split('@app.post("/api/game/advance-to-date")', 1)[1].split(
+        '@app.post(', 1
+    )[0]
+    assert "for day_offset in range(1, (target_date - current_date).days + 1)" not in date_advance
+
+
+def test_reset_uses_base_condition_values_and_office_shows_club_finances():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    insert = main.split("player_insert_sql =", 1)[1].split(
+        "player_inserts: list[tuple]", 1
+    )[0]
+    assert "50,70,85" in insert
+    assert '"weekly_payroll"' in main
+    assert "c.budget" in main.split("def require_save(", 1)[1].split(
+        "def display_club_name(", 1
+    )[0]
+    assert "save.budget" in js
+    assert "squad.weekly_payroll" in js
+    assert "ЗАРПЛАТА / НЕДЕЛЯ" in js
+
+
+def test_player_value_trend_and_scouting_profile_initialization_are_safe():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    profile = js.split("function renderMarketPlayerDetails(player)", 1)[1].split(
+        "async function showMarketPlayerDetails", 1
+    )[0]
+    assert '"sm27_market_value_trend"' in main
+    assert "market_value_trend" in main.split('@app.get("/api/squad")', 1)[1].split(
+        '@app.post("/api/players/', 1
+    )[0]
+    assert "valueTrend" in js and "↓ " in js and "↑ " in js
+    assert profile.count("const dealUnavailable") == 1
+    assert profile.index("const dealUnavailable") < profile.index("dealUnavailable ?")
+
+
+def test_fixture_details_liverpool_and_premier_league_marks_and_favicon_are_wired():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    fixtures = js.split("} else if (tab === 'fixtures')", 1)[1].split(
+        "} else if (tab === 'table')", 1
+    )[0]
+    assert "showMatchDetails(button.dataset.fixtureId)" in fixtures
+    assert "LIVERPOOL_BIRD_LOGO" in js
+    assert "liverpool" in js and "crestLogoOverride" in js
+    assert "458-4588326_premier-league" in main
+    assert "/static/favicon.svg" in html
+    assert (ROOT / "app" / "static" / "favicon.svg").exists()
+
+
+def test_league_fixture_order_changes_by_season_and_nationality_aliases_are_canonical():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    assert "fixture-order" in main
+    assert "random.Random(order_seed).shuffle(ids)" in main
+    assert '"IRN":"IR Iran"' in main
+    assert '"BOL":"Bolivia"' in main
+    assert '"GBS":"Guinea-Bissau"' in main
+    assert '"KVX":"Kosovo"' in main
+    assert '"zuid africa":"South Africa"' in main
+    assert '"zanzibar":"Tanzania"' in main
+    assert "def _canonical_nationality_name_full(" in main
+    assert main.count("def canonical_nationality_name(") == 1

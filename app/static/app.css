@@ -1703,3 +1703,41 @@ body {
   outline:2px solid rgba(99,227,210,.85);
   outline-offset:3px;
 }
+
+
+/* Career transfer windows, salary figures and player valuation movement. */
+.value-trend {
+  display:inline-flex;
+  align-items:center;
+  margin-left:6px;
+  font-size:9px;
+  font-weight:800;
+  white-space:nowrap;
+}
+.value-trend.up { color:#56d69a; }
+.value-trend.down { color:#ff8585; }
+.career-window-nav {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:15px;
+  padding:12px 10px;
+  border-bottom:1px solid rgba(177,205,237,.10);
+}
+.career-window-nav b {
+  min-width:140px;
+  color:#e7f2ff;
+  font-size:11px;
+  text-align:center;
+}
+.career-window-nav button {
+  min-width:36px;
+  min-height:32px;
+  padding:0 10px;
+  font-size:16px;
+}
+.career-window-nav button:disabled {
+  opacity:.3;
+  cursor:not-allowed;
+}
+#world-transfers-load-more { min-width:180px; }

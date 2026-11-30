@@ -322,7 +322,13 @@ def manager_dep(request: Request, conn: Connection = Depends(db_dep)) -> dict:
 
 def serialise(row: Any) -> Any:
     if isinstance(row, dict):
-        return {key: serialise(value) for key, value in row.items()}
+        result = {key: serialise(value) for key, value in row.items()}
+        if result.get("nationality"):
+            canonical = canonical_nationality_name(result["nationality"])
+            result["nationality"] = canonical or ""
+            if "nationality_flag" in result:
+                result["nationality_flag"] = flag_for_nationality(canonical)
+        return result
     if isinstance(row, (date, datetime)):
         return row.isoformat()
     if isinstance(row, uuid.UUID):
@@ -360,7 +366,7 @@ FLAG_SPECIAL_CODES = {
     "republic of ireland": "ie", "ireland": "ie", "congo dr": "cd", "dr congo": "cd",
     "democratic republic of the congo": "cd", "republic of korea": "kr", "guinea-bissau": "gw",
     "cape verde": "cv", "new zealand": "nz", "united states": "us", "united states of america": "us",
-    "north korea": "kp", "iran": "ir", "ivory coast": "ci",
+    "north korea": "kp", "iran": "ir", "ir iran": "ir", "ivory coast": "ci",
     "czech republic": "cz", "bolivia": "bo", "vietnam": "vn",
     "syria": "sy", "taiwan": "tw",
     "por": "pt", "prt": "pt", "ned": "nl", "nld": "nl", "ger": "de", "deu": "de", "sui": "ch", "che": "ch",
@@ -431,170 +437,134 @@ FLAG_SPECIAL_CODES = {
 }
 
 
-def flag_for_nationality(value: str | None) -> str:
-    """Resolve ISO-2/ISO-3 codes and localized country labels to rectangular flag codes."""
-    key = (value or "").strip().casefold()
+FIFA_NATIONALITY_CODE_NAMES = {
+    "AFG":"Afghanistan","ALB":"Albania","ALG":"Algeria","AND":"Andorra","ANG":"Angola",
+    "ARG":"Argentina","ARM":"Armenia","AUS":"Australia","AUT":"Austria","AZE":"Azerbaijan",
+    "BAN":"Bangladesh","BDI":"Burundi","BEL":"Belgium","BEN":"Benin","BER":"Bermuda",
+    "BFA":"Burkina Faso","BGR":"Bulgaria","BHR":"Bahrain","BIH":"Bosnia and Herzegovina",
+    "BLR":"Belarus","BOL":"Bolivia","BRA":"Brazil","BRB":"Barbados","BUL":"Bulgaria",
+    "BUR":"Burkina Faso","CAF":"Central African Republic","CAM":"Cameroon","CAN":"Canada",
+    "CAR":"Central African Republic","CHA":"Chad","CHI":"Chile","CHL":"Chile","CHN":"China",
+    "CIV":"Ivory Coast","CMR":"Cameroon","COD":"DR Congo","COL":"Colombia","COM":"Comoros",
+    "CPV":"Cape Verde","CRC":"Costa Rica","CRI":"Costa Rica","CRO":"Croatia","CUB":"Cuba",
+    "CUR":"Curaçao","CUW":"Curaçao","CYP":"Cyprus","CZE":"Czechia","DEN":"Denmark",
+    "DEU":"Germany","DNK":"Denmark","DOM":"Dominican Republic","DZA":"Algeria","ECU":"Ecuador",
+    "EGY":"Egypt","ENG":"England","EQG":"Equatorial Guinea","GEQ":"Equatorial Guinea",
+    "ERI":"Eritrea","ESP":"Spain","EST":"Estonia","FIN":"Finland","FRA":"France",
+    "FRO":"Faroe Islands","GAB":"Gabon","GAM":"Gambia","GBS":"Guinea-Bissau",
+    "GEO":"Georgia","GER":"Germany","GHA":"Ghana","GIB":"Gibraltar","GIN":"Guinea",
+    "GNB":"Guinea-Bissau","GUI":"Guinea","GRE":"Greece","GRC":"Greece","GRN":"Grenada",
+    "GUA":"Guatemala","GUF":"French Guiana","HAI":"Haiti","HON":"Honduras","HND":"Honduras",
+    "HRV":"Croatia","HTI":"Haiti","HUN":"Hungary","IDN":"Indonesia","IRE":"Ireland",
+    "IRL":"Ireland","IRN":"IR Iran","IR":"IR Iran","IRQ":"Iraq","ISL":"Iceland","ISR":"Israel",
+    "ITA":"Italy","JAM":"Jamaica","JAP":"Japan","JPN":"Japan","JOR":"Jordan","KAZ":"Kazakhstan",
+    "KEN":"Kenya","KOR":"South Korea","KOS":"Kosovo","KVX":"Kosovo","KSA":"Saudi Arabia",
+    "LAT":"Latvia","LBN":"Lebanon","LBR":"Liberia","LBY":"Libya","LCA":"Saint Lucia",
+    "LIE":"Liechtenstein","LIT":"Lithuania","LTU":"Lithuania","LUX":"Luxembourg","LVA":"Latvia",
+    "MAD":"Madagascar","MAS":"Malaysia","MAW":"Malawi","MDA":"Moldova","MEX":"Mexico",
+    "MKD":"North Macedonia","MLI":"Mali","MLT":"Malta","MNE":"Montenegro","MOZ":"Mozambique",
+    "MRT":"Mauritania","MTN":"Mauritania","MTQ":"Martinique","MYS":"Malaysia","NAM":"Namibia",
+    "NCL":"New Caledonia","NED":"Netherlands","NGA":"Nigeria","NGR":"Nigeria","NIC":"Nicaragua",
+    "NIG":"Niger","NIR":"Northern Ireland","NLD":"Netherlands","NOR":"Norway","NZL":"New Zealand",
+    "OMN":"Oman","PAK":"Pakistan","PAN":"Panama","PAR":"Paraguay","PER":"Peru","PHI":"Philippines",
+    "PHL":"Philippines","PLE":"Palestine","POL":"Poland","POR":"Portugal","PRT":"Portugal",
+    "PUR":"Puerto Rico","QAT":"Qatar","ROM":"Romania","ROU":"Romania","RSA":"South Africa",
+    "RUS":"Russia","RWA":"Rwanda","SCO":"Scotland","SDN":"Sudan","SEN":"Senegal","SER":"Serbia",
+    "SGP":"Singapore","SLE":"Sierra Leone","SLO":"Slovenia","SLV":"El Salvador","SOM":"Somalia",
+    "SPA":"Spain","SRB":"Serbia","SUI":"Switzerland","SUR":"Suriname","SVK":"Slovakia",
+    "SVN":"Slovenia","SWE":"Sweden","SWI":"Switzerland","SYR":"Syria","TAN":"Tanzania",
+    "TGO":"Togo","TJK":"Tajikistan","TOG":"Togo","TRI":"Trinidad and Tobago","TUN":"Tunisia",
+    "TUR":"Türkiye","UAE":"United Arab Emirates","UGA":"Uganda","UKR":"Ukraine","URU":"Uruguay",
+    "URY":"Uruguay","USA":"United States","UZB":"Uzbekistan","VEN":"Venezuela","VIE":"Vietnam",
+    "WAL":"Wales","ZAN":"Tanzania","ZAF":"South Africa","XK":"Kosovo","GB-ENG":"England",
+    "GB-SCT":"Scotland","GB-WLS":"Wales","GB-NIR":"Northern Ireland"
+}
+NATIONALITY_DISPLAY_ALIASES = {
+    "zuid africa":"South Africa","zuid afrika":"South Africa",
+    "bosnia":"Bosnia and Herzegovina","bosnia herzegovina":"Bosnia and Herzegovina",
+    "bosna hersek":"Bosnia and Herzegovina","bosnie herzegovine":"Bosnia and Herzegovina",
+    "cape verde islands":"Cape Verde","cabo verde":"Cape Verde","cap vert":"Cape Verde",
+    "guinee bissau":"Guinea-Bissau","guinea bissau":"Guinea-Bissau",
+    "drc":"DR Congo","rd congo":"DR Congo","rdc":"DR Congo","congo dr":"DR Congo",
+    "democratic republic of the congo":"DR Congo","democratic republic congo":"DR Congo",
+    "republic of the congo":"Congo","republic of congo":"Congo",
+    "czech republic":"Czechia","tchequie":"Czechia","rep tcheque":"Czechia",
+    "palestine":"Palestine","state of palestine":"Palestine","republic of ireland":"Ireland",
+    "eire":"Ireland","zanzibar":"Tanzania","iran":"IR Iran","islamic republic of iran":"IR Iran",
+    "bolivia":"Bolivia","bolivia plurinational state of":"Bolivia",
+    "groot brittannie":"United Kingdom","great britain":"United Kingdom",
+    "england":"England","scotland":"Scotland","wales":"Wales","northern ireland":"Northern Ireland",
+    "gb eng":"England","gb sct":"Scotland","gb wls":"Wales","gb nir":"Northern Ireland",
+    "groot brittannie":"United Kingdom","irland":"Ireland","zanzibar":"Tanzania",
+    "vlag van algeria":"Algeria","vlag van bosnie herzegovine":"Bosnia and Herzegovina",
+    "vlag van zuid afrika":"South Africa","vlag van kaapverdie":"Cape Verde",
+    "kosova":"Kosovo","kosovo":"Kosovo","vatican":"Vatican City",
+    "holland":"Netherlands","the netherlands":"Netherlands","ivory coast":"Ivory Coast",
+    "cote d ivoire":"Ivory Coast","brasil":"Brazil","belorussia":"Belarus",
+    "belorussie":"Belarus","belorusie":"Belarus","bielorussie":"Belarus",
+    "biélorussie":"Belarus","armenie":"Armenia","armenien":"Armenia",
+    "afrique du sud":"South Africa","republique tcheque":"Czechia",
+    "brasilia":"Brazil","republic of korea":"South Korea","south korea":"South Korea"
+}
+
+
+def _nationality_key(value: str) -> str:
+    value = unicodedata.normalize("NFKD", value or "").casefold()
+    value = "".join(char for char in value if not unicodedata.combining(char))
+    value = value.strip()
+    for prefix in ("vlag van ", "vlag uit ", "vlag ", "drapeau de ", "drapeau du ",
+                   "drapeau des ", "drapeau ", "flag of "):
+        if value.startswith(prefix):
+            value = value[len(prefix):].strip()
+            break
+    value = re.sub(r"[^a-z0-9]+", " ", value)
+    return " ".join(value.split())
+
+
+def _canonical_nationality_name_full(value: str | None) -> str:
+    """Map ISO/FIFA codes, Dutch/French names and football-specific nations to one label."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    code = raw.upper().strip()
+    if code in FIFA_NATIONALITY_CODE_NAMES:
+        return FIFA_NATIONALITY_CODE_NAMES[code]
+    key = _nationality_key(raw)
     if not key:
         return ""
-    ascii_original = unicodedata.normalize("NFKD", key).encode("ascii", "ignore").decode("ascii")
-    for candidate in (key, ascii_original):
-        if candidate in FLAG_SPECIAL_CODES:
-            return FLAG_SPECIAL_CODES[candidate]
-    key = re.sub(r"^(?:drapeau de |drapeau du |drapeau des |flag of |vlag van |vlag uit )", "", key).strip()
-    key = re.sub(r"^vlag ", "", key).strip()
-    key = re.sub(r"^(?:la |le |les |l['’])", "", key).strip()
-    ascii_key = unicodedata.normalize("NFKD", key).encode("ascii", "ignore").decode("ascii")
-    for candidate in (key, ascii_key):
-        if candidate in FLAG_SPECIAL_CODES:
-            return FLAG_SPECIAL_CODES[candidate]
+    if key in NATIONALITY_DISPLAY_ALIASES:
+        return NATIONALITY_DISPLAY_ALIASES[key]
     aliases = globals().get("NATIONALITY_ENGLISH_OVERRIDES", {})
-    lookup_name = aliases.get(key) or aliases.get(ascii_key) or ascii_key or key
+    for alias, label in aliases.items():
+        if _nationality_key(alias) == key:
+            translated = str(label)
+            normalized = NATIONALITY_DISPLAY_ALIASES.get(_nationality_key(translated))
+            return normalized or translated
     try:
         import pycountry
         country = None
-        if len(key) == 3 and key.isalpha():
-            country = pycountry.countries.get(alpha_3=key.upper())
-        elif len(key) == 2 and key.isalpha():
-            country = pycountry.countries.get(alpha_2=key.upper())
+        if len(code) == 3 and code.isalpha():
+            country = pycountry.countries.get(alpha_3=code)
+        elif len(code) == 2 and code.isalpha():
+            country = pycountry.countries.get(alpha_2=code)
         if country is None:
-            country = pycountry.countries.lookup(lookup_name)
-        return (country.alpha_2 or "").lower()
+            try:
+                country = pycountry.countries.lookup(key)
+            except LookupError:
+                country = pycountry.countries.lookup(raw)
+        alpha2 = (country.alpha_2 or "").lower()
+        return {
+            "ba":"Bosnia and Herzegovina","cv":"Cape Verde","cd":"DR Congo",
+            "cg":"Congo","cz":"Czechia","ps":"Palestine","za":"South Africa",
+            "xk":"Kosovo","ir":"IR Iran"
+        }.get(alpha2, country.name)
     except (ImportError, LookupError, AttributeError):
         return ""
-
-
-
-NATIONALITY_ENGLISH_OVERRIDES = {
-    "afrique du sud": "South Africa", "albanie": "Albania", "algerie": "Algeria",
-    "algérie": "Algeria", "alemania": "Germany", "allemagne": "Germany",
-    "almanya": "Germany", "angleterre": "England", "arabie saoudite": "Saudi Arabia",
-    "argentine": "Argentina", "australie": "Australia", "autriche": "Austria",
-    "avusturya": "Austria", "belçika": "Belgium", "belgique": "Belgium",
-    "biélorussie": "Belarus", "bielorussie": "Belarus", "belorussie": "Belarus",
-    "belorusie": "Belarus", "belorussiya": "Belarus", "belarus": "Belarus",
-    "bosna-hersek": "Bosnia and Herzegovina", "bosnie-herzégovine": "Bosnia and Herzegovina",
-    "brasil": "Brazil", "brésil": "Brazil", "bulgarie": "Bulgaria",
-    "cap-vert": "Cape Verde", "cape verde islands": "Cape Verde",
-    "cameroun": "Cameroon", "chili": "Chile", "colombie": "Colombia",
-    "comores": "Comoros", "corée du sud": "South Korea",
-    "cote d'ivoire": "Ivory Coast", "côte d'ivoire": "Ivory Coast",
-    "côte d’ivoire": "Ivory Coast", "croatie": "Croatia",
-    "danemark": "Denmark", "dinamarca": "Denmark", "espagne": "Spain",
-    "españa": "Spain", "estonie": "Estonia", "finlande": "Finland",
-    "grèce": "Greece", "géorgie": "Georgia", "güney kore": "South Korea",
-    "hollanda": "Netherlands", "holland": "Netherlands", "hongrie": "Hungary",
-    "haïti": "Haiti", "irlande": "Ireland", "islande": "Iceland",
-    "israël": "Israel", "italie": "Italy", "japon": "Japan", "japón": "Japan",
-    "kosova": "Kosovo", "libye": "Libya", "macédoine du nord": "North Macedonia",
-    "malte": "Malta", "maroc": "Morocco", "mexique": "Mexico",
-    "moldavie": "Moldova", "monténégro": "Montenegro",
-    "pays-bas": "Netherlands", "république tchèque": "Czechia",
-    "republique tcheque": "Czechia", "royaume-uni": "United Kingdom",
-    "russie": "Russia", "russia": "Russia", "russian federation": "Russia",
-    "serbie": "Serbia", "slovaquie": "Slovakia",
-    "slovénie": "Slovenia", "suisse": "Switzerland", "turquie": "Türkiye",
-    "ucrania": "Ukraine", "ukraine": "Ukraine",
-    "états-unis": "United States", "etats-unis": "United States",
-    "groot brittannië 🇬🇧": "United Kingdom",
-    # French, Spanish, Turkish and Dutch labels found in the source catalog.
-    "albanie": "Albania", "algérie": "Algeria", "alemania": "Germany",
-    "angola": "Angola", "arabie saoudite": "Saudi Arabia", "argentine": "Argentina",
-    "australie": "Australia", "belgië": "Belgium", "bénin": "Benin",
-    "bielorussie": "Belarus", "biélorussie": "Belarus",
-    "bosnia-herzegovina": "Bosnia and Herzegovina",
-    "bosnie-herzégovine": "Bosnia and Herzegovina",
-    "brazil": "Brazil", "brasil": "Brazil", "brésil": "Brazil",
-    "bulgarie": "Bulgaria", "cabo verde": "Cape Verde", "cameroun": "Cameroon",
-    "catar": "Qatar", "chili": "Chile", "colombie": "Colombia",
-    "comores": "Comoros", "corée du sud": "South Korea",
-    "côte d'ivoire": "Ivory Coast", "côte d’ivoire": "Ivory Coast",
-    "croatie": "Croatia", "curacao": "Curaçao", "danemark": "Denmark",
-    "dinamarca": "Denmark", "duitsland": "Germany", "engeland": "England",
-    "españa": "Spain", "espagne": "Spain", "estland": "Estonia",
-    "estonie": "Estonia", "finlande": "Finland", "francia": "France",
-    "frankrijk": "France", "gambie": "Gambia", "georgie": "Georgia",
-    "géorgie": "Georgia", "grèce": "Greece", "griekenland": "Greece",
-    "guinea ecuatorial": "Equatorial Guinea", "guinee": "Guinea",
-    "guinée": "Guinea", "guinée-bissau": "Guinea-Bissau",
-    "guinee-bissau": "Guinea-Bissau", "haiti": "Haiti", "haïti": "Haiti",
-    "hollanda": "Netherlands", "hongkong": "Hong Kong", "hongrie": "Hungary",
-    "ijsland": "Iceland",
-    "indonésie": "Indonesia", "indonesie": "Indonesia", "irak": "Iraq",
-    "irlande": "Ireland", "islande": "Iceland", "israël": "Israel",
-    "italie": "Italy", "italië": "Italy", "ivoorkust": "Ivory Coast",
-    "japon": "Japan", "japón": "Japan", "kaapverdië": "Cape Verde",
-    "kameroen": "Cameroon", "kroatië": "Croatia", "korea, south": "South Korea",
-    "kosova": "Kosovo", "libye": "Libya", "macédoine du nord": "North Macedonia",
-    "malte": "Malta", "maroc": "Morocco", "martinique": "Martinique",
-    "mauritanie": "Mauritania", "mexique": "Mexico", "moldavie": "Moldova",
-    "monténégro": "Montenegro", "nederland": "Netherlands",
-    "nigéria": "Nigeria", "nigeria": "Nigeria", "nijerya": "Nigeria",
-    "noorwegen": "Norway", "norvegia": "Norway", "norvège": "Norway",
-    "nouvelle-zélande": "New Zealand", "oouganda": "Uganda", "ouganda": "Uganda",
-    "panamá": "Panama", "países bajos": "Netherlands", "pays-bas": "Netherlands",
-    "perú": "Peru", "poland": "Poland", "pologne": "Poland",
-    "portekiz": "Portugal", "portugal": "Portugal", "romanya": "Romania",
-    "roumanie": "Romania", "russie": "Russia", "sénégal": "Senegal",
-    "serbie": "Serbia", "sırbistan": "Serbia", "slovaquie": "Slovakia",
-    "slovénie": "Slovenia", "suède": "Sweden", "suisse": "Switzerland",
-    "tanzanie": "Tanzania", "tchad": "Chad", "tunisie": "Tunisia",
-    "turquie": "Türkiye", "ucrania": "Ukraine", "vénézuela": "Venezuela",
-    "venezuela": "Venezuela", "vlag belgië": "Belgium",
-    "vlag van algerije": "Algeria", "vlag van argentinië": "Argentina",
-    "vlag van belgië": "Belgium", "vlag van bosnië en herzegovina": "Bosnia and Herzegovina",
-    "vlag van brazilië": "Brazil", "vlag van burkina faso": "Burkina Faso",
-    "vlag van burundi": "Burundi", "vlag van colombia": "Colombia",
-    "vlag van congo-kinshasa": "DR Congo", "vlag van curaçao": "Curaçao",
-    "vlag van cyprus": "Cyprus", "vlag van denemarken": "Denmark",
-    "vlag van duitsland": "Germany", "vlag van ecuador": "Ecuador",
-    "vlag van engeland": "England", "vlag van estland": "Estonia",
-    "vlag van finland": "Finland", "vlag van frankrijk": "France",
-    "vlag van gambia": "Gambia", "vlag van ghana": "Ghana",
-    "vlag van griekenland": "Greece", "vlag van guinee": "Guinea",
-    "vlag van haïti": "Haiti", "vlag van ijsland": "Iceland",
-    "vlag van indonesië": "Indonesia", "vlag van irak": "Iraq",
-    "vlag van israël": "Israel", "vlag van italië": "Italy",
-    "vlag van ivoorkust": "Ivory Coast", "vlag van japan": "Japan",
-    "vlag van kaapverdië": "Cape Verde", "vlag van kameroen": "Cameroon",
-    "vlag van kroatië": "Croatia", "vlag van luxemburg": "Luxembourg",
-    "vlag van mali": "Mali", "vlag van marokko": "Morocco",
-    "vlag van mauritanië": "Mauritania", "vlag van mexico": "Mexico",
-    "vlag van montenegro": "Montenegro", "vlag van nederland": "Netherlands",
-    "vlag van nigeria": "Nigeria", "vlag van noorwegen": "Norway",
-    "southern sudan": "South Sudan", "st. kitts & nevis": "Saint Kitts and Nevis",
-    "the gambia": "Gambia", "republic of the congo": "Congo",
-    "republic of congo": "Congo", "congo-kinshasa": "DR Congo",
-    "rd congo": "DR Congo", "rdc": "DR Congo", "drc": "DR Congo",
-}
-NATIONALITY_FLAG_NAMES = {
-    "gb-eng": "England", "gb-sct": "Scotland", "gb-wls": "Wales",
-    "gb-nir": "Northern Ireland", "xk": "Kosovo", "kr": "South Korea",
-    "kp": "North Korea", "ci": "Ivory Coast", "cd": "DR Congo",
-    "cg": "Congo", "cz": "Czechia", "md": "Moldova", "mk": "North Macedonia",
-    "gb": "United Kingdom", "ru": "Russia", "va": "Vatican City", "ps": "Palestine",
-}
 
 
 def canonical_nationality_name(value: str | None) -> str:
-    """Display one English country name for aliases, localized labels and ISO codes."""
-    raw = (value or "").strip()
-    if not raw:
-        return ""
-    key = raw.casefold()
-    if key in NATIONALITY_ENGLISH_OVERRIDES:
-        return NATIONALITY_ENGLISH_OVERRIDES[key]
-    flag = flag_for_nationality(raw)
-    if flag in NATIONALITY_FLAG_NAMES:
-        return NATIONALITY_FLAG_NAMES[flag]
-    try:
-        import pycountry
-        if flag and len(flag) == 2:
-            country = pycountry.countries.get(alpha_2=flag.upper())
-            if country:
-                return country.name
-        return pycountry.countries.lookup(raw).name
-    except (ImportError, LookupError, AttributeError):
-        return raw
+    """Return one normalized English label without recursive flag lookups."""
+    return _canonical_nationality_name_full(value)
 
 
 
@@ -722,7 +692,7 @@ def tournament_logo_url(name: str | None, country: str | None = None) -> str | N
     if "russian premier" in title or "российская премьер" in title or "рпл" in title:
         return "https://dezigma.com/files/logos/rpl/icon.svg"
     if "premier league" in title and ("royaume" in nation or "kingdom" in nation or "england" in nation):
-        return "https://commons.wikimedia.org/wiki/Special:FilePath/Premier%20League.svg"
+        return "https://www.clipartmax.com/png/middle/458-4588326_premier-league-clipart-british-premier-league-logo.png"
     if "champions league" in title:
         return "https://commons.wikimedia.org/wiki/Special:FilePath/UEFA%20Champions%20League%20logo.svg"
     if "conference league" in title:
@@ -818,7 +788,7 @@ def estimated_contract_end(age: int, source_id: str) -> date:
 def require_save(conn: Connection, manager_id: str) -> dict:
     row = conn.execute(
         """SELECT gs.id, gs.game_date, gs.season, gs.save_name, gs.managed_club_id, gs.game_settings,
-                  c.name AS club_name, c.league, c.country, c.logo_url, c.reputation,
+                  c.name AS club_name, c.league, c.country, c.logo_url, c.reputation,c.budget,
                   m.manager_name
            FROM game_states gs
            JOIN managers m ON m.id = gs.manager_id
@@ -1093,8 +1063,12 @@ def create_schedule(
     season: str = "2026/27",
     start_date: date | None = None,
 ) -> None:
-    """Create a league calendar, keeping reserved midweeks clear for cups and UEFA."""
+    """Create a reproducible but season-specific fixture order."""
     ids = [str(team["id"]) for team in teams]
+    order_seed = int(hashlib.sha256(
+        f"{game_state_id}:{tournament_id}:{season}:fixture-order".encode("utf-8")
+    ).hexdigest()[:8], 16)
+    random.Random(order_seed).shuffle(ids)
     tournament = conn.execute(
         "SELECT code,name,country FROM tournaments WHERE id=%s",
         (tournament_id,),
@@ -1601,6 +1575,21 @@ def _market_player_exists(conn: Connection, source_id: str) -> dict:
     if not row:
         raise HTTPException(status_code=404, detail="Игрок не найден в глобальном каталоге")
     return dict(row)
+
+
+def _ensure_market_club_identity_in_save(
+    conn: Connection, save: dict, club_source_id: str
+) -> str:
+    """Create only the external club identity; AI bidding must not import a whole new squad."""
+    pool_row = conn.execute(
+        """SELECT source_id,club_name,country,league_name,continent,fifa_stars,
+                  team_strength,stadium_capacity,stadium,logo_url,colors_hex
+           FROM sm27_club_pool WHERE source_id=%s""",
+        (club_source_id,),
+    ).fetchone()
+    if not pool_row:
+        raise HTTPException(status_code=409, detail="Клуб отсутствует в мировом каталоге")
+    return make_club(conn,str(save["id"]),dict(pool_row))
 
 
 def _ensure_market_club_roster_in_save(
@@ -2450,13 +2439,15 @@ def process_world_transfers_for_current_save(
     manager: dict = Depends(manager_dep),
     conn: Connection = Depends(db_dep),
 ) -> dict:
-    """Start this save's global market window once, without advancing the calendar."""
+    """Process the current in-game day's world and career markets exactly once."""
     save = require_save(conn, str(manager["id"]))
     game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    process_career_transfer_market(
+        conn,str(save["id"]),game_date,str(save["managed_club_id"])
+    )
     window = _transfer_window_name(game_date)
     if not window:
         return {"ok": True, "window": None, "transfers_generated": 0}
-    process_world_transfer_market(conn, str(save["id"]), game_date)
     run = conn.execute(
         """SELECT transfers_generated
            FROM sm27_world_transfer_window_runs
@@ -2479,16 +2470,16 @@ def market_transfer_history(
     game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     rows = conn.execute(
         """SELECT d.player_source_id AS source_id,p.name,p.nationality,p.overall,p.contract_end,
-                  d.transfer_fee,d.deal_type,d.loan_months,d.arrival_on AS transferred_at,
-                  seller.name AS from_club,seller.logo_url AS from_logo,
-                  buyer.name AS to_club,buyer.logo_url AS to_logo
+                  d.proposed_on,d.stage,d.transfer_fee,d.deal_type,d.loan_months,d.arrival_on AS transferred_at,
+                  seller.name AS from_club,seller.logo_url AS from_logo,seller.league AS from_league,
+                  buyer.name AS to_club,buyer.logo_url AS to_logo,buyer.league AS to_league
            FROM sm27_transfer_deals d
            JOIN players p ON p.id=d.player_id
            LEFT JOIN clubs seller ON seller.id=d.selling_club_id
            LEFT JOIN clubs buyer ON buyer.id=d.buying_club_id
-           WHERE d.game_state_id=%s AND d.stage='completed'
-             AND d.visible_on<=%s
-           ORDER BY d.arrival_on DESC,d.transfer_fee DESC LIMIT 50""",
+           WHERE d.game_state_id=%s AND d.stage IN ('pending_arrival','completed')
+             AND (d.stage='pending_arrival' OR d.visible_on<=%s)
+           ORDER BY d.arrival_on DESC,d.transfer_fee DESC LIMIT 500""",
         (save["id"], game_date),
     ).fetchall()
     items = []
@@ -2501,7 +2492,7 @@ def market_transfer_history(
                   coalesce(b.baseline_overall,b.fc27_overall,0)::int AS overall,
                   d.contract_end,
                   d.transfer_fee,d.deal_type,d.loan_months,d.stage,
-                  d.arrival_on AS transferred_at,
+                  d.proposed_on AS transferred_at,d.arrival_on,
                   seller.club_name AS from_club,seller.logo_url AS from_logo,
                   seller.league_name AS from_league,seller.country AS from_country,
                   buyer.club_name AS to_club,buyer.logo_url AS to_logo,
@@ -2511,11 +2502,11 @@ def market_transfer_history(
            LEFT JOIN sm27_player_baseline_catalog b ON b.source_id=d.player_source_id
            JOIN sm27_club_pool seller ON seller.source_id=d.from_club_source_id
            JOIN sm27_club_pool buyer ON buyer.source_id=d.to_club_source_id
-           WHERE d.game_state_id=%s
+           WHERE d.game_state_id=%s AND d.proposed_on=%s
              AND (d.stage='pending_arrival'
                   OR (d.stage='completed' AND d.visible_on<=%s))
-           ORDER BY d.arrival_on DESC,d.transfer_fee DESC LIMIT 100""",
-        (save["id"],game_date),
+           ORDER BY overall DESC,d.transfer_fee DESC LIMIT 200""",
+        (save["id"],game_date,game_date),
     ).fetchall()
     world_items = []
     for row in world_rows:
@@ -2538,6 +2529,7 @@ def market_transfer_history(
     ).fetchall()
     incoming = [dict(row) for row in incoming_rows]
     return {
+        "game_date": serialise(game_date),
         "items": serialise(items),
         "world_items": serialise(world_items),
         "total": len(items),
@@ -3225,7 +3217,7 @@ def dashboard(manager: dict = Depends(manager_dep), conn: Connection = Depends(d
         (game_state_id, save["season"], game_state_id, save["season"], club_id),
     ).fetchall()
     squad = conn.execute(
-        "SELECT count(*) AS players, coalesce(round(avg(overall)),0)::int AS avg_overall, coalesce(sum(market_value),0)::bigint AS squad_value FROM players WHERE game_state_id=%s AND club_id=%s AND COALESCE(original_data->>'roster_excluded','false') <> 'true'",
+        "SELECT count(*) AS players, coalesce(round(avg(overall)),0)::int AS avg_overall, coalesce(sum(market_value),0)::bigint AS squad_value, coalesce(sum(weekly_wage),0)::bigint AS weekly_payroll FROM players WHERE game_state_id=%s AND club_id=%s AND COALESCE(original_data->>'roster_excluded','false') <> 'true'",
         (game_state_id, club_id),
     ).fetchone()
     my_position = next((index + 1 for index, row in enumerate(standings) if str(row["id"]) == club_id), None)
@@ -3308,7 +3300,8 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
     game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     for row in rows:
         player = dict(row)
-        player["nationality_flag"] = player.get("nationality_flag") or flag_for_nationality(player.get("nationality"))
+        player["nationality_flag"] = flag_for_nationality(player.get("nationality"))
+        player["market_value_trend"] = (player.get("original_data") or {}).get("sm27_market_value_trend")
         player["secondary_positions"] = list(player.get("secondary_positions") or [])
         injury_until = player.get("injury_until")
         if isinstance(injury_until, datetime):
@@ -4470,6 +4463,14 @@ def update_players_after_matchday(
             "individual_multiplier": round(individual_multiplier, 4),
             "baseline_value": baseline_value,
         }
+        previous_market_value = int(player.get("market_value") or 0)
+        if new_market_value != previous_market_value:
+            original_data["sm27_market_value_trend"] = {
+                "previous": previous_market_value,
+                "current": new_market_value,
+                "delta": new_market_value-previous_market_value,
+                "direction": "up" if new_market_value>previous_market_value else "down",
+            }
         updates.append((
             new_overall, Jsonb(new_attributes), new_market_value, new_value_source,
             Jsonb(original_data), player["id"], game_state_id,
@@ -4491,6 +4492,86 @@ def update_players_after_matchday(
 
 
 
+HISTORIC_RIVALRY_GROUPS = [
+    {"fcbarcelona","realmadridcf"},
+    {"fcbarcelona","rcdespanyol"},
+    {"realmadridcf","atleticomadrid"},
+    {"mancity","manutd"},
+    {"fcbayernmunich","borussiadortmund"},
+    {"liverpoolfc","manutd"},
+    {"liverpoolfc","everton"},
+    {"arsenal","tottenhamhotspur"},
+    {"chelsea","tottenhamhotspur"},
+    {"celtic","rangers"},
+    {"inter","acmilan"},
+    {"inter","juventus"},
+    {"asroma","lazio"},
+    {"parissaintgermain","olympiquedemarseille"},
+    {"ajax","feyenoord"},
+    {"benfica","porto"},
+    {"sportingcp","porto"},
+    {"galatasaray","fenerbahce"},
+    {"fcsb","dinamobucuresti"},
+    {"spartakmoscow","cska"},
+    {"borussiadortmund","schalke04"},
+]
+RIVALRY_NAME_ALIASES = {
+    "barcelona":"fcbarcelona","realmadrid":"realmadridcf","real":"realmadridcf",
+    "atleticodemadrid":"atleticomadrid","clubatleticodemadrid":"atleticomadrid",
+    "clubatleticomadrid":"atleticomadrid","atletico":"atleticomadrid",
+    "espanyol":"rcdespanyol","manchestercity":"mancity","manchesterunited":"manutd",
+    "manunited":"manutd","manchesterunitedfc":"manutd","manchestercityfc":"mancity",
+    "bayernmunich":"fcbayernmunich","bayernmunchen":"fcbayernmunich",
+    "dortmund":"borussiadortmund","liverpool":"liverpoolfc","evertonfc":"everton",
+    "tottenham":"tottenhamhotspur","acmilan":"acmilan","internazionale":"inter",
+    "parissaintgermain":"parissaintgermain","olympiquemarseille":"olympiquedemarseille",
+    "sportinglisbon":"sportingcp","fenerbahce":"fenerbahce","cska moskva":"cska"
+}
+
+
+def _rivalry_identity(name: str | None) -> str:
+    token = normalise_player_name(name)
+    return RIVALRY_NAME_ALIASES.get(token, token)
+
+
+def clubs_are_historic_rivals(left: str | None, right: str | None) -> bool:
+    left_key = _rivalry_identity(left)
+    right_key = _rivalry_identity(right)
+    if not left_key or not right_key or left_key == right_key:
+        return False
+    return any({left_key, right_key}.issubset(pair) for pair in HISTORIC_RIVALRY_GROUPS)
+
+
+def _market_destination_allowed(
+    seller_continent: str | None,
+    target_continent: str | None,
+    target_country: str | None,
+    age: int,
+    fee: int,
+    market_value: int,
+) -> bool:
+    if str(seller_continent or "").upper() != "UEFA":
+        return True
+    if str(target_continent or "").upper() == "UEFA":
+        return True
+    country = _nationality_key(str(target_country or ""))
+    priority_destinations = {
+        "saudi arabia", "saudi", "united arab emirates", "uae", "united states",
+        "usa", "brazil", "china"
+    }
+    premium_fee = fee / max(1, market_value)
+    if country in priority_destinations:
+        if age >= 31:
+            return random.random() < 0.09
+        if age <= 23:
+            return premium_fee >= 1.8 and random.random() < 0.012
+        return premium_fee >= 1.2 and random.random() < 0.018
+    # Retirements elsewhere are possible, but unusual; young players almost never leave.
+    if age >= 34:
+        return random.random() < 0.008
+    return random.random() < 0.0005
+
+
 def process_world_transfer_market(
     conn: Connection, game_state_id: str, game_date: date
 ) -> None:
@@ -4507,7 +4588,7 @@ def process_world_transfer_market(
     if not _claim_transfer_market_day(conn, game_state_id, game_date, "world"):
         return
 
-    target_count = random.randint(1, 2)
+    target_count = random.randint(10, 16) if window == "summer" else random.randint(4, 8)
     generated = 0
     for _ in range(target_count):
         candidates = conn.execute(
@@ -4541,7 +4622,11 @@ def process_world_transfer_market(
                    ) movement GROUP BY club_source_id
                )
                SELECT w.source_id,w.name,w.position,
+                      coalesce(b.baseline_age,24)::int AS age,
+                      coalesce(b.baseline_potential,b.fc27_potential,b.baseline_overall,b.fc27_overall,60)::int AS potential,
                       coalesce(b.baseline_overall,b.fc27_overall,60)::int AS overall,
+                      coalesce(seller.continent,'UEFA') AS seller_continent,
+                      seller.country AS seller_country,
                       coalesce(
                           nullif(w.market_value_eur,0),
                           nullif(b.baseline_market_value,0),
@@ -4605,7 +4690,7 @@ def process_world_transfer_market(
         for candidate in candidates:
             value = int(candidate["market_value"] or 0)
             fee = max(50000, int(value * random.uniform(0.78, 1.12)))
-            buyer = conn.execute(
+            buyer_candidates = conn.execute(
                 """WITH club_transfer_flow AS (
                        SELECT club_source_id,sum(incoming)::int AS incoming,sum(outgoing)::int AS outgoing
                        FROM (
@@ -4620,8 +4705,11 @@ def process_world_transfer_market(
                              AND deal_type='permanent'
                        ) movement GROUP BY club_source_id
                    )
-                   SELECT target.source_id,target.club_name,target.league_name,
-                          coalesce(target.team_strength,50)::int AS strength
+                   SELECT target.source_id,target.club_name,target.league_name,target.country,target.continent,
+                          coalesce(target.team_strength,50)::int AS strength,
+                          (SELECT count(*) FROM world_player_catalog positional
+                           WHERE positional.club_source_id=target.source_id
+                             AND positional.position=%s)::int AS position_depth
                    FROM sm27_club_pool target
                    LEFT JOIN club_transfer_flow target_flow ON target_flow.club_source_id=target.source_id
                    WHERE target.has_squad IS TRUE
@@ -4636,19 +4724,39 @@ def process_world_transfer_market(
                            coalesce(target.team_strength,50)::bigint *
                            coalesce(target.team_strength,50)::bigint * 18000
                          ) >= %s
-                     AND (
-                         SELECT count(*) FROM world_player_catalog positional
-                         WHERE positional.club_source_id=target.source_id
-                           AND positional.position=%s
-                     ) <= CASE WHEN %s='GK' THEN 2 ELSE 4 END
-                   ORDER BY abs(coalesce(target.team_strength,50)-%s),random()
-                   LIMIT 1""",
-                (game_state_id,game_state_id,
+                     AND (SELECT count(*) FROM world_player_catalog positional
+                          WHERE positional.club_source_id=target.source_id
+                            AND positional.position=%s) <= CASE WHEN %s='GK' THEN 2 ELSE 4 END
+                   ORDER BY position_depth,abs(coalesce(target.team_strength,50)-%s),random()
+                   LIMIT 24""",
+                (game_state_id,game_state_id,candidate["position"],
                  candidate["seller_source_id"], candidate["seller_league_code"],
                  candidate["seller_strength"], candidate["overall"],
                  candidate["overall"], fee, candidate["position"],
                  candidate["position"], candidate["seller_strength"]),
-            ).fetchone()
+            ).fetchall()
+            buyer = None
+            for target in buyer_candidates:
+                if clubs_are_historic_rivals(candidate["seller_name"], target["club_name"]):
+                    if random.random() >= 0.01:
+                        continue
+                target_fee = fee
+                if str(candidate["seller_continent"] or "").upper() == "UEFA" and str(target["continent"] or "").upper() != "UEFA":
+                    if int(candidate["age"] or 24) <= 23:
+                        target_fee = max(target_fee, int(value * 1.8))
+                    elif int(candidate["age"] or 24) <= 30:
+                        target_fee = max(target_fee, int(value * 1.2))
+                if not _market_destination_allowed(
+                    candidate["seller_continent"],target["continent"],target["country"],
+                    int(candidate["age"] or 24),target_fee,value
+                ):
+                    continue
+                estimated_budget = max(2_000_000,int(target["strength"] or 50)**2*18_000)
+                if estimated_budget < target_fee:
+                    continue
+                buyer = target
+                fee = target_fee
+                break
             if not buyer:
                 continue
             arrival = game_date + timedelta(days=random.randint(2, 3))
@@ -4718,6 +4826,7 @@ def process_career_transfer_market(
     conn: Connection, game_state_id: str, game_date: date, managed_club_id: str
 ) -> None:
     """Advance the save-scoped career market once for this exact in-game day."""
+    save_context = {"id": game_state_id, "game_date": game_date, "managed_club_id": managed_club_id}
     if not _claim_transfer_market_day(conn, game_state_id, game_date, "career"):
         return
     returned = conn.execute(
@@ -4884,18 +4993,23 @@ def process_career_transfer_market(
     window = _transfer_window_name(game_date)
     if not window:
         return
-    target_count = random.randint(0, 2 if window == "summer" else 1)
+    target_count = random.randint(1, 3) if window == "summer" else random.randint(1, 2)
     generated = 0
     offers_generated = 0
     for _ in range(target_count):
         candidates = conn.execute(
-            """SELECT p.id,p.external_id,p.name,p.club_id,p.position,p.overall,p.market_value,
+            """SELECT p.id,p.external_id,p.name,p.club_id,p.position,p.overall,p.potential,p.age,
+                      p.weekly_wage,p.market_value,
                       seller.reputation AS seller_reputation,seller.name AS seller_name,
+                      seller.external_id AS seller_source_id,
+                      coalesce(seller_pool.continent,'UEFA') AS seller_continent,
+                      seller_pool.league_code AS seller_league_code,
                       (SELECT count(*) FROM players squad
                        WHERE squad.game_state_id=p.game_state_id AND squad.club_id=p.club_id
                          AND coalesce(squad.original_data->>'roster_excluded','false')<>'true') AS squad_size
                FROM players p
                JOIN clubs seller ON seller.id=p.club_id
+               LEFT JOIN sm27_club_pool seller_pool ON seller_pool.source_id=seller.external_id
                WHERE p.game_state_id=%s AND p.club_id<>%s AND p.market_value>100000
                  AND (p.loan_until IS NULL OR p.loan_until<=%s)
                  AND (p.last_transfer_date IS NULL OR p.last_transfer_date<=%s-interval '6 months')
@@ -4905,7 +5019,11 @@ def process_career_transfer_market(
                        AND active.player_source_id=p.external_id
                        AND active.stage IN ('club','player','pending_arrival')
                  )
-               ORDER BY random() LIMIT 40""",
+               ORDER BY (
+                   CASE WHEN coalesce(p.age,24)<=23 THEN 18 ELSE GREATEST(0,32-coalesce(p.age,32)) END
+                   + GREATEST(0,coalesce(p.potential,p.overall)-p.overall)*0.85
+                   + p.overall*0.10 + random()*10
+               ) DESC LIMIT 60""",
             (game_state_id, managed_club_id, game_date, game_date),
         ).fetchall()
         if not candidates:
@@ -4916,32 +5034,79 @@ def process_career_transfer_market(
             if int(candidate["squad_size"] or 0) <= 16:
                 continue
             fee = max(50000, int(int(candidate["market_value"]) * random.uniform(0.82, 1.28)))
-            buyer = conn.execute(
-                """SELECT c.id,c.name,c.reputation,c.budget,count(p.id)::int AS squad_size
-                   FROM clubs c LEFT JOIN players p
-                     ON p.game_state_id=c.game_state_id AND p.club_id=c.id
-                     AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
-                   WHERE c.game_state_id=%s AND c.id<>%s AND c.id<>%s
-                   GROUP BY c.id
-                   HAVING count(p.id)<32 AND c.budget>=%s
-                      AND abs(c.reputation-%s)<=28
-                      AND (
-                          count(p.id) FILTER (WHERE p.position=%s) <=
-                              CASE WHEN %s='GK' THEN 1 ELSE 3 END
-                          OR EXISTS (
-                              SELECT 1 FROM players injured
-                              WHERE injured.game_state_id=c.game_state_id
-                                AND injured.club_id=c.id
-                                AND injured.position=%s
-                                AND injured.injury_until>=%s+interval '45 days'
-                          )
-                      )
-                   ORDER BY count(p.id) FILTER (WHERE p.position=%s),
-                            abs(c.reputation-%s),random() LIMIT 1""",
-                (game_state_id, candidate["club_id"], managed_club_id, fee,
-                 candidate["seller_reputation"], candidate["position"], candidate["position"],
-                 candidate["position"], game_date, candidate["position"], candidate["seller_reputation"]),
-            ).fetchone()
+            buyer = None
+            try_external = bool(candidate.get("seller_source_id") and candidate.get("seller_league_code")
+                                and random.random() < 0.68)
+            if try_external:
+                external_buyers = conn.execute(
+                    """SELECT target.source_id,target.club_name,target.country,target.continent,
+                              target.league_name,target.league_code,
+                              coalesce(target.team_strength,50)::int AS reputation,
+                              (SELECT count(*) FROM world_player_catalog positional
+                               WHERE positional.club_source_id=target.source_id
+                                 AND positional.position=%s)::int AS position_depth
+                       FROM sm27_club_pool target
+                       WHERE target.has_squad IS TRUE
+                         AND target.source_id<>%s
+                         AND target.league_code<>%s
+                         AND coalesce(target.squad_count,0) BETWEEN 17 AND 31
+                         AND coalesce(target.team_strength,50) BETWEEN %s-25 AND %s+24
+                         AND GREATEST(350000::bigint,
+                             coalesce(target.team_strength,50)::bigint *
+                             coalesce(target.team_strength,50)::bigint * 22000) >= %s
+                         AND (SELECT count(*) FROM world_player_catalog positional
+                              WHERE positional.club_source_id=target.source_id
+                                AND positional.position=%s) <= CASE WHEN %s='GK' THEN 2 ELSE 4 END
+                       ORDER BY position_depth,random() LIMIT 24""",
+                    (candidate["position"],candidate["seller_source_id"],candidate["seller_league_code"],
+                     candidate["overall"],candidate["overall"],fee,candidate["position"],candidate["position"]),
+                ).fetchall()
+                for target in external_buyers:
+                    if clubs_are_historic_rivals(candidate["seller_name"],target["club_name"]) and random.random()>=0.01:
+                        continue
+                    target_fee=fee
+                    if str(candidate["seller_continent"] or "").upper()=="UEFA" and str(target["continent"] or "").upper()!="UEFA":
+                        if int(candidate["age"] or 24)<=23:
+                            target_fee=max(target_fee,int(candidate["market_value"]*1.8))
+                        elif int(candidate["age"] or 24)<=30:
+                            target_fee=max(target_fee,int(candidate["market_value"]*1.2))
+                    if not _market_destination_allowed(candidate["seller_continent"],target["continent"],
+                                                       target["country"],int(candidate["age"] or 24),
+                                                       target_fee,int(candidate["market_value"] or 1)):
+                        continue
+                    if max(350000,int(target["reputation"] or 50)**2*22000)<target_fee:
+                        continue
+                    imported_id=_ensure_market_club_identity_in_save(conn,save_context,target["source_id"])
+                    buyer=conn.execute(
+                        "SELECT id,name,reputation,budget FROM clubs WHERE id=%s AND game_state_id=%s",
+                        (imported_id,game_state_id),
+                    ).fetchone()
+                    if buyer and int(buyer["budget"] or 0)>=target_fee:
+                        fee=target_fee
+                        break
+                    buyer=None
+            if buyer is None:
+                internal_buyers = conn.execute(
+                    """SELECT c.id,c.name,c.reputation,c.budget,count(p.id)::int AS squad_size,
+                              c.country
+                       FROM clubs c LEFT JOIN players p
+                         ON p.game_state_id=c.game_state_id AND p.club_id=c.id
+                         AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
+                       WHERE c.game_state_id=%s AND c.id<>%s AND c.id<>%s
+                       GROUP BY c.id
+                       HAVING count(p.id)<32 AND c.budget>=%s
+                          AND abs(c.reputation-%s)<=28
+                          AND count(p.id) FILTER (WHERE p.position=%s) <=
+                              CASE WHEN %s='GK' THEN 1 ELSE 4 END
+                       ORDER BY count(p.id) FILTER (WHERE p.position=%s),random() LIMIT 24""",
+                    (game_state_id,candidate["club_id"],managed_club_id,fee,candidate["seller_reputation"],
+                     candidate["position"],candidate["position"],candidate["position"]),
+                ).fetchall()
+                for club in internal_buyers:
+                    if clubs_are_historic_rivals(candidate["seller_name"],club["name"]) and random.random()>=0.01:
+                        continue
+                    buyer=club
+                    break
             if not buyer:
                 continue
             arrival = game_date + timedelta(days=random.randint(2, 3))
@@ -4978,13 +5143,18 @@ def process_career_transfer_market(
         if not moved:
             break
 
-    # AI clubs occasionally submit a formal bid for a player at the user's club.
-    if random.random() < 0.72:
-        managed = conn.execute(
-            """SELECT p.id,p.external_id,p.name,p.overall,p.market_value,c.reputation
-               FROM players p JOIN clubs c ON c.id=p.club_id
+    # Incoming offers are based on squad need and player upside, not an OVR-only shortlist.
+    if random.random() < 0.10:
+        managed_players = conn.execute(
+            """SELECT p.id,p.external_id,p.name,p.overall,p.potential,p.age,p.position,
+                      p.market_value,p.weekly_wage,c.reputation,c.name AS seller_name,
+                      c.external_id AS seller_source_id,
+                      coalesce(pool.continent,'UEFA') AS seller_continent
+               FROM players p
+               JOIN clubs c ON c.id=p.club_id
+               LEFT JOIN sm27_club_pool pool ON pool.source_id=c.external_id
                WHERE p.game_state_id=%s AND p.club_id=%s
-                 AND p.market_value>=1000000
+                 AND p.market_value>=250000
                  AND (SELECT count(*) FROM players x
                       WHERE x.game_state_id=p.game_state_id AND x.club_id=p.club_id)>16
                  AND NOT EXISTS (
@@ -4992,44 +5162,85 @@ def process_career_transfer_market(
                      WHERE o.game_state_id=p.game_state_id AND o.player_id=p.id
                        AND o.status IN ('pending','negotiating','accepted')
                  )
-               ORDER BY p.overall DESC,random() LIMIT 1""",
+               ORDER BY (
+                   CASE WHEN p.age<=23 THEN 22 ELSE GREATEST(0,36-p.age) END
+                   + GREATEST(0,p.potential-p.overall)*0.9
+                   + p.overall*0.12 + random()*12
+               ) DESC LIMIT 30""",
             (game_state_id, managed_club_id),
-        ).fetchone()
-        if managed:
-            interested = conn.execute(
-                """SELECT c.id,c.name,c.reputation,c.budget
-                   FROM clubs c
-                   WHERE c.game_state_id=%s AND c.id<>%s
-                     AND c.budget>=%s AND c.reputation>=%s
-                   ORDER BY c.reputation DESC,random() LIMIT 1""",
-                (game_state_id, managed_club_id,
-                 int(managed["market_value"] * 1.05), int(managed["reputation"]) - 12),
-            ).fetchone()
-            if interested:
-                amount = int(managed["market_value"] * random.uniform(1.05, 1.35))
-                expires_on = game_date + timedelta(days=random.randint(7, 14))
+        ).fetchall()
+        bidder_created = False
+        for managed in managed_players:
+            amount = int(managed["market_value"] * random.uniform(1.08,1.38))
+            bidders = conn.execute(
+                """SELECT target.source_id,target.club_name,target.country,target.continent,
+                          coalesce(target.team_strength,50)::int AS strength,
+                          (SELECT count(*) FROM world_player_catalog positional
+                           WHERE positional.club_source_id=target.source_id
+                             AND positional.position=%s)::int AS position_depth
+                   FROM sm27_club_pool target
+                   WHERE target.has_squad IS TRUE
+                     AND target.source_id<>%s
+                     AND coalesce(target.squad_count,0) BETWEEN 17 AND 31
+                     AND coalesce(target.team_strength,50)>=%s-18
+                     AND GREATEST(350000::bigint,
+                         coalesce(target.team_strength,50)::bigint *
+                         coalesce(target.team_strength,50)::bigint * 22000) >= %s
+                     AND (SELECT count(*) FROM world_player_catalog positional
+                          WHERE positional.club_source_id=target.source_id
+                            AND positional.position=%s)<=4
+                   ORDER BY position_depth,random() LIMIT 32""",
+                (managed["position"],managed["seller_source_id"],managed["overall"],
+                 amount,managed["position"]),
+            ).fetchall()
+            for target in bidders:
+                if clubs_are_historic_rivals(managed["seller_name"],target["club_name"]) and random.random()>=0.01:
+                    continue
+                target_amount=amount
+                if str(managed["seller_continent"] or "").upper()=="UEFA" and str(target["continent"] or "").upper()!="UEFA":
+                    if int(managed["age"] or 24)<=23:
+                        target_amount=max(target_amount,int(managed["market_value"]*1.8))
+                    elif int(managed["age"] or 24)<=30:
+                        target_amount=max(target_amount,int(managed["market_value"]*1.2))
+                if not _market_destination_allowed(managed["seller_continent"],target["continent"],
+                                                   target["country"],int(managed["age"] or 24),
+                                                   target_amount,int(managed["market_value"] or 1)):
+                    continue
+                imported_id=_ensure_market_club_identity_in_save(conn,save_context,target["source_id"])
+                interested=conn.execute(
+                    "SELECT id,name,budget FROM clubs WHERE id=%s AND game_state_id=%s",
+                    (imported_id,game_state_id),
+                ).fetchone()
+                if not interested or int(interested["budget"] or 0)<target_amount:
+                    continue
+                expires_on=game_date+timedelta(days=random.randint(7,14))
                 conn.execute(
                     """INSERT INTO transfer_offers
                        (game_state_id,player_id,buying_club_id,selling_club_id,offer_amount,
                         status,offered_at,expires_at,expires_on,terms)
                        VALUES (%s,%s,%s,%s,%s,'pending',now(),NULL,%s,%s)""",
-                    (game_state_id, managed["id"], interested["id"], managed_club_id,
-                     amount, expires_on,
-                     Jsonb({"kind": "ai_incoming_offer", "game_date": game_date.isoformat(),
-                            "expires_on": expires_on.isoformat()})),
+                    (game_state_id,managed["id"],interested["id"],managed_club_id,
+                     target_amount,expires_on,
+                     Jsonb({"kind":"ai_incoming_offer","game_date":game_date.isoformat(),
+                            "expires_on":expires_on.isoformat(),"need_position":managed["position"],
+                            "scouting_reason":"positional_need_and_potential"})),
                 )
-                offers_generated += 1
+                offers_generated+=1
                 conn.execute(
                     """INSERT INTO sm27_news_items
                        (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
                        VALUES (%s,%s,'transfer',%s,%s,%s,%s)
                        ON CONFLICT (game_state_id,event_key) DO NOTHING""",
-                    (game_state_id, "ai-offer:" + str(managed["id"]) + ":" + game_date.isoformat(),
-                     interested["name"] + " сделал предложение по " + managed["name"],
-                     "На стол твоего клуба поступило официальное предложение: €" +
-                     f"{amount:,}".replace(",", " ") + ". Решение остаётся за руководством.",
-                     game_date, managed["external_id"]),
+                    (game_state_id,"ai-offer:"+str(managed["id"])+":"+game_date.isoformat(),
+                     interested["name"]+" сделал предложение по "+managed["name"],
+                     "Клуб изучил состав, потребность по позиции и потенциал игрока. Официальное предложение: €"+
+                     f"{target_amount:,}".replace(",", " ")+"; решение остаётся за руководством.",
+                     game_date,managed["external_id"]),
                 )
+                bidder_created=True
+                break
+            if bidder_created:
+                break
     conn.execute(
         """INSERT INTO sm27_transfer_window_runs
                (game_state_id,window_year,window_name,processed_on,transfers_generated)
@@ -5083,6 +5294,11 @@ def simulate_matchday(
     manager_results: list[dict] = []
     managed_club_id = str(save["managed_club_id"])
     last_match_date = match_date
+    if rows:
+        # Apply contracts, offer expiry and transfer arrivals before selecting match squads.
+        process_career_transfer_market(
+            conn,str(save["id"]),match_date,managed_club_id
+        )
     for row in rows:
         fixture = dict(row)
         fixture_date = fixture["match_date"].date() if isinstance(fixture["match_date"], datetime) else fixture["match_date"]
@@ -5133,24 +5349,19 @@ def simulate_matchday(
             "mvp": details.get("mvp"),
         }
         completed.append(match_result)
-        # Apply permanent individual development and market updates immediately after
-        # this fixture, before the next fixture in the simulation is processed.
-        update_players_after_matchday(
-            conn,
-            str(save["id"]),
-            [uuid.UUID(str(fixture["id"]))],
-        )
         if str(fixture["home_club_id"]) == managed_club_id or str(fixture["away_club_id"]) == managed_club_id:
             manager_results.append(match_result)
 
+    if completed:
+        update_players_after_matchday(
+            conn,str(save["id"]),
+            [uuid.UUID(result["fixture_id"]) for result in completed],
+        )
     if rows:
         conn.execute(
             """UPDATE game_states SET game_date=%s,simulation_cursor=%s,last_simulated_at=now(),
                       last_autosave_at=now(),updated_at=now() WHERE id=%s""",
             (last_match_date, last_match_date, save["id"]),
-        )
-        process_career_transfer_market(
-            conn, str(save["id"]), last_match_date, str(save["managed_club_id"])
         )
     return completed, manager_results
 
@@ -5184,8 +5395,13 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
             conn, str(save["id"]), str(save["season"])
         )
         clubs = conn.execute(
-            "SELECT id,name,reputation FROM clubs WHERE game_state_id=%s ORDER BY name",
-            (save["id"],),
+            """SELECT c.id,c.name,c.reputation
+               FROM clubs c
+               JOIN club_tournaments ct
+                 ON ct.game_state_id=c.game_state_id AND ct.club_id=c.id
+               WHERE ct.game_state_id=%s AND ct.season=%s AND ct.tournament_id=%s
+               ORDER BY c.name""",
+            (save["id"],save["season"],tournament_id["tournament_id"]),
         ).fetchall()
         conn.execute(
             """INSERT INTO club_tournaments (game_state_id,tournament_id,club_id,season)
@@ -5208,12 +5424,9 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
                       last_autosave_at=now(),updated_at=now() WHERE id=%s""",
             (next_season, first_day, first_day, save["id"]),
         )
-        current_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
-        for day_offset in range(1, (first_day - current_date).days + 1):
-            process_career_transfer_market(
-                conn, str(save["id"]), current_date + timedelta(days=day_offset),
-                str(save["managed_club_id"]),
-            )
+        process_career_transfer_market(
+            conn,str(save["id"]),first_day,str(save["managed_club_id"])
+        )
         return {
             "ok": True,
             "new_season": next_season,
@@ -5225,12 +5438,6 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
         }
 
     match_date = next_round["match_date"]
-    current_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
-    for day_offset in range(1, (match_date - current_date).days + 1):
-        process_career_transfer_market(
-            conn, str(save["id"]), current_date + timedelta(days=day_offset),
-            str(save["managed_club_id"]),
-        )
     completed, manager_results = simulate_matchday(
         conn, save, match_date, int(next_round["matchday"]), str(next_round["tournament_id"]),
         through_date=match_date,
@@ -5260,11 +5467,6 @@ def advance_game_to_date(
     season_end = date(season_start_year, 12, 31) if calendar_year_season else date(season_start_year + 1, 6, 30)
     if target_date > season_end:
         raise HTTPException(status_code=422, detail="Выбери дату внутри текущего игрового сезона")
-    for day_offset in range(1, (target_date - current_date).days + 1):
-        process_career_transfer_market(
-            conn, str(save["id"]), current_date + timedelta(days=day_offset),
-            str(save["managed_club_id"]),
-        )
     rounds = conn.execute(
         """SELECT tournament_id,matchday,max(match_date::date) AS match_date,
                   min(match_date::date) AS first_match_date

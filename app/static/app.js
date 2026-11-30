@@ -241,9 +241,16 @@ function marketValueSourceLabel(player) {
   if (player.market_value_source === 'SM27 estimate') return 'Оценка Soccer Master';
   return 'Источник не указан';
 }
+const LIVERPOOL_BIRD_LOGO = 'https://images.seeklogo.com/logo-png/15/1/liverbird-logo-png_seeklogo-157785.png';
+function crestLogoOverride(name, logo) {
+  const identity = normalizeSearchText(name);
+  if (identity.includes('liverpool')) return LIVERPOOL_BIRD_LOGO;
+  return logo;
+}
 function crest(name, logo, size = 'normal') {
   const fallback = esc(initials(name));
-  const safeLogo = typeof logo === 'string' && /^https:\/\//i.test(logo) ? logo : '';
+  const selectedLogo = crestLogoOverride(name, logo);
+  const safeLogo = typeof selectedLogo === 'string' && /^https:\/\//i.test(selectedLogo) ? selectedLogo : '';
   return '<span class="crest ' + (size === 'large' ? 'crest-large' : '') + '" role="img" aria-label="Эмблема ' + esc(name) + '">' +
     '<span class="crest-fallback"' + (safeLogo ? ' hidden' : '') + '>' + fallback + '</span>' +
     (safeLogo ? '<img src="' + esc(safeLogo) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.previousElementSibling.hidden=false">' : '') +
@@ -524,6 +531,12 @@ function renderSquad(players) {
   const rows = players.map((player) => {
     const hasValue = Number(player.market_value || 0) > 0;
     const valueLabel = hasValue ? money(player.market_value) : '—';
+    const valueTrend = player.market_value_trend && Number(player.market_value_trend.delta || 0) !== 0
+      ? '<small class="value-trend ' + (player.market_value_trend.direction === 'down' ? 'down' : 'up') + '">' +
+        (player.market_value_trend.direction === 'down' ? '↓ ' : '↑ ') +
+        (player.market_value_trend.direction === 'down' ? '' : '+') +
+        (Number(player.market_value_trend.delta / Math.max(1,Number(player.market_value_trend.previous || 0)) * 100).toFixed(1)) + '%</small>'
+      : '';
     const status = [
       Number(player.injury_days_remaining || 0) > 0
         ? '<span class="player-status injury-status">Травма</span>'
@@ -544,7 +557,7 @@ function renderSquad(players) {
       <td>${(player.secondary_positions || []).map(pos => `<span class="secondary-position">${esc(pos)}</span>`).join(' ') || '—'}</td>
       <td>${player.age}</td>
       <td><span class="potential-rating">${player.potential}</span></td>
-      <td class="value">${valueLabel}</td>
+      <td class="value">${valueLabel}${valueTrend}</td>
       <td>${player.contract_end ? new Date(player.contract_end).toLocaleDateString('ru-RU',{month:'short',year:'numeric'}) : '—'}</td>
       <td>${money(player.weekly_wage)}<div class="data-source">/ нед.</div></td>
       <td><small class="condition-value">${Number(player.form ?? 50)}</small><div class="condition-progress"><i><span style="width:${Number(player.form ?? 50)}%"></span></i></div></td>
@@ -556,7 +569,7 @@ function renderSquad(players) {
     <section class="panel">
       <div class="panel-head"><h3>Игроки первой команды</h3><span>OVR / POTENTIAL / VALUE</span></div>
       <div class="table-wrap squad-table-wrap"><table class="squad-table">
-        <thead><tr><th>OVR</th><th>ИГРОК</th><th>ПОЗ.</th><th>ДОП. ПОЗ.</th><th>ВОЗР.</th><th>POT</th><th>РЫНОЧНАЯ СТОИМОСТЬ</th><th>КОНТРАКТ</th><th>ЗАРПЛАТА</th><th>ФОРМА</th><th>НАСТРОЙ</th><th>ГОТОВНОСТЬ</th></tr></thead>
+        <thead><tr><th>OVR</th><th>ИГРОК</th><th>ПОЗ.</th><th>ДОП. ПОЗ.</th><th>ВОЗР.</th><th>POT</th><th>РЫНОЧНАЯ СТОИМОСТЬ</th><th>КОНТРАКТ</th><th>ЗАРПЛАТА / НЕДЕЛЯ</th><th>ФОРМА</th><th>НАСТРОЙ</th><th>ГОТОВНОСТЬ</th></tr></thead>
         <tbody>${rows || '<tr><td colspan="12">Состав не загружен</td></tr>'}</tbody>
       </table></div>
       <div class="catalog-note" style="margin-top:18px"><span>ⓘ</span><span>Оценка стоимости учитывает источник данных, лигу, возраст, OVR, потенциал и игровые атрибуты. У каждой цены указан источник: SofaScore, Transfermarkt или расчёт Soccer Master.</span></div>
@@ -1701,8 +1714,17 @@ function renderTransfers(payload) {
 function renderMarketTransfers(payload) {
   payload = payload || {};
   const items = payload.items || [];
-  const worldItems = payload.world_items || [];
+  const marketDate = String(payload.game_date || '');
+  if (marketDate && state.worldTransfersDate !== marketDate) {
+    state.worldTransfersDate = marketDate;
+    state.worldTransfersVisibleCount = 10;
+  }
+  const allWorldItems = (payload.world_items || []).slice().sort((a,b) =>
+    Number(b.overall || 0)-Number(a.overall || 0) || Number(b.transfer_fee || 0)-Number(a.transfer_fee || 0)
+  );
   const incoming = payload.incoming || [];
+  const visibleWorldCount = Math.max(10,Number(state.worldTransfersVisibleCount || 10));
+  const worldItems = allWorldItems.slice(0,visibleWorldCount);
   const offerCards = incoming.map(function(offer) {
     return '<article class="incoming-offer-card">' +
       '<div class="incoming-offer-club">' + crest(offer.buyer_name,offer.buyer_logo) +
@@ -1715,8 +1737,8 @@ function renderMarketTransfers(payload) {
   }).join('');
   const rowsFor = function(list, world) {
     return list.map(function(item) {
-      const fromLeague = world && item.from_league ? '<small class="transfer-league-label">' + esc(item.from_league) + '</small>' : '';
-      const toLeague = world && item.to_league ? '<small class="transfer-league-label">' + esc(item.to_league) + '</small>' : '';
+      const fromLeague = item.from_league ? '<small class="transfer-league-label">' + esc(item.from_league) + '</small>' : '';
+      const toLeague = item.to_league ? '<small class="transfer-league-label">' + esc(item.to_league) + '</small>' : '';
       const contractYear = item.contract_end ? String(item.contract_end).slice(0,4) : '';
       return '<tr class="market-player-row" data-market-player="' + esc(item.source_id) + '" tabindex="0" role="button" aria-label="Открыть профиль ' + esc(item.name) + '">' +
         '<td><div class="market-player-name-cell">' + flagIcon(item.nationality_flag || item.nationality,item.nationality) +
@@ -1728,22 +1750,59 @@ function renderMarketTransfers(payload) {
         '<td class="value">' + money(item.transfer_fee) + '</td><td>' + (contractYear ? 'До ' + esc(contractYear) : '—') + '</td><td>' + (item.transferred_at ? dateLabel(item.transferred_at) : '—') + '</td></tr>';
     }).join('');
   };
+  const windowKey = function(item) {
+    const date = String(item.proposed_on || item.transferred_at || '').slice(0,10);
+    if (!date) return 'unknown';
+    const year = Number(date.slice(0,4));
+    const month = Number(date.slice(5,7));
+    return month === 1 ? 'winter-' + year : 'summer-' + year;
+  };
+  const windowLabel = function(key) {
+    const parts = key.split('-');
+    if (parts.length !== 2) return 'Другой период';
+    return (parts[0] === 'winter' ? 'Зимнее ТО ' : 'Летнее ТО ') + parts[1];
+  };
+  const groupedWindows = new Map();
+  items.forEach(item => {
+    const key = windowKey(item);
+    if (!groupedWindows.has(key)) groupedWindows.set(key,[]);
+    groupedWindows.get(key).push(item);
+  });
+  const windowGroups = Array.from(groupedWindows.entries()).sort((a,b) => {
+    const da = a[1].reduce((min,item)=>String(item.proposed_on||item.transferred_at||'9999').slice(0,10)<min?String(item.proposed_on||item.transferred_at||'9999').slice(0,10):min,'9999-99-99');
+    const db = b[1].reduce((min,item)=>String(item.proposed_on||item.transferred_at||'9999').slice(0,10)<min?String(item.proposed_on||item.transferred_at||'9999').slice(0,10):min,'9999-99-99');
+    return db.localeCompare(da);
+  });
+  if (state.selectedCareerWindow && !windowGroups.some(group=>group[0]===state.selectedCareerWindow)) {
+    state.selectedCareerWindow = null;
+  }
+  if (!state.selectedCareerWindow && windowGroups.length) state.selectedCareerWindow = windowGroups[0][0];
+  const selectedWindowIndex = Math.max(0,windowGroups.findIndex(group=>group[0]===state.selectedCareerWindow));
+  const selectedWindow = windowGroups[selectedWindowIndex];
+  const careerItems = selectedWindow ? selectedWindow[1].slice().sort((a,b)=>
+    String(b.proposed_on || b.transferred_at || '').localeCompare(String(a.proposed_on || a.transferred_at || ''))
+  ) : [];
   const worldRows = rowsFor(worldItems,true);
-  const careerRows = rowsFor(items,false);
+  const careerRows = rowsFor(careerItems,false);
   const incomingSection = '<section class="panel incoming-offers-panel"><div class="panel-head"><h3>Предложения по игрокам твоего клуба</h3><span>' + incoming.length + ' АКТИВНЫХ</span></div>' +
     (offerCards || '<div class="market-awaiting compact"><b>Новых предложений нет</b><small>Когда другие клубы заинтересуются твоими футболистами, предложения появятся здесь.</small></div>') +
     '</section>';
-  const worldSection = '<section class="panel scouting-panel"><div class="panel-head"><h3>Мировые трансферы</h3><span>' + worldItems.length + ' СДЕЛОК</span></div>' +
-    (worldRows ? '<div class="table-wrap"><table class="market-table"><thead><tr><th>ИГРОК</th><th>ОВР</th><th>ОТКУДА</th><th>КУДА</th><th>ТИП</th><th>СУММА</th><th>КОНТРАКТ ДО</th><th>ДАТА</th></tr></thead><tbody>' + worldRows + '</tbody></table></div>' :
-      '<div class="market-awaiting"><span class="market-search-mark">⇄</span><b>Мировые сделки появятся в трансферное окно</b><small>Игра моделирует переходы между разными странами и лигами. Завершённые сделки будут показаны после прибытия игроков и следующего игрового дня.</small></div>') +
+  const worldSection = '<section class="panel scouting-panel"><div class="panel-head"><h3>Мировые трансферы за сегодня</h3><span>' + allWorldItems.length + ' СДЕЛОК</span></div>' +
+    (worldRows ? '<div class="table-wrap"><table class="market-table"><thead><tr><th>ИГРОК</th><th>ОВР</th><th>ОТКУДА</th><th>КУДА</th><th>ТИП</th><th>СУММА</th><th>КОНТРАКТ ДО</th><th>ДАТА</th></tr></thead><tbody>' + worldRows + '</tbody></table></div>' +
+      (allWorldItems.length > worldItems.length ? '<div class="market-filter-actions"><button type="button" class="btn-secondary" id="world-transfers-load-more">Посмотреть ещё 10</button></div>' : '') :
+      '<div class="market-awaiting"><span class="market-search-mark">⇄</span><b>Сегодня мировых трансферов пока нет</b><small>Список содержит только сделки текущей игровой даты и обновляется при продвижении календаря.</small></div>') +
     '</section>';
-  const careerSection = '<section class="panel scouting-panel"><div class="panel-head"><h3>Трансферы твоей карьеры</h3><span>' + items.length + ' СДЕЛОК</span></div>' +
-    (careerRows ? '<div class="table-wrap"><table class="market-table"><thead><tr><th>ИГРОК</th><th>ОВР</th><th>ОТКУДА</th><th>КУДА</th><th>ТИП</th><th>СУММА</th><th>КОНТРАКТ ДО</th><th>ДАТА</th></tr></thead><tbody>' + careerRows + '</tbody></table></div>' :
-      '<div class="market-awaiting compact"><b>Трансферов в текущей карьере пока нет</b></div>') +
+  const careerNavigation = windowGroups.length > 1
+    ? '<div class="career-window-nav"><button type="button" class="btn-quiet" id="career-window-prev" ' + (selectedWindowIndex >= windowGroups.length-1 ? 'disabled' : '') + '>←</button><b>' + esc(selectedWindow ? windowLabel(selectedWindow[0]) : '') + '</b><button type="button" class="btn-quiet" id="career-window-next" ' + (selectedWindowIndex <= 0 ? 'disabled' : '') + '>→</button></div>'
+    : '<div class="career-window-nav"><b>' + esc(selectedWindow ? windowLabel(selectedWindow[0]) : 'Трансферные окна') + '</b></div>';
+  const careerSection = '<section class="panel scouting-panel"><div class="panel-head"><h3>Мои трансферы</h3><span>' + items.length + ' СДЕЛОК</span></div>' +
+    (careerRows ? careerNavigation + '<div class="table-wrap"><table class="market-table"><thead><tr><th>ИГРОК</th><th>ОВР</th><th>ОТКУДА</th><th>КУДА</th><th>ТИП</th><th>СУММА</th><th>КОНТРАКТ ДО</th><th>ДАТА</th></tr></thead><tbody>' + careerRows + '</tbody></table></div>' :
+      '<div class="market-awaiting compact"><b>В выбранной карьере пока нет моих трансферов</b></div>') +
     '</section>';
-  return pageHead('ТРАНСФЕРНЫЙ ЦЕНТР','Трансферы','Мировой трансферный рынок и сделки в твоей карьере.') +
+  return pageHead('ТРАНСФЕРНЫЙ ЦЕНТР','Трансферы','Ежедневные мировые сделки и твои трансферы по каждому трансферному окну.') +
     incomingSection + worldSection + careerSection;
 }
+
 function renderWatchlist(players) {
   const items = players || [];
   const rows = items.map(function(player) {
@@ -1776,6 +1835,7 @@ function renderNews(items) {
 function renderMarketPlayerDetails(player) {
   const activeInjury = Number(player.injury_days_remaining || 0) > 0;
   const suspended = Number(player.suspension_matches || 0) > 0;
+  const dealUnavailable = player.market_deal_available === false;
   const clubs = (player.interested_clubs || []).map(function(club) {
     return '<div class="interested-club">' + crest(club.name,club.logo_url) + '<span><b>' + esc(club.name) + '</b><small>' + esc(club.status) + '</small></span></div>';
   }).join('');
@@ -1811,7 +1871,6 @@ function renderMarketPlayerDetails(player) {
     player.negotiation_stage === 'club' ? 'Предложить новую сумму' :
     player.permanent_move_blocked ? 'Только аренда · недавний переход' :
     player.is_free_agent ? 'Предложить контракт' : 'Начать переговоры';
-  const dealUnavailable = player.market_deal_available === false;
   const negotiationDisabled = dealUnavailable || player.negotiation_stage === 'pending_arrival' || player.negotiation_stage === 'completed';
   const modal = document.createElement('div');
   modal.id = 'market-player-modal';
@@ -2182,6 +2241,8 @@ function renderOffice(data) {
           <div class="office-metric"><small>ИГРОКИ</small><b>${squad.players || 0}</b></div>
           <div class="office-metric"><small>СРЕДНИЙ OVR</small><b>${squad.avg_overall || '—'}</b></div>
           <div class="office-metric"><small>СТОИМОСТЬ СОСТАВА</small><b>${money(squad.squad_value || 0)}</b></div>
+          <div class="office-metric"><small>ТРАНСФЕРНЫЙ БЮДЖЕТ</small><b>${money(save.budget || 0)}</b></div>
+          <div class="office-metric"><small>ЗАРПЛАТЫ / НЕДЕЛЯ</small><b>${money(squad.weekly_payroll || 0)}</b></div>
         </div>
       </section>
       <section class="panel">
@@ -2258,6 +2319,9 @@ async function renderCurrent() {
       }
       state.fixtures = rows;
       shell(renderFixtures(rows), 'Календарь');
+      document.querySelectorAll('[data-fixture-id]').forEach(button =>
+        button.addEventListener('click', () => showMatchDetails(button.dataset.fixtureId))
+      );
       setupCalendarInteractions();
     } else if (tab === 'table') {
       const rows = await loadTabData('tournaments', () => api('/api/tournaments'));
@@ -2307,6 +2371,25 @@ async function renderCurrent() {
       const payload=await api('/api/market/transfers');
       shell(renderMarketTransfers(payload),'Трансферы');
       bindMarketPlayerRows();
+      document.getElementById('world-transfers-load-more')?.addEventListener('click',function(){
+        state.worldTransfersVisibleCount = Math.max(10,Number(state.worldTransfersVisibleCount || 10)) + 10;
+        renderCurrent();
+      });
+      const careerWindowKeys = Array.from(new Set((payload.items || []).map(item => {
+        const date=String(item.proposed_on || item.transferred_at || '').slice(0,10);
+        return (date.slice(5,7)==='01'?'winter-':'summer-')+date.slice(0,4);
+      }))).sort((a,b)=>{
+        const dateFor=key=>key.startsWith('winter-')?key.slice(7)+'-01-01':key.slice(7)+'-06-01';
+        return dateFor(b).localeCompare(dateFor(a));
+      });
+      document.getElementById('career-window-prev')?.addEventListener('click',function(){
+        const current=careerWindowKeys.indexOf(state.selectedCareerWindow);
+        if(current>=0 && current<careerWindowKeys.length-1){state.selectedCareerWindow=careerWindowKeys[current+1];renderCurrent();}
+      });
+      document.getElementById('career-window-next')?.addEventListener('click',function(){
+        const current=careerWindowKeys.indexOf(state.selectedCareerWindow);
+        if(current>0){state.selectedCareerWindow=careerWindowKeys[current-1];renderCurrent();}
+      });
       document.querySelectorAll('[data-offer-decision]').forEach(button=>button.addEventListener('click',async event=>{
         event.preventDefault();
         const id=button.dataset.offerId, decision=button.dataset.offerDecision;

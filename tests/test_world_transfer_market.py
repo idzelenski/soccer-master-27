@@ -34,7 +34,7 @@ def test_world_ai_market_uses_all_catalog_clubs_and_generates_cross_league_moves
     assert "target_flow.incoming" in helper
     assert "stage IN ('completed','pending_arrival')" in helper
     assert "target.squad_count" in helper
-    assert "target_count = random.randint(1, 2)" in helper
+    assert "target_count = random.randint(10, 16) if window == \"summer\" else random.randint(4, 8)" in helper
     assert "AND abs(coalesce(target.team_strength,50)-%s)<=22" in helper
     assert "pending.stage='pending_arrival'" in helper
     assert "arrival_on<=%s" in helper
@@ -69,7 +69,7 @@ def test_transfers_screen_separates_world_history_from_current_career_history():
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert "const worldItems = payload.world_items || []" in js
     assert "Мировые трансферы" in js
-    assert "Трансферы твоей карьеры" in js
+    assert "Мои трансферы" in js
     assert "rowsFor(worldItems,true)" in js
     assert "item.from_league" in js
     assert "item.to_league" in js
@@ -134,11 +134,9 @@ def test_world_and_career_markets_are_idempotent_per_game_day_not_per_window():
     assert "def _claim_transfer_market_day(" in main
     assert '_claim_transfer_market_day(conn, game_state_id, game_date, "world")' in main
     assert '_claim_transfer_market_day(conn, game_state_id, game_date, "career")' in main
-    assert "target_count = random.randint(1, 2)" in main
+    assert "target_count = random.randint(10, 16) if window == \"summer\" else random.randint(4, 8)" in main
     assert "world_transfers_generated=%s" in main
     assert "career_transfers_generated=%s,offers_generated=%s" in main
-    assert "range(1, (target_date - current_date).days + 1)" in main
-    assert "range(1, (match_date - current_date).days + 1)" in main
 
 
 def test_ai_cannot_auto_sell_managed_club_players():
