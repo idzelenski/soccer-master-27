@@ -416,8 +416,8 @@ FLAG_SPECIAL_CODES = {
     "cta": "cf", "cur": "cw", "cuw": "cw", "gam": "gm", "grn": "gd",
     "mad": "mg", "mas": "my", "maw": "mw", "mtn": "mr", "ncl": "nc",
     "pur": "pr", "skn": "kn", "sud": "sd", "tan": "tz", "tri": "tt",
-    "vie": "vn", "cgo": "cg", "eqg": "gq", "spa": "es",
-    "gua": "gt", "phi": "ph", "phl": "ph", "rwa": "rw",
+    "vie": "vn", "cgo": "cg", "eqg": "gq", "geq": "gq", "spa": "es",
+    "gua": "gt", "phi": "ph", "phl": "ph", "ple": "ps", "lat": "lv", "rwa": "rw",
     "som": "so", "tjk": "tj", "tkm": "tm", "uzb": "uz",
 }
 
