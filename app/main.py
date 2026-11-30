@@ -2046,7 +2046,114 @@ def market_transfer_history(
         item = dict(row)
         item["nationality_flag"] = flag_for_nationality(item.get("nationality"))
         items.append(item)
-    return {"items": serialise(items), "total": len(items)}
+    incoming_rows = conn.execute(
+        """SELECT o.id AS offer_id,o.offer_amount,o.offered_at,o.expires_at,
+                  p.external_id AS source_id,p.name AS player_name,p.overall,p.position,
+                  buyer.id AS buyer_club_id,buyer.name AS buyer_name,buyer.logo_url AS buyer_logo
+           FROM transfer_offers o
+           JOIN players p ON p.id=o.player_id
+           JOIN clubs buyer ON buyer.id=o.buying_club_id
+           WHERE o.game_state_id=%s AND o.selling_club_id=%s
+             AND o.status='pending' AND (o.expires_at IS NULL OR o.expires_at>now())
+           ORDER BY o.offer_amount DESC,o.offered_at DESC LIMIT 20""",
+        (save["id"], save["managed_club_id"]),
+    ).fetchall()
+    incoming = [dict(row) for row in incoming_rows]
+    return {
+        "items": serialise(items),
+        "total": len(items),
+        "incoming": serialise(incoming),
+    }
+
+
+@app.post("/api/market/incoming-offers/{offer_id}")
+def respond_to_incoming_offer(
+    offer_id: str,
+    decision: str,
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    save = require_save(conn, str(manager["id"]))
+    decision = (decision or "").strip().casefold()
+    if decision not in {"accept", "reject"}:
+        raise HTTPException(status_code=422, detail="Решение должно быть accept или reject")
+    offer = conn.execute(
+        """SELECT o.*,p.name AS player_name,p.external_id,p.club_id,p.market_value,
+                  buyer.name AS buyer_name,buyer.budget AS buyer_budget
+           FROM transfer_offers o
+           JOIN players p ON p.id=o.player_id
+           JOIN clubs buyer ON buyer.id=o.buying_club_id
+           WHERE o.id=%s AND o.game_state_id=%s AND o.selling_club_id=%s
+           FOR UPDATE OF o""",
+        (offer_id, save["id"], save["managed_club_id"]),
+    ).fetchone()
+    if not offer or offer["status"] != "pending":
+        raise HTTPException(status_code=404, detail="Предложение больше не активно")
+    if decision == "reject":
+        conn.execute(
+            "UPDATE transfer_offers SET status='rejected' WHERE id=%s AND game_state_id=%s",
+            (offer_id, save["id"]),
+        )
+        return {"ok": True, "status": "rejected", "message": "Предложение отклонено."}
+
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    if _transfer_window_name(game_date) is None:
+        raise HTTPException(status_code=409, detail="Трансферное окно закрыто. Принять предложение можно только с 1 июня по 31 августа и с 1 по 31 января.")
+    if str(offer["club_id"]) != str(save["managed_club_id"]):
+        raise HTTPException(status_code=409, detail="Игрок больше не принадлежит твоему клубу")
+    squad_size = conn.execute(
+        """SELECT count(*) AS n FROM players
+           WHERE game_state_id=%s AND club_id=%s
+             AND coalesce(original_data->>'roster_excluded','false')<>'true'""",
+        (save["id"], save["managed_club_id"]),
+    ).fetchone()
+    if int(squad_size["n"] or 0) <= 16:
+        raise HTTPException(status_code=409, detail="Нельзя отпускать игрока: в составе должно остаться не менее 16 футболистов")
+    active = conn.execute(
+        """SELECT id FROM sm27_transfer_deals
+           WHERE game_state_id=%s AND player_source_id=%s
+             AND stage IN ('club','player','pending_arrival') LIMIT 1""",
+        (save["id"], offer["external_id"]),
+    ).fetchone()
+    if active:
+        raise HTTPException(status_code=409, detail="По этому футболисту уже идёт другой трансфер")
+    fee = int(offer["offer_amount"] or 0)
+    if int(offer["buyer_budget"] or 0) < fee:
+        raise HTTPException(status_code=409, detail="Покупатель больше не располагает нужным бюджетом")
+    arrival_on = game_date + timedelta(days=random.randint(2, 3))
+    conn.execute(
+        """INSERT INTO sm27_transfer_deals
+           (game_state_id,player_id,player_source_id,selling_club_id,buying_club_id,
+            deal_type,stage,transfer_fee,weekly_wage_offer,proposed_on,accepted_on,
+            arrival_on,visible_on,last_message,is_ai)
+           VALUES (%s,%s,%s,%s,%s,'permanent','pending_arrival',%s,0,%s,%s,%s,%s,%s,true)""",
+        (save["id"], offer["player_id"], offer["external_id"], save["managed_club_id"],
+         offer["buying_club_id"], fee, game_date, game_date, arrival_on, arrival_on + timedelta(days=1),
+         offer["player_name"] + " согласовал переход в " + offer["buyer_name"]),
+    )
+    conn.execute(
+        "UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+        (fee, offer["buying_club_id"], save["id"]),
+    )
+    conn.execute(
+        "UPDATE transfer_offers SET status='accepted' WHERE id=%s AND game_state_id=%s",
+        (offer_id, save["id"]),
+    )
+    conn.execute(
+        """INSERT INTO sm27_news_items
+           (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+           VALUES (%s,%s,'transfer',%s,%s,%s,%s)
+           ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+        (save["id"], "incoming-accepted:" + str(offer_id),
+         save.get("club_name", "Твой клуб") + " принял предложение " + offer["buyer_name"] + " по " + offer["player_name"],
+         "Клубы согласовали трансфер за €" + f"{fee:,}".replace(",", " ") +
+         ". Игрок прибудет в новый клуб через 2–3 игровых дня.",
+         game_date, offer["external_id"]),
+    )
+    return {
+        "ok": True, "status": "accepted", "arrival_on": arrival_on,
+        "message": "Предложение принято. Игрок покинет клуб через 2–3 игровых дня.",
+    }
 
 
 @app.get("/api/news")
