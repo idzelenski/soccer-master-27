@@ -146,7 +146,7 @@ def test_russia_and_russian_federation_collapse_to_one_english_option():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
     assert '"russia": "Russia"' in main
     assert '"russian federation": "Russia"' in main
-    assert '"ru": "Russia"' in main
+    assert '"ru":"Russia"' in main
     assert "canonical_nationality_name(raw)" in main
 
 

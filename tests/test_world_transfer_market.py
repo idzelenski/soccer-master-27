@@ -104,7 +104,7 @@ def test_russia_aliases_collapse_and_requested_league_emblems_have_square_assets
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     css = (ROOT / "app" / "static" / "app.css").read_text(encoding="utf-8")
     assert '"ru":"Russia"' in main
-    assert 'if flag in NATIONALITY_FLAG_NAMES' in main
+    assert 'canonical_flag_name = NATIONALITY_FLAG_NAMES.get(special_flag or "")' in main
     assert '"eliteserien" in title' in main
     assert "assets.football-logos.cc/logos/norway/700x700/eliteserien--no-text.5ff5cbeb.png" in main
     assert "dezigma.com/files/logos/rpl/icon.svg" in main
