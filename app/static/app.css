@@ -1606,3 +1606,25 @@ body {
   .market-filter-contracts > .market-clear-filter { margin-left:0; align-self:center; }
   .office-news-panel .news-card-heading h3 { font-size:12px; }
 }
+
+
+.incoming-offers-panel { margin-bottom:14px; }
+.incoming-offer-card {
+  display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center;
+  gap:16px; padding:13px 15px; border-top:1px solid rgba(177,205,237,.10);
+}
+.incoming-offer-club { display:flex; align-items:center; gap:10px; min-width:0; }
+.incoming-offer-club .crest { width:32px; height:32px; flex:0 0 32px; }
+.incoming-offer-club span { display:grid; gap:3px; min-width:0; }
+.incoming-offer-club b { color:#eaf4ff; font-size:11px; }
+.incoming-offer-club small { color:#849ab5; font-size:9px; }
+.incoming-offer-value { color:#8ee5bd; font-size:13px; white-space:nowrap; }
+.incoming-offer-actions { display:flex; gap:7px; }
+.incoming-offer-actions button { min-height:32px; padding:0 12px; font-size:9px; }
+.market-awaiting.compact { padding:18px 12px; }
+@media (max-width:650px) {
+  .incoming-offer-card { grid-template-columns:1fr auto; gap:8px; }
+  .incoming-offer-value { grid-column:2; grid-row:1; }
+  .incoming-offer-actions { grid-column:1 / -1; }
+  .incoming-offer-actions button { flex:1; }
+}
