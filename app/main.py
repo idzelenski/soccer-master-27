@@ -1678,8 +1678,8 @@ def declare_market_interest(
            ON CONFLICT (game_state_id,event_key) DO NOTHING""",
         (
             save["id"], "interest:" + source_id,
-            "Клуб проявил интерес к " + player["name"],
-            "В СМИ опубликовано сообщение об интересе клуба к футболисту. Переговоры и переход не подтверждены.",
+            (save.get("club_name") or "Твой клуб") + " проявил интерес к " + player["name"],
+            (save.get("club_name") or "Твой клуб") + " публично сообщил об интересе к футболисту. Переговоры и переход не подтверждены.",
             game_date, source_id,
         ),
     )
@@ -1689,27 +1689,240 @@ def declare_market_interest(
 @app.post("/api/market/players/{source_id}/negotiations")
 def start_market_negotiations(
     source_id: str,
+    body: dict,
     manager: dict = Depends(manager_dep),
     conn: Connection = Depends(db_dep),
 ) -> dict:
     save = require_save(conn, str(manager["id"]))
     _market_player_exists(conn, source_id)
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    action = str(body.get("action") or "club_offer")
+    player = conn.execute(
+        """SELECT p.id,p.name,p.club_id,p.overall,p.potential,p.market_value,p.weekly_wage,
+                  p.contract_end,p.release_clause,p.last_transfer_date,p.loan_until,
+                  seller.name AS seller_name,seller.reputation AS seller_reputation,
+                  buyer.id AS buyer_id,buyer.name AS buyer_name,
+                  buyer.reputation AS buyer_reputation,buyer.budget
+           FROM players p
+           LEFT JOIN clubs seller ON seller.id=p.club_id AND seller.game_state_id=p.game_state_id
+           JOIN clubs buyer ON buyer.id=%s AND buyer.game_state_id=p.game_state_id
+           WHERE p.game_state_id=%s AND p.external_id=%s
+           LIMIT 1""",
+        (save["managed_club_id"], save["id"], source_id),
+    ).fetchone()
+    if not player:
+        raise HTTPException(
+            status_code=409,
+            detail="Игрок не входит в составы клубов текущей карьеры. Переговоры доступны с футболистами игрового мира.",
+        )
+    if str(player["club_id"]) == str(save["managed_club_id"]):
+        raise HTTPException(status_code=409, detail="Игрок уже выступает за твой клуб")
+    window_open = (game_date.month in (6, 7, 8)) or game_date.month == 1
+    if not window_open:
+        raise HTTPException(status_code=409, detail="Трансферное окно закрыто. Переговоры доступны с 1 июня по 31 августа и с 1 по 31 января.")
+    if player["loan_until"] and player["loan_until"] > game_date:
+        raise HTTPException(status_code=409, detail="Игрок находится в аренде и пока недоступен для перехода")
+    current_deal = conn.execute(
+        """SELECT * FROM sm27_transfer_deals
+           WHERE game_state_id=%s AND player_source_id=%s
+             AND stage IN ('club','player','pending_arrival')
+           ORDER BY created_at DESC LIMIT 1 FOR UPDATE""",
+        (save["id"], source_id),
+    ).fetchone()
+
+    if action == "player_offer":
+        if not current_deal or current_deal["stage"] != "player":
+            raise HTTPException(status_code=409, detail="Сначала добейся согласия клуба на переход")
+        weekly_wage = max(0, int(body.get("weekly_wage_offer") or 0))
+        years = max(1, min(5, int(body.get("contract_years") or 3)))
+        expected_wage = max(500, int(player["weekly_wage"] or 500) * (
+            1.08 + max(0, int(player["seller_reputation"] or 50) - int(player["buyer_reputation"] or 50)) / 250
+        ))
+        wage_ratio = weekly_wage / expected_wage
+        accepted = wage_ratio >= 1.0 or (wage_ratio >= 0.88 and random.random() < 0.65)
+        if not accepted:
+            counter = int(expected_wage * 1.05)
+            conn.execute(
+                """UPDATE sm27_transfer_deals SET last_message=%s,updated_at=now()
+                   WHERE id=%s""",
+                ("Игрок просит €" + f"{counter:,}".replace(",", " ") + " в неделю", current_deal["id"]),
+            )
+            return {
+                "ok": True, "stage": "player", "counter_wage": counter,
+                "message": "Игрок не принял зарплату и выдвинул встречное требование: €" +
+                           f"{counter:,}".replace(",", " ") + " в неделю.",
+            }
+        fee = int(current_deal["transfer_fee"] or 0)
+        total_cost = fee + int(current_deal["signing_bonus"] or 0)
+        if int(player["buyer_budget"] or 0) < total_cost:
+            raise HTTPException(status_code=409, detail="Недостаточно средств для суммы трансфера и подписного бонуса")
+        arrival_on = game_date + timedelta(days=random.randint(2, 3))
+        conn.execute(
+            """UPDATE sm27_transfer_deals
+               SET stage='pending_arrival',weekly_wage_offer=%s,contract_years=%s,
+                   accepted_on=%s,arrival_on=%s,visible_on=%s,last_message=%s,updated_at=now()
+               WHERE id=%s""",
+            (weekly_wage, years, game_date, arrival_on, arrival_on + timedelta(days=1),
+             "Личный контракт согласован. Прибытие ожидается " + arrival_on.isoformat(),
+             current_deal["id"]),
+        )
+        conn.execute(
+            "UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+            (total_cost, player["buyer_id"], save["id"]),
+        )
+        conn.execute(
+            """UPDATE sm27_market_actions SET negotiation_stage='completed',
+                   negotiation_status='pending_arrival',updated_at=now()
+               WHERE game_state_id=%s AND player_source_id=%s""",
+            (save["id"], source_id),
+        )
+        return {
+            "ok": True, "stage": "pending_arrival", "arrival_on": arrival_on,
+            "message": "Игрок согласовал контракт. Прибытие в клуб через 2–3 игровых дня.",
+        }
+
+    if action != "club_offer":
+        raise HTTPException(status_code=422, detail="Неизвестный этап переговоров")
+    last_transfer = player["last_transfer_date"]
+    if last_transfer and (game_date - last_transfer).days < 180:
+        raise HTTPException(status_code=409, detail="Игрок только недавно перешёл в новый клуб. Сейчас возможна только аренда.")
+    if current_deal and current_deal["stage"] == "pending_arrival":
+        raise HTTPException(status_code=409, detail="Игрок уже согласовал переход и скоро прибудет")
+    release_clause = int(player["release_clause"] or 0)
+    pay_release_clause = bool(body.get("pay_release_clause")) and release_clause > 0
+    free_agent = player["club_id"] is None or player["contract_end"] is None or player["contract_end"] < game_date
+    amount = release_clause if pay_release_clause else max(0, int(body.get("offer_amount") or 0))
+    bonus = max(0, int(body.get("signing_bonus") or 0))
+    installments = max(1, min(6, int(body.get("installments") or 1)))
+    market_value = max(1, int(player["market_value"] or 1))
+    if free_agent and not pay_release_clause:
+        amount = 0
+    if amount <= 0 and not free_agent:
+        raise HTTPException(status_code=422, detail="Укажи сумму предложения")
+    if free_agent or pay_release_clause:
+        accepted_by_club = True
+        counter_amount = amount
+    else:
+        minimum_acceptable = market_value * (
+            0.72 + max(0, int(player["seller_reputation"] or 50) - int(player["buyer_reputation"] or 50)) / 400
+        )
+        ratio = amount / market_value
+        accepted_by_club = ratio >= minimum_acceptable / market_value or (
+            ratio >= 0.88 and random.random() < 0.65
+        )
+        if ratio < 0.78:
+            accepted_by_club = False
+        counter_amount = max(amount, int(max(minimum_acceptable, market_value * 0.98)))
+    next_stage = "player" if accepted_by_club else "club"
+    message = (
+        "Клуб согласился. Теперь согласуй зарплату и срок личного контракта."
+        if accepted_by_club else
+        "Клуб не принял предложение и требует €" + f"{counter_amount:,}".replace(",", " ")
+    )
+    if current_deal:
+        conn.execute(
+            """UPDATE sm27_transfer_deals SET transfer_fee=%s,signing_bonus=%s,
+                   installments=%s,stage=%s,last_message=%s,updated_at=now()
+               WHERE id=%s""",
+            (amount, bonus, installments, next_stage, message, current_deal["id"]),
+        )
+    else:
+        conn.execute(
+            """INSERT INTO sm27_transfer_deals
+                   (game_state_id,player_id,player_source_id,selling_club_id,buying_club_id,
+                    deal_type,stage,transfer_fee,signing_bonus,installments,proposed_on,last_message)
+               VALUES (%s,%s,%s,%s,%s,'permanent',%s,%s,%s,%s,%s,%s)""",
+            (save["id"], player["id"], source_id, player["club_id"], player["buyer_id"],
+             next_stage, amount, bonus, installments, game_date, message),
+        )
     conn.execute(
         """INSERT INTO sm27_market_actions
                (game_state_id,player_source_id,negotiation_stage,negotiation_status)
-           VALUES (%s,%s,'club','contact_requested')
-           ON CONFLICT (game_state_id,player_source_id)
-           DO UPDATE SET negotiation_stage=CASE
-                             WHEN sm27_market_actions.negotiation_stage='none' THEN 'club'
-                             ELSE sm27_market_actions.negotiation_stage END,
-                         negotiation_status=CASE
-                             WHEN sm27_market_actions.negotiation_stage='none' THEN 'contact_requested'
-                             ELSE sm27_market_actions.negotiation_status END,
-                         updated_at=now()""",
-        (save["id"], source_id),
+           VALUES (%s,%s,%s,%s)
+           ON CONFLICT (game_state_id,player_source_id) DO UPDATE SET
+               negotiation_stage=EXCLUDED.negotiation_stage,
+               negotiation_status=EXCLUDED.negotiation_status,updated_at=now()""",
+        (save["id"], source_id, next_stage, "club_accepted" if accepted_by_club else "counter_offer"),
     )
-    return {"ok": True, "stage": "club", "status": "contact_requested",
-            "message": "Контакт с клубом зафиксирован. Полные переговоры будут добавлены следующим этапом."}
+    return {
+        "ok": True, "stage": next_stage, "club_accepted": accepted_by_club,
+        "counter_offer": counter_amount, "release_clause": release_clause or None,
+        "message": message,
+    }
+
+
+@app.post("/api/market/players/{source_id}/loan")
+def offer_market_player_loan(
+    source_id: str,
+    body: dict,
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    save = require_save(conn, str(manager["id"]))
+    _market_player_exists(conn, source_id)
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    if not ((game_date.month in (6, 7, 8)) or game_date.month == 1):
+        raise HTTPException(status_code=409, detail="Аренда доступна только в трансферные окна: июнь–август и январь.")
+    player = conn.execute(
+        """SELECT p.id,p.name,p.club_id,p.market_value,p.weekly_wage,p.overall,p.last_transfer_date,
+                  p.loan_until,seller.name AS seller_name,
+                  (SELECT count(*) FROM players squad WHERE squad.game_state_id=p.game_state_id
+                     AND squad.club_id=p.club_id
+                     AND coalesce(squad.original_data->>'roster_excluded','false')<>'true') AS seller_squad_size,
+                  buyer.id AS buyer_id,buyer.name AS buyer_name,buyer.budget,
+                  (SELECT count(*) FROM players squad WHERE squad.game_state_id=buyer.game_state_id
+                     AND squad.club_id=buyer.id
+                     AND coalesce(squad.original_data->>'roster_excluded','false')<>'true') AS buyer_squad_size
+           FROM players p
+           LEFT JOIN clubs seller ON seller.id=p.club_id AND seller.game_state_id=p.game_state_id
+           JOIN clubs buyer ON buyer.id=%s
+           WHERE p.game_state_id=%s AND p.external_id=%s AND p.club_id IS DISTINCT FROM buyer.id
+           LIMIT 1""",
+        (save["managed_club_id"], save["id"], source_id),
+    ).fetchone()
+    if not player:
+        raise HTTPException(status_code=409, detail="Игрок не входит в составы клубов текущей карьеры")
+    if player["loan_until"] and player["loan_until"] > game_date:
+        raise HTTPException(status_code=409, detail="Игрок уже находится в аренде")
+    if player["seller_squad_size"] is not None and int(player["seller_squad_size"]) <= 16:
+        raise HTTPException(status_code=409, detail="Клуб не может отпустить игрока: в составе должно остаться не менее 16 футболистов")
+    if int(player["buyer_squad_size"] or 0) >= 32:
+        raise HTTPException(status_code=409, detail="В составе твоего клуба уже 32 игрока")
+    active = conn.execute(
+        """SELECT id FROM sm27_transfer_deals WHERE game_state_id=%s AND player_source_id=%s
+           AND stage IN ('club','player','pending_arrival') LIMIT 1""",
+        (save["id"], source_id),
+    ).fetchone()
+    if active:
+        raise HTTPException(status_code=409, detail="По этому игроку уже идут переговоры")
+    months = max(1, min(24, int(body.get("loan_months") or 12)))
+    wage_offer = max(0, int(body.get("weekly_wage_offer") or player["weekly_wage"] or 0))
+    fee = max(0, int(body.get("loan_fee") or 0))
+    if int(player["budget"] or 0) < fee:
+        raise HTTPException(status_code=409, detail="Недостаточно средств для аренды")
+    club_accepts = random.random() < 0.72
+    player_accepts = wage_offer >= int(player["weekly_wage"] or 0) * 0.8
+    if not club_accepts or not player_accepts:
+        raise HTTPException(status_code=409, detail="Арендодатель или игрок отклонил условия аренды. Попробуй изменить срок, сумму и зарплату.")
+    arrival_on = game_date + timedelta(days=random.randint(2, 3))
+    conn.execute(
+        """INSERT INTO sm27_transfer_deals
+           (game_state_id,player_id,player_source_id,selling_club_id,buying_club_id,
+            deal_type,stage,transfer_fee,weekly_wage_offer,loan_months,proposed_on,
+            accepted_on,arrival_on,visible_on,last_message)
+           VALUES (%s,%s,%s,%s,%s,'loan','pending_arrival',%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (save["id"], player["id"], source_id, player["club_id"], player["buyer_id"],
+         fee, wage_offer, months, game_date, game_date, arrival_on, arrival_on + timedelta(days=1),
+         f"Аренда согласована на {months} мес. Прибытие {arrival_on.isoformat()}"),
+    )
+    conn.execute(
+        "UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+        (fee, player["buyer_id"], save["id"]),
+    )
+    return {
+        "ok": True, "stage": "pending_arrival", "arrival_on": arrival_on,
+        "message": f"Аренда согласована на {months} мес. Игрок прибудет через 2–3 игровых дня.",
+    }
 
 
 @app.get("/api/market/watchlist")
@@ -1755,21 +1968,20 @@ def market_transfer_history(
     conn: Connection = Depends(db_dep),
 ) -> dict:
     save = require_save(conn, str(manager["id"]))
-    # Only genuinely completed deals belong in the transfer history. Current
-    # transfer_offers statuses do not yet include "completed".
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     rows = conn.execute(
-        """SELECT p.external_id AS source_id,p.name,p.nationality,p.overall,p.contract_end,
-                  o.offer_amount AS transfer_fee,
+        """SELECT d.player_source_id AS source_id,p.name,p.nationality,p.overall,p.contract_end,
+                  d.transfer_fee,d.deal_type,d.loan_months,d.arrival_on AS transferred_at,
                   seller.name AS from_club,seller.logo_url AS from_logo,
-                  buyer.name AS to_club,buyer.logo_url AS to_logo,
-                  o.offered_at AS transferred_at
-           FROM transfer_offers o
-           JOIN players p ON p.id=o.player_id
-           LEFT JOIN clubs seller ON seller.id=o.selling_club_id
-           LEFT JOIN clubs buyer ON buyer.id=o.buying_club_id
-           WHERE o.game_state_id=%s AND o.status='completed'
-           ORDER BY o.offered_at DESC,o.offer_amount DESC LIMIT 50""",
-        (save["id"],),
+                  buyer.name AS to_club,buyer.logo_url AS to_logo
+           FROM sm27_transfer_deals d
+           JOIN players p ON p.id=d.player_id
+           LEFT JOIN clubs seller ON seller.id=d.selling_club_id
+           LEFT JOIN clubs buyer ON buyer.id=d.buying_club_id
+           WHERE d.game_state_id=%s AND d.stage='completed'
+             AND d.visible_on<=%s
+           ORDER BY d.arrival_on DESC,d.transfer_fee DESC LIMIT 50""",
+        (save["id"], game_date),
     ).fetchall()
     items = []
     for row in rows:
