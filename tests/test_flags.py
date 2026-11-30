@@ -23,6 +23,8 @@ def test_localized_and_source_generated_nationalities_resolve():
         "Nigéria": "ng",
         "République centrafricaine": "cf",
         "RD Congo": "cd",
+        "Russian Federation": "ru",
+        "Vlag van Brazilië": "br",
     }
     for nationality, code in expected.items():
         assert flag_for_nationality(nationality) == code
@@ -33,3 +35,7 @@ def test_turkish_catalog_nationalities_resolve_to_rectangular_flag_codes():
     assert flag_for_nationality("Belçika") == "be"
     assert flag_for_nationality("İtalya") == "it"
     assert flag_for_nationality("Türkiye") == "tr"
+
+
+def test_palestine_iso_alpha2_flag_resolves():
+    assert flag_for_nationality("PS") == "ps"

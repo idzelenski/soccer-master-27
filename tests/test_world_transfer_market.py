@@ -62,12 +62,14 @@ def test_global_market_runs_during_career_simulation_and_is_returned_by_api():
     starter = main.split('@app.post("/api/market/world-transfers/process")', 1)[1].split(
         '@app.get("/api/market/transfers")', 1
     )[0]
-    assert 'process_world_transfer_market(conn, str(save["id"]), game_date)' in starter
+    assert 'process_career_transfer_market(' in starter
+    assert 'str(save["managed_club_id"])' in starter
 
 
 def test_transfers_screen_separates_world_history_from_current_career_history():
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
-    assert "const worldItems = payload.world_items || []" in js
+    assert "const allWorldItems = (payload.world_items || []).slice().sort" in js
+    assert "const worldItems = allWorldItems.slice(0,visibleWorldCount)" in js
     assert "Мировые трансферы" in js
     assert "Мои трансферы" in js
     assert "rowsFor(worldItems,true)" in js
@@ -101,7 +103,7 @@ def test_russia_aliases_collapse_and_requested_league_emblems_have_square_assets
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     css = (ROOT / "app" / "static" / "app.css").read_text(encoding="utf-8")
-    assert '"ru": "Russia"' in main
+    assert '"ru":"Russia"' in main
     assert 'if flag in NATIONALITY_FLAG_NAMES' in main
     assert '"eliteserien" in title' in main
     assert "assets.football-logos.cc/logos/norway/700x700/eliteserien--no-text.5ff5cbeb.png" in main
@@ -160,7 +162,7 @@ def test_incoming_offer_expiry_uses_seven_to_fourteen_game_days():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
     migration = (ROOT / "sql" / "021_daily_transfer_market.sql").read_text(encoding="utf-8")
     assert "expires_on DATE" in migration
-    assert "random.randint(7, 14)" in main
+    assert "random.randint(7,14)" in main
     assert "expires_on<%s" in main
     assert "o.expires_on>=%s" in main
     assert "expires_at,expires_on,terms" in main

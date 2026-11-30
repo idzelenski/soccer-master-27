@@ -17,7 +17,7 @@ def test_daily_world_market_and_personal_transfer_windows_are_distinct():
     assert "state.worldTransfersVisibleCount = 10" in js
     assert "Посмотреть ещё 10" in js
     assert 'id="world-transfers-load-more"' in js
-    assert "items.length > worldItems.length" in js
+    assert "allWorldItems.length > worldItems.length" in js
     assert "Мои трансферы" in js
     assert "career-window-prev" in js and "career-window-next" in js
 
@@ -29,7 +29,8 @@ def test_ai_transfer_decisions_consider_development_position_need_and_rivalries(
     )[0]
     assert "HISTORIC_RIVALRY_GROUPS" in main
     assert "def clubs_are_historic_rivals(" in main
-    assert 'if random.random() >= 0.01' in career
+    assert 'clubs_are_historic_rivals(managed["seller_name"],target["club_name"])' in career
+    assert 'random.random()>=0.01' in career
     assert "p.potential,p.age" in career
     assert "position_depth" in career
     assert "target.league_code<>%s" in career
@@ -64,7 +65,7 @@ def test_reset_uses_base_condition_values_and_office_shows_club_finances():
         "player_inserts: list[tuple]", 1
     )[0]
     assert "50,70,85" in insert
-    assert '"weekly_payroll"' in main
+    assert "AS weekly_payroll" in main
     assert "c.budget" in main.split("def require_save(", 1)[1].split(
         "def display_club_name(", 1
     )[0]
@@ -98,7 +99,8 @@ def test_fixture_details_liverpool_and_premier_league_marks_and_favicon_are_wire
     assert "showMatchDetails(button.dataset.fixtureId)" in fixtures
     assert "LIVERPOOL_BIRD_LOGO" in js
     assert "liverpool" in js and "crestLogoOverride" in js
-    assert "458-4588326_premier-league" in main
+    assert 'return "/static/premier-league-lion.svg"' in main
+    assert "LIVERPOOL_BIRD_LOGO = '/static/liverpool-liverbird.svg'" in js
     assert "/static/favicon.svg" in html
     assert (ROOT / "app" / "static" / "favicon.svg").exists()
 

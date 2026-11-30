@@ -77,13 +77,13 @@ def test_squad_endpoint_binds_date_and_season_parameters_in_sql_order():
     assert '(save["game_date"], save["season"], save["id"], save["managed_club_id"])' in route
 
 
-def test_match_development_runs_for_each_fixture_before_next_fixture():
+def test_match_development_is_batched_once_after_the_round():
     from pathlib import Path
 
     source = Path("app/main.py").read_text(encoding="utf-8")
     simulation = source.split("def simulate_matchday(", 1)[1].split(
         '@app.post("/api/game/advance")', 1
     )[0]
-    assert "update_players_after_matchday(" in simulation
-    assert '[uuid.UUID(str(fixture["id"]))]' in simulation
-    assert "if completed:" not in simulation
+    assert simulation.count("update_players_after_matchday(") == 1
+    assert '[uuid.UUID(result["fixture_id"]) for result in completed]' in simulation
+    assert "if completed:" in simulation

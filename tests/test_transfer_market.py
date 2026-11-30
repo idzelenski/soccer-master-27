@@ -16,7 +16,7 @@ def test_press_feed_is_on_overview_not_a_separate_tab():
     assert "if (tab === 'news')" not in js
     assert "SM27 DAILY" not in js
     html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-    assert html.count("sm27-world-transfer-realism-20261130") == 2
+    assert html.count("sm27-market-speed-logos-20261130-v2") == 2
     assert "sm27-scouting-media-20261129" not in html
 
 
@@ -27,9 +27,9 @@ def test_scouting_uses_generic_placeholders_and_normalized_english_nationalities
     assert 'placeholder="..."' in market
     assert "Jude Bellingham" not in market
     assert "def canonical_nationality_name" in main
-    assert '"bielorussie": "Belarus"' in main
-    assert '"afrique du sud": "South Africa"' in main
-    assert '"vlag van brazilië": "Brazil"' in main
+    assert '"bielorussie":"Belarus"' in main
+    assert '"afrique du sud":"South Africa"' in main
+    assert '"brazilie": "Brazil"' in main
     assert '"ban": "bd"' in main
     assert '"geq": "gq"' in main
     assert '"ple": "ps"' in main
@@ -73,12 +73,13 @@ def test_transfer_windows_ai_volume_squad_floor_and_realism_checks():
     assert "def _transfer_window_name(game_date: date)" in main
     assert "if game_date.month in (6, 7, 8)" in main
     assert "return \"winter\"" in main
-    assert "random.randint(1, 3) if window == \"summer\" else random.randint(1, 2)" in main
+    assert "target_count = random.randint(1, 2)" in main
     assert "if int(candidate[\"squad_size\"] or 0) <= 16" in main
     assert "HAVING count(p.id)<32" in main
     assert "abs(c.reputation-%s)<=28" in main
-    assert "injured.injury_until>=%s+interval '45 days'" in main
+    assert "position_depth" in main
     assert "count(p.id) FILTER (WHERE p.position=%s)" in main
+    assert 'random.shuffle(managed_players)' in main
 
 
 def test_club_player_negotiations_release_clause_refusals_and_installments():
@@ -182,7 +183,7 @@ def test_scouting_player_profile_has_explicit_mobile_button():
     assert "row.tagName !== 'BUTTON'" in js
     assert "touch-action:manipulation" in css
     assert "market-player-open:focus-visible" in css
-    assert html.count("sm27-world-transfer-realism-20261130") == 2
+    assert html.count("sm27-market-speed-logos-20261130-v2") == 2
 
 
 def test_curated_league_marks_use_centered_rpl_bear_and_ligue1_monogram():
