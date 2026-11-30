@@ -481,7 +481,8 @@ NATIONALITY_ENGLISH_OVERRIDES = {
     "moldavie": "Moldova", "monténégro": "Montenegro",
     "pays-bas": "Netherlands", "république tchèque": "Czechia",
     "republique tcheque": "Czechia", "royaume-uni": "United Kingdom",
-    "russie": "Russia", "serbie": "Serbia", "slovaquie": "Slovakia",
+    "russie": "Russia", "russia": "Russia", "russian federation": "Russia",
+    "serbie": "Serbia", "slovaquie": "Slovakia",
     "slovénie": "Slovenia", "suisse": "Switzerland", "turquie": "Türkiye",
     "ucrania": "Ukraine", "ukraine": "Ukraine",
     "états-unis": "United States", "etats-unis": "United States",
@@ -710,7 +711,7 @@ def tournament_logo_url(name: str | None, country: str | None = None) -> str | N
     title = (name or "").casefold()
     nation = (country or "").casefold()
     if "russian premier" in title or "российская премьер" in title or "рпл" in title:
-        return "https://pub-3bd35431294c47068cbf31a95d572166.r2.dev/logos/russian-premier-league/russian-premier-league-logo-footylogos.png"
+        return "https://dezigma.com/files/logos/rpl/icon.svg"
     if "premier league" in title and ("royaume" in nation or "kingdom" in nation or "england" in nation):
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Premier%20League.svg"
     if "champions league" in title:
@@ -726,11 +727,11 @@ def tournament_logo_url(name: str | None, country: str | None = None) -> str | N
     if "serie a" in title:
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Serie%20A%20logo%202022.svg"
     if "ligue 1" in title:
-        return "https://worldsapps.com/img/apps/1557642991/icon-download-ligue-1-app-officielle.jpg"
+        return "https://dl.memuplay.com/new_market/img/com.lfp.myligue.icon.2024-12-29-19-18-49.png"
     if "eredivisie" in title:
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Eredivisie%20nieuw%20logo%202017-.svg"
     if "eliteserien" in title:
-        return "https://assets.football-logos.cc/logos/norway/700x700/eliteserien--no-text.5ff5cbeb.png"
+        return "https://assets.footylogos.com/logos/eliteserien-norway/eliteserien-norway-logo-footylogos.svg"
     if "belgian pro league" in title or ("pro league" in title and "belgium" in nation):
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Belgian%20Pro%20League%20logo%20(2020,%20boxed).svg"
     if "süper lig" in title or "super lig" in title:
@@ -4257,7 +4258,13 @@ def process_world_transfer_market(
                )
                SELECT w.source_id,w.name,w.position,
                       coalesce(b.baseline_overall,b.fc27_overall,60)::int AS overall,
-                      coalesce(w.market_value_eur,b.baseline_market_value,0)::bigint AS market_value,
+                      coalesce(
+                          nullif(w.market_value_eur,0),
+                          nullif(b.baseline_market_value,0),
+                          greatest(coalesce(b.baseline_overall,b.fc27_overall,60)::bigint-45,1)
+                            * greatest(coalesce(b.baseline_overall,b.fc27_overall,60)::bigint-45,1)
+                            * 50000
+                      )::bigint AS market_value,
                       seller.source_id AS seller_source_id,
                       seller.club_name AS seller_name,seller.league_name AS seller_league,
                       seller.league_code AS seller_league_code,
@@ -4279,7 +4286,12 @@ def process_world_transfer_market(
                LEFT JOIN club_transfer_flow seller_flow ON seller_flow.club_source_id=seller.source_id
                WHERE seller.has_squad IS TRUE
                  AND (coalesce(seller.squad_count,0)+coalesce(seller_flow.incoming,0)-coalesce(seller_flow.outgoing,0))>16
-                 AND coalesce(w.market_value_eur,b.baseline_market_value,0)>100000
+                 AND coalesce(
+                       nullif(w.market_value_eur,0),nullif(b.baseline_market_value,0),
+                       greatest(coalesce(b.baseline_overall,b.fc27_overall,60)::bigint-45,1)
+                         * greatest(coalesce(b.baseline_overall,b.fc27_overall,60)::bigint-45,1)
+                         * 50000
+                     )>100000
                  AND coalesce(b.baseline_overall,b.fc27_overall,60) BETWEEN 55 AND 92
                  AND (lp.last_permanent_on IS NULL OR lp.last_permanent_on<=%s-interval '6 months')
                  AND (lm.player_source_id IS NULL OR lm.deal_type<>'loan'
