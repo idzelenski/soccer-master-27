@@ -1,0 +1,99 @@
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_world_transfer_schema_is_career_scoped_and_idempotent():
+    migration = (ROOT / "sql" / "020_world_transfer_market.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS sm27_world_transfer_window_runs" in migration
+    assert "CREATE TABLE IF NOT EXISTS sm27_world_transfer_deals" in migration
+    assert "game_state_id UUID NOT NULL REFERENCES game_states(id)" in migration
+    assert "player_source_id TEXT NOT NULL" in migration
+    assert "from_club_source_id TEXT NOT NULL REFERENCES sm27_club_pool(source_id)" in migration
+    assert "to_club_source_id TEXT NOT NULL REFERENCES sm27_club_pool(source_id)" in migration
+    assert "arrival_on DATE NOT NULL" in migration
+    assert "visible_on DATE NOT NULL" in migration
+    assert "sm27_world_transfer_one_pending_player_idx" in migration
+
+
+def test_world_ai_market_uses_all_catalog_clubs_and_generates_cross_league_moves():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    helper = main.split("def process_world_transfer_market", 1)[1].split(
+        "def _transfer_window_name", 1
+    )[0]
+    assert "FROM world_player_catalog w" in helper
+    assert "JOIN sm27_player_baseline_catalog b" in helper
+    assert "JOIN sm27_club_pool seller" in helper
+    assert "FROM sm27_club_pool target" in helper
+    assert "target.league_code<>%s" in helper
+    assert "seller.has_squad IS TRUE" in helper
+    assert "seller_squad_size" in helper
+    assert "target.squad_count" in helper
+    assert "random.randint(6, 10) if window == \"summer\"" in helper
+    assert "random.randint(2, 4)" in helper
+    assert "AND abs(coalesce(target.team_strength,50)-%s)<=22" in helper
+    assert "pending.stage='pending_arrival'" in helper
+    assert "arrival_on<=%s" in helper
+    assert "visible_on=arrival_on+1" in helper
+
+
+def test_global_market_runs_during_career_simulation_and_is_returned_by_api():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    career = main.split("def process_career_transfer_market", 1)[1].split(
+        "def simulate_matchday", 1
+    )[0]
+    history = main.split('@app.get("/api/market/transfers")', 1)[1].split(
+        '@app.post("/api/market/incoming-offers/{offer_id}")', 1
+    )[0]
+    assert "process_world_transfer_market(conn, game_state_id, game_date)" in career
+    assert "FROM sm27_world_transfer_deals d" in history
+    assert "JOIN world_player_catalog w ON w.source_id=d.player_source_id" in history
+    assert "JOIN sm27_club_pool seller ON seller.source_id=d.from_club_source_id" in history
+    assert "JOIN sm27_club_pool buyer ON buyer.source_id=d.to_club_source_id" in history
+    assert '"world_items": serialise(world_items)' in history
+    assert '"world_total": len(world_items)' in history
+
+
+def test_transfers_screen_separates_world_history_from_current_career_history():
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "const worldItems = payload.world_items || []" in js
+    assert "Мировые трансферы" in js
+    assert "Трансферы твоей карьеры" in js
+    assert "rowsFor(worldItems,true)" in js
+    assert "item.from_league" in js
+    assert "item.to_league" in js
+
+
+def test_scouting_player_rows_open_on_touch_and_keyboard():
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    css = (ROOT / "app" / "static" / "app.css").read_text(encoding="utf-8")
+    scouting = js.split("function renderTransfers(payload)", 1)[1].split(
+        "function renderMarketTransfers", 1
+    )[0]
+    assert "data-market-player=" in scouting
+    assert 'tabindex="0" role="button"' in scouting
+    assert "function bindMarketPlayerRows()" in js
+    assert "row.addEventListener('click', openProfile)" in js
+    assert "row.addEventListener('keydown', openProfile)" in js
+    assert "bindMarketPlayerRows();" in js
+    assert "touch-action:manipulation" in css
+    assert "aria-label=\"Открыть профиль " in scouting
+
+
+def test_russia_aliases_collapse_and_requested_league_emblems_have_square_assets():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    css = (ROOT / "app" / "static" / "app.css").read_text(encoding="utf-8")
+    assert '"ru": "Russia"' in main
+    assert 'if flag in NATIONALITY_FLAG_NAMES' in main
+    assert '"eliteserien" in title' in main
+    assert "eliteserien--no-text.5ff5cbeb.png" in main
+    assert "russian-premier-league-logo-footylogos.png" in main
+    assert "icon-download-ligue-1-app-officielle.jpg" in main
+    assert "tournament-mark--rpl" in js
+    assert "tournament-mark--eliteserien" in js
+    assert "tournament-mark--ligue1" in js
+    assert ".tournament-mark--rpl img" in css
+    assert ".tournament-mark--eliteserien img" in css
+    assert ".tournament-mark--ligue1 img" in css
