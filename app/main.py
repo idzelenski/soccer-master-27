@@ -561,7 +561,7 @@ NATIONALITY_FLAG_NAMES = {
     "gb-nir": "Northern Ireland", "xk": "Kosovo", "kr": "South Korea",
     "kp": "North Korea", "ci": "Ivory Coast", "cd": "DR Congo",
     "cg": "Congo", "cz": "Czechia", "md": "Moldova", "mk": "North Macedonia",
-    "gb": "United Kingdom", "va": "Vatican City", "ps": "Palestine",
+    "gb": "United Kingdom", "ru": "Russia", "va": "Vatican City", "ps": "Palestine",
 }
 
 
@@ -710,7 +710,7 @@ def tournament_logo_url(name: str | None, country: str | None = None) -> str | N
     title = (name or "").casefold()
     nation = (country or "").casefold()
     if "russian premier" in title or "российская премьер" in title or "рпл" in title:
-        return "https://fc-ural.ru/uploads/main/01d/a5b552980d57e977e8e3ab4d4c175d7f672e1ac8822ad6cc2892ff7a2f25f387/mir_rpl_01.png"
+        return "https://pub-3bd35431294c47068cbf31a95d572166.r2.dev/logos/russian-premier-league/russian-premier-league-logo-footylogos.png"
     if "premier league" in title and ("royaume" in nation or "kingdom" in nation or "england" in nation):
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Premier%20League.svg"
     if "champions league" in title:
@@ -726,9 +726,11 @@ def tournament_logo_url(name: str | None, country: str | None = None) -> str | N
     if "serie a" in title:
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Serie%20A%20logo%202022.svg"
     if "ligue 1" in title:
-        return "https://commons.wikimedia.org/wiki/Special:FilePath/Ligue%201%20McDonald%27s%20logo.svg"
+        return "https://worldsapps.com/img/apps/1557642991/icon-download-ligue-1-app-officielle.jpg"
     if "eredivisie" in title:
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Eredivisie%20nieuw%20logo%202017-.svg"
+    if "eliteserien" in title:
+        return "https://assets.football-logos.cc/logos/norway/700x700/eliteserien--no-text.5ff5cbeb.png"
     if "belgian pro league" in title or ("pro league" in title and "belgium" in nation):
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Belgian%20Pro%20League%20logo%20(2020,%20boxed).svg"
     if "süper lig" in title or "super lig" in title:
