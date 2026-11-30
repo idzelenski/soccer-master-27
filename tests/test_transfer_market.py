@@ -34,7 +34,7 @@ def test_scouting_uses_generic_placeholders_and_normalized_english_nationalities
     assert '"geq": "gq"' in main
     assert '"ple": "ps"' in main
     assert "canonical_nationality_name(raw)" in main
-    assert "flag_for_nationality(row[\"nationality\"]) == selected_flag" in main
+    assert "if flag_for_nationality(row[\"nationality\"]) == selected_flag" in main
 
 
 def test_league_logos_are_cropped_and_all_filter_controls_can_be_cleared():
