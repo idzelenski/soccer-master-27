@@ -16,7 +16,7 @@ def test_press_feed_is_on_overview_not_a_separate_tab():
     assert "if (tab === 'news')" not in js
     assert "SM27 DAILY" not in js
     html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-    assert html.count("sm27-transfer-market-20261130") == 2
+    assert html.count("sm27-world-transfers-20261130") == 2
     assert "sm27-scouting-media-20261129" not in html
 
 
@@ -154,7 +154,7 @@ def test_world_transfer_feed_covers_cross_league_clubs():
     migration = (ROOT / "sql" / "020_world_transfer_market.sql").read_text(encoding="utf-8")
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert "def process_world_transfer_market(" in main
-    assert "target.league_code<>seller.league_code" in main
+    assert "target.league_code<>%s" in main
     assert "career_player.external_id=w.source_id" in main
     assert "random.randint(6, 10) if window == \"summer\" else random.randint(2, 4)" in main
     assert "sm27_world_transfer_window_runs" in main
@@ -170,7 +170,7 @@ def test_global_transfer_market_has_fallback_values_for_world_players():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
     assert "nullif(w.market_value_eur,0)" in main
     assert "nullif(b.baseline_market_value,0)" in main
-    assert "target.league_code<>seller.league_code" in main
+    assert "target.league_code<>%s" in main
 
 
 def test_scouting_player_profile_has_explicit_mobile_button():
