@@ -1740,6 +1740,19 @@ def start_market_negotiations(
         ))
         wage_ratio = weekly_wage / expected_wage
         accepted = wage_ratio >= 1.0 or (wage_ratio >= 0.88 and random.random() < 0.65)
+        if not accepted and wage_ratio < 0.76 and random.random() < 0.65:
+            refusal = "Игрок отказался от предложения по зарплате"
+            conn.execute(
+                "UPDATE sm27_transfer_deals SET stage='rejected',last_message=%s,updated_at=now() WHERE id=%s",
+                (refusal, current_deal["id"]),
+            )
+            conn.execute(
+                """UPDATE sm27_market_actions SET negotiation_stage='none',
+                       negotiation_status='player_rejected',updated_at=now()
+                   WHERE game_state_id=%s AND player_source_id=%s""",
+                (save["id"], source_id),
+            )
+            return {"ok": True, "stage": "rejected", "message": refusal}
         if not accepted:
             counter = int(expected_wage * 1.05)
             conn.execute(
@@ -1833,6 +1846,30 @@ def start_market_negotiations(
         )
         if ratio < 0.78:
             accepted_by_club = False
+        if ratio < 0.68 and random.random() < 0.55:
+            if current_deal:
+                conn.execute(
+                    """UPDATE sm27_transfer_deals SET stage='rejected',
+                           last_message='Клуб окончательно отказался от переговоров',updated_at=now()
+                       WHERE id=%s""",
+                    (current_deal["id"],),
+                )
+            else:
+                conn.execute(
+                    """INSERT INTO sm27_transfer_deals
+                       (game_state_id,player_id,player_source_id,selling_club_id,buying_club_id,
+                        deal_type,stage,transfer_fee,signing_bonus,installments,proposed_on,last_message)
+                       VALUES (%s,%s,%s,%s,%s,'permanent','rejected',%s,%s,%s,%s,%s)""",
+                    (save["id"], player["id"], source_id, player["club_id"], player["buyer_id"],
+                     amount, bonus, installments, game_date, "Клуб окончательно отказался от переговоров"),
+                )
+            conn.execute(
+                """UPDATE sm27_market_actions SET negotiation_stage='none',
+                       negotiation_status='club_rejected',updated_at=now()
+                   WHERE game_state_id=%s AND player_source_id=%s""",
+                (save["id"], source_id),
+            )
+            return {"ok": True, "stage": "rejected", "message": "Клуб окончательно отказался от переговоров."}
         counter_amount = max(amount, int(max(minimum_acceptable, market_value * 0.98)))
     next_stage = "player" if accepted_by_club else "club"
     message = (
