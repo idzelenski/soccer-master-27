@@ -1512,7 +1512,14 @@ def market_player_details(
                   coalesce(cp.market_value_source,b.baseline_market_value_source,'SM27 estimate') AS market_value_source,
                   coalesce(cp.weekly_wage,b.baseline_weekly_wage) AS weekly_wage,
                   coalesce(cp.contract_end,b.baseline_contract_end) AS contract_end,
-                  c.club_name,c.logo_url,c.country,c.league_name,c.league_code,t.logo_url AS league_logo_url,
+                  CASE WHEN cp.id IS NOT NULL THEN career_club.name ELSE c.club_name END AS club_name,
+                  CASE WHEN cp.id IS NOT NULL THEN career_club.logo_url ELSE c.logo_url END AS logo_url,
+                  CASE WHEN cp.id IS NOT NULL THEN career_club.country ELSE c.country END AS country,
+                  CASE WHEN cp.id IS NOT NULL THEN coalesce(career_pool.league_name,career_club.league) ELSE c.league_name END AS league_name,
+                  CASE WHEN cp.id IS NOT NULL THEN career_pool.league_code ELSE c.league_code END AS league_code,
+                  t.logo_url AS league_logo_url,
+                  w.club_source_id AS baseline_club_source_id,
+                  career_club.id AS current_club_id,
                   cp.id AS career_player_id,cp.form,cp.morale,cp.sharpness,cp.fatigue,
                   cp.release_clause,cp.last_transfer_date,cp.loan_until,
                   cp.injury_type,cp.injury_until,cp.suspension_matches,
@@ -1521,9 +1528,15 @@ def market_player_details(
            FROM world_player_catalog w
            JOIN sm27_player_baseline_catalog b ON b.source_id=w.source_id
            LEFT JOIN sm27_club_pool c ON c.source_id=w.club_source_id
-           LEFT JOIN tournaments t ON lower(t.name)=lower(c.league_name)
            LEFT JOIN fc27_player_catalog fc ON fc.ea_player_id=b.fc27_player_id
            LEFT JOIN players cp ON cp.game_state_id=%s AND cp.external_id=w.source_id
+           LEFT JOIN clubs career_club ON career_club.id=cp.club_id
+                AND career_club.game_state_id=cp.game_state_id
+           LEFT JOIN sm27_club_pool career_pool ON career_pool.source_id=career_club.external_id
+           LEFT JOIN tournaments t ON lower(t.name)=lower(
+               CASE WHEN cp.id IS NOT NULL THEN coalesce(career_pool.league_name,career_club.league)
+                    ELSE c.league_name END
+           )
            WHERE w.source_id=%s""",
         (save["id"], source_id),
     ).fetchone()
@@ -1580,7 +1593,18 @@ def market_player_details(
     )
     result["days_since_transfer"] = (game_date - last_transfer).days if last_transfer else None
     result["is_free_agent"] = bool(
-        result.get("contract_end") is None or result.get("contract_end") < game_date
+        (
+            result.get("career_player_id") is not None
+            and result.get("current_club_id") is None
+        )
+        or (
+            result.get("career_player_id") is None
+            and result.get("baseline_club_source_id") is None
+        )
+        or (
+            result.get("contract_end") is not None
+            and result.get("contract_end") < game_date
+        )
     )
     result["watchlisted"] = bool(conn.execute(
         """SELECT 1 FROM sm27_transfer_watchlist
