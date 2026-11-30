@@ -4048,9 +4048,22 @@ def process_career_transfer_market(
                    GROUP BY c.id
                    HAVING count(p.id)<32 AND c.budget>=%s
                       AND abs(c.reputation-%s)<=28
-                   ORDER BY abs(c.reputation-%s),random() LIMIT 1""",
+                      AND (
+                          count(p.id) FILTER (WHERE p.position=%s) <=
+                              CASE WHEN %s='GK' THEN 1 ELSE 3 END
+                          OR EXISTS (
+                              SELECT 1 FROM players injured
+                              WHERE injured.game_state_id=c.game_state_id
+                                AND injured.club_id=c.id
+                                AND injured.position=%s
+                                AND injured.injury_until>=%s+interval '45 days'
+                          )
+                      )
+                   ORDER BY count(p.id) FILTER (WHERE p.position=%s),
+                            abs(c.reputation-%s),random() LIMIT 1""",
                 (game_state_id, candidate["club_id"], managed_club_id, fee,
-                 candidate["seller_reputation"], candidate["seller_reputation"]),
+                 candidate["seller_reputation"], candidate["position"], candidate["position"],
+                 candidate["position"], game_date, candidate["position"], candidate["seller_reputation"]),
             ).fetchone()
             if not buyer:
                 continue
