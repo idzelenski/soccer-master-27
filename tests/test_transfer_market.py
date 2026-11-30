@@ -140,3 +140,58 @@ def test_news_names_the_club_and_restart_rebuilds_from_immutable_baselines():
     assert "DELETE FROM game_states WHERE manager_id=%s RETURNING id" in restart
     assert "DELETE FROM world_player_catalog" not in restart
     assert "DELETE FROM sm27_club_pool" not in restart
+
+def test_russia_and_russian_federation_collapse_to_one_english_option():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    assert '"russia": "Russia"' in main
+    assert '"russian federation": "Russia"' in main
+    assert '"ru": "Russia"' in main
+
+
+def test_world_transfer_feed_covers_cross_league_clubs():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    migration = (ROOT / "sql" / "020_world_transfer_market.sql").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "def process_world_transfer_market(" in main
+    assert "target.league_code<>seller.league_code" in main
+    assert "random.randint(6, 10) if window == \"summer\" else random.randint(2, 4)" in main
+    assert "sm27_world_transfer_window_runs" in main
+    assert "sm27_world_transfer_deals" in main
+    assert '"world_items": serialise(world_items)' in main
+    assert "Мировые трансферы" in js
+    assert "Трансферы твоей карьеры" in js
+    assert "CREATE TABLE IF NOT EXISTS sm27_world_transfer_deals" in migration
+    assert "CREATE TABLE IF NOT EXISTS sm27_world_transfer_window_runs" in migration
+
+
+def test_global_transfer_market_has_fallback_values_for_world_players():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    assert "nullif(w.market_value_eur,0)" in main
+    assert "nullif(b.baseline_market_value,0)" in main
+    assert "target.league_code<>seller.league_code" in main
+
+
+def test_scouting_player_profile_has_explicit_mobile_button():
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    css = (ROOT / "app" / "static" / "app.css").read_text(encoding="utf-8")
+    html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    assert 'class="market-player-open"' in js
+    assert "data-market-player" in js
+    assert "row.tagName !== 'BUTTON'" in js
+    assert "touch-action:manipulation" in css
+    assert "market-player-open:focus-visible" in css
+    assert html.count("sm27-world-transfers-20261130") == 2
+
+
+def test_curated_league_marks_use_centered_rpl_bear_and_ligue1_monogram():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    css = (ROOT / "app" / "static" / "app.css").read_text(encoding="utf-8")
+    assert "https://dezigma.com/files/logos/rpl/icon.svg" in main
+    assert "https://assets.footylogos.com/logos/eliteserien-norway/eliteserien-norway-logo-footylogos.svg" in main
+    assert "https://dl.memuplay.com/new_market/img/com.lfp.myligue.icon.2024-12-29-19-18-49.png" in main
+    assert "tournament-mark--rpl" in js
+    assert "tournament-mark--eliteserien" in js
+    assert "tournament-mark--ligue1" in js
+    assert ".tournament-mark--rpl img" in css
+    assert ".tournament-mark--ligue1 img" in css
