@@ -309,3 +309,14 @@ undefined
 - GitHub code commit: `07788e2201ab04f102b9e6819bd93cc8786decd5`; test-only correction: `788ecfbf5a6751992dc1c9646e6663b64cb5ff76`. GitHub Actions run `46401753723` succeeded: **162 pytest tests passed**, Python compileall passed, and `node --check app/static/app.js` passed.
 - Render deploy `dep-dc6l42u8bjmc738c0vpg` is **LIVE** on commit `788ecfbf5a6751992dc1c9646e6663b64cb5ff76`. Build succeeded, application startup completed, Uvicorn listened, and Render logged `GET /` as `200 OK`.
 - Neon read-only verification confirmed all migration-021 objects. The active save checked after deployment remained on 2026-07-16 with 526 players and 20 clubs; no career date was advanced, and no career reset or manual roster update was performed. Pending offers in the checked active saves were zero. Authenticated gameplay actions and physical iPhone behavior still require user-side runtime confirmation.
+
+
+### 92. Доработка скорости и трансферного рынка (2026-11-30)
+- Сокращён дневной объём фоновых сделок мирового и карьерного рынков до 1–2 за игровой день. Ежедневная обработка трансферного рынка сохранена, но одна симуляция больше не запускает пакет из 10–16 мировых сделок.
+- Для внутренних сделок повышен приоритет клубов из других лиг; входящие заявки на игроков управляемого клуба теперь ищут покупателей вне его лиги. Сохраняются требования по позиции, бюджету, возрасту и потенциалу.
+- Кандидаты на входящие предложения ротируются, чтобы заявки не приходили постоянно по одним и тем же звёздам.
+- Правила исторического соперничества, европейской миграции и премиальных условий для молодых игроков сохранены.
+- Добавлен /favicon.ico, отдающий существующий SVG favicon.
+- Логотип «Ливерпуля» использует локальный знак Liver Bird; для Премьер-лиги добавлен локальный знак льва без буквенной подписи.
+- Уже присутствующие интерфейсные пункты перепроверены: мировой список за игровую дату с раскрытием по 10; «Мои трансферы» по окнам; недельные зарплаты и бюджет; стрелки динамики стоимости; подробности матчей; базовые значения после сброса; ротация порядка календаря.
+- Пользовательские сохранения и Neon не изменялись.

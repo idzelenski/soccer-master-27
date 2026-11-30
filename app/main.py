@@ -311,6 +311,11 @@ app = FastAPI(title="Soccer Master 27 API", version="0.1.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> FileResponse:
+    return FileResponse(STATIC_DIR / "favicon.svg", media_type="image/svg+xml")
+
+
 def db_dep():
     with connection() as conn:
         yield conn
@@ -754,7 +759,7 @@ def tournament_logo_url(name: str | None, country: str | None = None) -> str | N
     if "russian premier" in title or "российская премьер" in title or "рпл" in title:
         return "https://dezigma.com/files/logos/rpl/icon.svg"
     if "premier league" in title and ("royaume" in nation or "kingdom" in nation or "england" in nation):
-        return "https://www.clipartmax.com/png/middle/458-4588326_premier-league-clipart-british-premier-league-logo.png"
+        return "/static/premier-league-lion.svg"
     if "champions league" in title:
         return "https://commons.wikimedia.org/wiki/Special:FilePath/UEFA%20Champions%20League%20logo.svg"
     if "conference league" in title:
@@ -4650,7 +4655,7 @@ def process_world_transfer_market(
     if not _claim_transfer_market_day(conn, game_state_id, game_date, "world"):
         return
 
-    target_count = random.randint(10, 16) if window == "summer" else random.randint(4, 8)
+    target_count = random.randint(1, 2)
     generated = 0
     for _ in range(target_count):
         candidates = conn.execute(
@@ -5055,14 +5060,14 @@ def process_career_transfer_market(
     window = _transfer_window_name(game_date)
     if not window:
         return
-    target_count = random.randint(1, 3) if window == "summer" else random.randint(1, 2)
+    target_count = random.randint(1, 2)
     generated = 0
     offers_generated = 0
     for _ in range(target_count):
         candidates = conn.execute(
             """SELECT p.id,p.external_id,p.name,p.club_id,p.position,p.overall,p.potential,p.age,
                       p.weekly_wage,p.market_value,
-                      seller.reputation AS seller_reputation,seller.name AS seller_name,
+                      seller.reputation AS seller_reputation,seller.name AS seller_name,seller.league AS seller_league,
                       seller.external_id AS seller_source_id,
                       coalesce(seller_pool.continent,'UEFA') AS seller_continent,
                       seller_pool.league_code AS seller_league_code,
@@ -5160,9 +5165,10 @@ def process_career_transfer_market(
                           AND abs(c.reputation-%s)<=28
                           AND count(p.id) FILTER (WHERE p.position=%s) <=
                               CASE WHEN %s='GK' THEN 1 ELSE 4 END
-                       ORDER BY count(p.id) FILTER (WHERE p.position=%s),random() LIMIT 24""",
+                       ORDER BY CASE WHEN lower(coalesce(c.league,''))=lower(coalesce(%s,'')) THEN 1 ELSE 0 END,
+                                count(p.id) FILTER (WHERE p.position=%s),random() LIMIT 24""",
                     (game_state_id,candidate["club_id"],managed_club_id,fee,candidate["seller_reputation"],
-                     candidate["position"],candidate["position"],candidate["position"]),
+                     candidate["position"],candidate["position"],candidate["seller_league"],candidate["position"]),
                 ).fetchall()
                 for club in internal_buyers:
                     if clubs_are_historic_rivals(candidate["seller_name"],club["name"]) and random.random()>=0.01:
@@ -5231,6 +5237,7 @@ def process_career_transfer_market(
                ) DESC LIMIT 30""",
             (game_state_id, managed_club_id),
         ).fetchall()
+        random.shuffle(managed_players)
         bidder_created = False
         for managed in managed_players:
             amount = int(managed["market_value"] * random.uniform(1.08,1.38))
@@ -5243,6 +5250,7 @@ def process_career_transfer_market(
                    FROM sm27_club_pool target
                    WHERE target.has_squad IS TRUE
                      AND target.source_id<>%s
+                     AND target.league_code<>(SELECT league_code FROM sm27_club_pool WHERE source_id=%s)
                      AND coalesce(target.squad_count,0) BETWEEN 17 AND 31
                      AND coalesce(target.team_strength,50)>=%s-18
                      AND GREATEST(350000::bigint,
@@ -5252,7 +5260,7 @@ def process_career_transfer_market(
                           WHERE positional.club_source_id=target.source_id
                             AND positional.position=%s)<=4
                    ORDER BY position_depth,random() LIMIT 32""",
-                (managed["position"],managed["seller_source_id"],managed["overall"],
+                (managed["position"],managed["seller_source_id"],managed["seller_source_id"],managed["overall"],
                  amount,managed["position"]),
             ).fetchall()
             for target in bidders:

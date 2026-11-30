@@ -156,7 +156,7 @@ def test_world_transfer_feed_covers_cross_league_clubs():
     assert "def process_world_transfer_market(" in main
     assert "target.league_code<>%s" in main
     assert "career_player.external_id=w.source_id" in main
-    assert "target_count = random.randint(10, 16) if window == \"summer\" else random.randint(4, 8)" in main
+    assert "target_count = random.randint(1, 2)" in main
     assert "sm27_world_transfer_window_runs" in main
     assert "sm27_world_transfer_deals" in main
     assert '"world_items": serialise(world_items)' in main

@@ -34,7 +34,7 @@ def test_world_ai_market_uses_all_catalog_clubs_and_generates_cross_league_moves
     assert "target_flow.incoming" in helper
     assert "stage IN ('completed','pending_arrival')" in helper
     assert "target.squad_count" in helper
-    assert "target_count = random.randint(10, 16) if window == \"summer\" else random.randint(4, 8)" in helper
+    assert "target_count = random.randint(1, 2)" in helper
     assert "AND abs(coalesce(target.team_strength,50)-%s)<=22" in helper
     assert "pending.stage='pending_arrival'" in helper
     assert "arrival_on<=%s" in helper
@@ -134,7 +134,7 @@ def test_world_and_career_markets_are_idempotent_per_game_day_not_per_window():
     assert "def _claim_transfer_market_day(" in main
     assert '_claim_transfer_market_day(conn, game_state_id, game_date, "world")' in main
     assert '_claim_transfer_market_day(conn, game_state_id, game_date, "career")' in main
-    assert "target_count = random.randint(10, 16) if window == \"summer\" else random.randint(4, 8)" in main
+    assert "target_count = random.randint(1, 2)" in main
     assert "world_transfers_generated=%s" in main
     assert "career_transfers_generated=%s,offers_generated=%s" in main
 
@@ -215,3 +215,23 @@ def test_match_simulation_player_development_imports_clamp():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
     assert "from app.engine import (" in main
     assert "    clamp," in main
+
+
+def test_transfer_market_daily_volume_and_cross_league_selection():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    career = main.split("def process_career_transfer_market", 1)[1].split(
+        "def simulate_matchday", 1
+    )[0]
+    assert "target_count = random.randint(1, 2)" in main
+    assert "seller.league AS seller_league" in career
+    assert "lower(coalesce(c.league,''))=lower(coalesce(%s,''))" in career
+    assert "target.league_code<>(SELECT league_code FROM sm27_club_pool WHERE source_id=%s)" in career
+
+
+def test_favicon_route_and_local_liverpool_and_premier_league_marks():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert '@app.get("/favicon.ico", include_in_schema=False)' in main
+    assert 'FileResponse(STATIC_DIR / "favicon.svg", media_type="image/svg+xml")' in main
+    assert "LIVERPOOL_BIRD_LOGO = '/static/liverpool-liverbird.svg'" in js
+    assert 'return "/static/premier-league-lion.svg"' in main

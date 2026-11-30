@@ -241,7 +241,7 @@ function marketValueSourceLabel(player) {
   if (player.market_value_source === 'SM27 estimate') return 'Оценка Soccer Master';
   return 'Источник не указан';
 }
-const LIVERPOOL_BIRD_LOGO = 'https://images.seeklogo.com/logo-png/15/1/liverbird-logo-png_seeklogo-157785.png';
+const LIVERPOOL_BIRD_LOGO = '/static/liverpool-liverbird.svg';
 function crestLogoOverride(name, logo) {
   const identity = normalizeSearchText(name);
   if (identity.includes('liverpool')) return LIVERPOOL_BIRD_LOGO;
@@ -250,7 +250,7 @@ function crestLogoOverride(name, logo) {
 function crest(name, logo, size = 'normal') {
   const fallback = esc(initials(name));
   const selectedLogo = crestLogoOverride(name, logo);
-  const safeLogo = typeof selectedLogo === 'string' && /^https:\/\//i.test(selectedLogo) ? selectedLogo : '';
+  const safeLogo = typeof selectedLogo === 'string' && (/^https:\/\//i.test(selectedLogo) || selectedLogo.startsWith('/static/')) ? selectedLogo : '';
   return '<span class="crest ' + (size === 'large' ? 'crest-large' : '') + '" role="img" aria-label="Эмблема ' + esc(name) + '">' +
     '<span class="crest-fallback"' + (safeLogo ? ' hidden' : '') + '>' + fallback + '</span>' +
     (safeLogo ? '<img src="' + esc(safeLogo) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.previousElementSibling.hidden=false">' : '') +
@@ -1339,7 +1339,7 @@ function setupCalendarInteractions() {
 }
 
 function tournamentMark(name, logo) {
-  const safe = typeof logo === 'string' && /^https:\/\//i.test(logo) ? logo : '';
+  const safe = typeof logo === 'string' && (/^https:\/\//i.test(logo) || logo.startsWith('/static/')) ? logo : '';
   const title = String(name || '').toLocaleLowerCase('en');
   const variant = title.includes('russian premier') || title.includes('рпл') ? ' tournament-mark--rpl' :
     title.includes('eliteserien') ? ' tournament-mark--eliteserien' :
