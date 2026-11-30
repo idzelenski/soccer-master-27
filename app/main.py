@@ -4169,6 +4169,147 @@ def update_players_after_matchday(
 
 
 
+
+def process_world_transfer_market(
+    conn: Connection, game_state_id: str, game_date: date
+) -> None:
+    """Generate cross-league transfers from the complete 756-club world catalog."""
+    conn.execute(
+        """UPDATE sm27_world_transfer_deals
+           SET stage='completed',visible_on=arrival_on+1,updated_at=now()
+           WHERE game_state_id=%s AND stage='pending_arrival' AND arrival_on<=%s""",
+        (game_state_id, game_date),
+    )
+    window = _transfer_window_name(game_date)
+    if not window:
+        return
+    run = conn.execute(
+        """INSERT INTO sm27_world_transfer_window_runs
+           (game_state_id,window_year,window_name,processed_on,transfers_generated)
+           VALUES (%s,%s,%s,%s,0)
+           ON CONFLICT (game_state_id,window_year,window_name) DO NOTHING
+           RETURNING game_state_id""",
+        (game_state_id, game_date.year, window, game_date),
+    ).fetchone()
+    if not run:
+        return
+
+    target_count = random.randint(6, 10) if window == "summer" else random.randint(2, 4)
+    generated = 0
+    for _ in range(target_count):
+        candidates = conn.execute(
+            """WITH latest_move AS (
+                   SELECT DISTINCT ON (player_source_id)
+                          player_source_id,from_club_source_id,to_club_source_id,
+                          deal_type,loan_months,arrival_on
+                   FROM sm27_world_transfer_deals
+                   WHERE game_state_id=%s AND stage='completed' AND arrival_on<=%s
+                   ORDER BY player_source_id,arrival_on DESC,created_at DESC
+               ),
+               last_permanent AS (
+                   SELECT player_source_id,max(arrival_on) AS last_permanent_on
+                   FROM sm27_world_transfer_deals
+                   WHERE game_state_id=%s AND stage='completed'
+                     AND deal_type='permanent' AND arrival_on<=%s
+                   GROUP BY player_source_id
+               )
+               SELECT w.source_id,w.name,w.position,
+                      coalesce(b.baseline_overall,b.fc27_overall,60)::int AS overall,
+                      coalesce(w.market_value_eur,b.baseline_market_value,0)::bigint AS market_value,
+                      seller.source_id AS seller_source_id,
+                      seller.club_name AS seller_name,seller.league_name AS seller_league,
+                      seller.league_code AS seller_league_code,
+                      coalesce(seller.team_strength,50)::int AS seller_strength,
+                      coalesce(seller.squad_count,0)::int AS seller_squad_size
+               FROM world_player_catalog w
+               JOIN sm27_player_baseline_catalog b ON b.source_id=w.source_id
+               LEFT JOIN latest_move lm ON lm.player_source_id=w.source_id
+               LEFT JOIN last_permanent lp ON lp.player_source_id=w.source_id
+               JOIN sm27_club_pool seller
+                 ON seller.source_id=CASE
+                    WHEN lm.player_source_id IS NULL THEN w.club_source_id
+                    WHEN lm.deal_type='loan' AND
+                         lm.arrival_on+make_interval(months=>coalesce(lm.loan_months,0)::int)>%s
+                      THEN lm.to_club_source_id
+                    WHEN lm.deal_type='loan' THEN lm.from_club_source_id
+                    ELSE lm.to_club_source_id
+                 END
+               WHERE seller.has_squad IS TRUE
+                 AND coalesce(seller.squad_count,0)>16
+                 AND coalesce(w.market_value_eur,b.baseline_market_value,0)>100000
+                 AND coalesce(b.baseline_overall,b.fc27_overall,60) BETWEEN 55 AND 92
+                 AND (lp.last_permanent_on IS NULL OR lp.last_permanent_on<=%s-interval '6 months')
+                 AND (lm.player_source_id IS NULL OR lm.deal_type<>'loan'
+                      OR lm.arrival_on+make_interval(months=>coalesce(lm.loan_months,0)::int)<=%s)
+                 AND NOT EXISTS (
+                     SELECT 1 FROM sm27_world_transfer_deals pending
+                     WHERE pending.game_state_id=%s
+                       AND pending.player_source_id=w.source_id
+                       AND pending.stage='pending_arrival'
+                 )
+               ORDER BY random() LIMIT 60""",
+            (game_state_id, game_date, game_state_id, game_date,
+             game_date, game_date, game_date, game_state_id),
+        ).fetchall()
+        if not candidates:
+            break
+        moved = False
+        random.shuffle(candidates)
+        for candidate in candidates:
+            value = int(candidate["market_value"] or 0)
+            fee = max(50000, int(value * random.uniform(0.78, 1.12)))
+            buyer = conn.execute(
+                """SELECT target.source_id,target.club_name,target.league_name,
+                          coalesce(target.team_strength,50)::int AS strength
+                   FROM sm27_club_pool target
+                   WHERE target.has_squad IS TRUE
+                     AND target.source_id<>%s
+                     AND target.league_code<>%s
+                     AND coalesce(target.squad_count,0) BETWEEN 17 AND 31
+                     AND abs(coalesce(target.team_strength,50)-%s)<=22
+                     AND coalesce(target.team_strength,50)>=%s-18
+                     AND coalesce(target.team_strength,50)<=%s+22
+                     AND GREATEST(
+                           2000000::bigint,
+                           coalesce(target.team_strength,50)::bigint *
+                           coalesce(target.team_strength,50)::bigint * 18000
+                         ) >= %s
+                     AND (
+                         SELECT count(*) FROM world_player_catalog positional
+                         WHERE positional.club_source_id=target.source_id
+                           AND positional.position=%s
+                     ) <= CASE WHEN %s='GK' THEN 2 ELSE 4 END
+                   ORDER BY abs(coalesce(target.team_strength,50)-%s),random()
+                   LIMIT 1""",
+                (candidate["seller_source_id"], candidate["seller_league_code"],
+                 candidate["seller_strength"], candidate["overall"],
+                 candidate["overall"], fee, candidate["position"],
+                 candidate["position"], candidate["seller_strength"]),
+            ).fetchone()
+            if not buyer:
+                continue
+            arrival = game_date + timedelta(days=random.randint(2, 3))
+            conn.execute(
+                """INSERT INTO sm27_world_transfer_deals
+                   (game_state_id,player_source_id,from_club_source_id,to_club_source_id,
+                    deal_type,stage,transfer_fee,proposed_on,arrival_on,visible_on)
+                   VALUES (%s,%s,%s,%s,'permanent','pending_arrival',%s,%s,%s,%s)""",
+                (game_state_id,candidate["source_id"],candidate["seller_source_id"],
+                 buyer["source_id"],fee,game_date,arrival,arrival+timedelta(days=1)),
+            )
+            generated += 1
+            moved = True
+            break
+        if not moved:
+            break
+    conn.execute(
+        """UPDATE sm27_world_transfer_window_runs SET transfers_generated=%s
+           WHERE game_state_id=%s AND window_year=%s AND window_name=%s""",
+        (generated,game_state_id,game_date.year,window),
+    )
+
+
+
 def _transfer_window_name(game_date: date) -> str | None:
     if game_date.month in (6, 7, 8):
         return "summer"
@@ -4305,6 +4446,8 @@ def process_career_transfer_market(
             "UPDATE sm27_transfer_payments SET paid_on=%s WHERE id=%s AND paid_on IS NULL",
             (game_date, payment["id"]),
         )
+
+    process_world_transfer_market(conn, game_state_id, game_date)
 
     window = _transfer_window_name(game_date)
     if not window:
