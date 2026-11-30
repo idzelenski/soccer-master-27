@@ -339,3 +339,10 @@
 - Regression tests were added for league matchday spacing, bench-only OVR loss, poor-performance OVR loss bounds, and Turkish flag variants.
 - Neon data has not been modified. No career save has been reset. No destructive migration or seed operation has been run.
 - Still outstanding after this batch: performance profiling of scouting; the global all-leagues/all-cups/UEFA/FIFA competition simulation and Other World UI; real July 1 prize-money/contract-expiry season transition; advanced transfer negotiations (clauses, swaps, sell-on, role, bonuses, cooldowns); own-player transfer listing; captain/set-piece assignment UI and match effects; Ballon d'Or / annual awards; five player-specific training paths replacing positional training. The two-day rest constraint must later be applied by a shared cross-competition scheduler, not only league calendars.
+
+## 66. SM27 — FIRST CI FEEDBACK AND CALENDAR CORRECTION — 2026-11-30
+- First CI run for the 22-point request batch compiled Python successfully but failed 4 pytest assertions. No Render release was accepted as verified.
+- The failures exposed two stale assertions (the world market now keys on arrival date rather than proposal date; the squad query now binds an additional season parameter) and two calendar issues.
+- Corrected Argentine Primera scheduling to retain the intended number of midweek rounds while selecting each round at least three calendar days from the previous/next matchday.
+- Updated the tests to assert actual arrival-day transfer visibility, managed-club-only personal history, and the expanded squad SQL parameter order. The all-league rest-gap test now reports the failing calendar if any league still violates the interval.
+- Re-run CI is required before deployment; current active careers and Neon remain untouched.

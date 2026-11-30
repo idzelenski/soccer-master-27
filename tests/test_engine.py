@@ -177,7 +177,7 @@ def test_league_round_dates_leave_two_full_days_between_matches():
     for name, country, year, rounds in calendars:
         dates = league_schedule_dates(name, country, year, rounds)
         assert len(dates) == rounds
-        assert all((right - left).days >= 3 for left, right in zip(dates, dates[1:]))
+        assert all((right - left).days >= 3 for left, right in zip(dates, dates[1:])), (name, dates)
 
 
 def test_bench_only_dynamic_overall_loss_is_capped_at_four():

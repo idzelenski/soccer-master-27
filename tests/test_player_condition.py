@@ -74,7 +74,7 @@ def test_squad_endpoint_binds_date_and_season_parameters_in_sql_order():
     )[0]
     assert "AND f.match_date::date>=%s" in route
     assert "AND f.season=%s AND f.status='completed'" in route
-    assert '(save["game_date"], save["season"], save["id"], save["managed_club_id"])' in route
+    assert '(save["game_date"], save["season"], save["season"], save["id"], save["managed_club_id"])' in route
 
 
 def test_match_development_is_batched_once_after_the_round():

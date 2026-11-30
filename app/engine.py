@@ -876,6 +876,14 @@ def league_schedule_dates(
         available_midweeks = _window_dates(date(year, 3, 11), date(year, 11, 25), (2,))
         midweek_count = min(14, max(0, round_count - 30))
         weekend_count = round_count - midweek_count
+        selected_weekends = _spaced_round_dates(weekends, weekend_count)
+        safe_midweeks = [
+            day for day in available_midweeks
+            if all(abs((day - weekend).days) >= 3 for weekend in selected_weekends)
+        ]
+        selected_midweeks = _spaced_round_dates(safe_midweeks, midweek_count)
+        if len(selected_weekends) == weekend_count and len(selected_midweeks) == midweek_count:
+            return sorted(selected_weekends + selected_midweeks)
         return _spaced_round_dates(weekends + available_midweeks, round_count)
 
     if "norway" in nation or "norwegian" in name or "eliteserien" in name:

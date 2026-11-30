@@ -10,9 +10,11 @@ def test_daily_world_market_and_personal_transfer_windows_are_distinct():
     history = main.split('@app.get("/api/market/transfers")', 1)[1].split(
         '@app.post("/api/market/incoming-offers/{offer_id}")', 1
     )[0]
-    assert 'd.proposed_on=%s' in history
+    assert 'd.arrival_on=%s' in history
+    assert 'd.proposed_on' in history
+    assert '(d.selling_club_id=%s OR d.buying_club_id=%s)' in history
     assert '"game_date": serialise(game_date)' in history
-    assert 'ORDER BY overall DESC,d.transfer_fee DESC LIMIT 200' in history
+    assert 'ORDER BY overall DESC,d.transfer_fee DESC' in history
     assert "Мировые трансферы за сегодня" in js
     assert "state.worldTransfersVisibleCount = 10" in js
     assert "Посмотреть ещё 10" in js
