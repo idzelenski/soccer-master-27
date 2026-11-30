@@ -16,10 +16,12 @@ def test_daily_world_market_and_personal_transfer_windows_are_distinct():
     assert '"game_date": serialise(game_date)' in history
     assert 'ORDER BY overall DESC,d.transfer_fee DESC' in history
     assert "Мировые трансферы за сегодня" in js
-    assert "state.worldTransfersVisibleCount = 10" in js
-    assert "Посмотреть ещё 10" in js
-    assert 'id="world-transfers-load-more"' in js
-    assert "allWorldItems.length > worldItems.length" in js
+    assert "const worldItems = allWorldItems;" in js
+    assert "const upcomingItems = (payload.upcoming_items || [])" in js
+    assert "Трансферы в пути" in js
+    assert "Посмотреть ещё 10" not in js
+    assert 'id="world-transfers-load-more"' not in js
+    assert "allWorldItems.length > worldItems.length" not in js
     assert "Мои трансферы" in js
     assert "career-window-prev" in js and "career-window-next" in js
 

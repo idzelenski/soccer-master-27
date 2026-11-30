@@ -363,3 +363,9 @@
 - Hardened Turkish nationality flag resolution to map Turkey/Türkiye/TUR/TR variants to ISO `tr`; startup flag backfill corrects existing career rows.
 - Added regression tests for exact-day transfer visibility, all same-day world arrivals, pending in-transit deals, position-independent match stats, and Turkish flag variants.
 - Neon business data was inspected read-only before the migration; no career was reset, no match date was advanced, and no player/club/financial rows were manually altered. Migration 022 runs additively on the next app startup.
+
+
+## 96. SM27 — CI TEST UPDATE AFTER WORLD-TRANSFER FEED CHANGE — 2026-11-30
+- First CI run after commit `a8188636cec22331df40aaa54e6df88f9bcc3b47` compiled successfully but failed a legacy static test that still required the removed 10-row pagination controls.
+- Updated `tests/test_market_realism_release.py` to verify the new unbounded same-day feed and separate future-arrival queue instead of the removed "load 10 more" UX.
+- Application code was not changed in this test-only follow-up; rerun the full GitHub Actions suite before accepting the release.
