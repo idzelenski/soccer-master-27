@@ -1303,7 +1303,11 @@ function setupCalendarInteractions() {
 
 function tournamentMark(name, logo) {
   const safe = typeof logo === 'string' && /^https:\/\//i.test(logo) ? logo : '';
-  return '<span class="tournament-mark"><span' + (safe ? ' hidden' : '') + '>' + esc(initials(name)) + '</span>' +
+  const title = String(name || '').toLocaleLowerCase('en');
+  const variant = title.includes('russian premier') || title.includes('рпл') ? ' tournament-mark--rpl' :
+    title.includes('eliteserien') ? ' tournament-mark--eliteserien' :
+    title.includes('ligue 1') ? ' tournament-mark--ligue1' : '';
+  return '<span class="tournament-mark' + variant + '"><span' + (safe ? ' hidden' : '') + '>' + esc(initials(name)) + '</span>' +
     (safe ? '<img src="' + esc(safe) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.previousElementSibling.hidden=false">' : '') + '</span>';
 }
 function matchStatRow(label, homeValue, awayValue, suffix = '') {
