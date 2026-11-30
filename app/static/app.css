@@ -1559,3 +1559,50 @@ body {
   .market-actions { display:grid; grid-template-columns:1fr; }
   .market-attributes { grid-template-columns:1fr; }
 }
+
+
+/* Scouting refinements: individual filter reset, contracts and logo-only league marks. */
+.market-filter-control { position:relative; min-width:0; }
+.market-filter-control > label { display:grid; gap:7px; }
+.market-filter-control .market-clear-filter,
+.market-combo .market-clear-filter {
+  position:absolute; right:7px; top:27px; z-index:2;
+}
+.market-combo-input { padding-right:32px !important; }
+.market-clear-filter {
+  display:inline-grid; place-items:center; width:21px; height:21px; min-width:21px;
+  border:1px solid rgba(177,205,237,.18); border-radius:50%;
+  background:rgba(255,255,255,.045); color:#94a8c1;
+  font:700 15px/1 Manrope; cursor:pointer; padding:0;
+}
+.market-clear-filter:hover { color:#fff; border-color:rgba(99,227,210,.55); background:rgba(99,227,210,.12); }
+.market-range-head { align-items:center; }
+.market-range-head .market-clear-filter { margin-left:auto; flex:0 0 21px; }
+.market-filter-contracts {
+  display:flex; align-items:end; gap:13px; flex-wrap:wrap; margin:14px 0;
+}
+.market-filter-contracts .market-field { min-width:190px; max-width:260px; }
+.market-free-agent {
+  display:flex; align-items:center; gap:8px; min-height:42px; color:#c6d5e8;
+  font-size:10px; font-weight:700;
+}
+.market-free-agent input { accent-color:#65e1db; }
+.market-filter-contracts > .market-clear-filter { margin:0 0 10px auto; }
+.market-league-cell .tournament-mark,
+.market-combo-option .tournament-mark {
+  overflow:hidden; border-radius:5px; background:#f8f9f7;
+}
+.market-league-cell .tournament-mark img,
+.market-combo-option .tournament-mark img {
+  object-fit:cover; object-position:center 34%; transform:scale(1.16);
+  padding:0; background:transparent;
+}
+.market-league-cell .tournament-mark { width:25px; height:25px; flex:0 0 25px; }
+.office-news-panel .news-feed { grid-template-columns:1fr; }
+.office-news-panel .news-card { padding:12px; }
+@media (max-width:760px) {
+  .market-filter-contracts { align-items:stretch; }
+  .market-filter-contracts .market-field { max-width:none; flex:1 1 100%; }
+  .market-filter-contracts > .market-clear-filter { margin-left:0; align-self:center; }
+  .office-news-panel .news-card-heading h3 { font-size:12px; }
+}
