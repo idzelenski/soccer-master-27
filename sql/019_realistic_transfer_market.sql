@@ -60,3 +60,22 @@ WHERE release_clause IS NULL
 
 CREATE INDEX IF NOT EXISTS players_transfer_club_idx
     ON players(game_state_id, club_id, last_transfer_date);
+
+
+-- Installment ledger for permanent transfer fees. The first payment is due on arrival;
+-- later payments become due monthly without creating a query-per-player loop.
+CREATE TABLE IF NOT EXISTS sm27_transfer_payments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    game_state_id UUID NOT NULL REFERENCES game_states(id) ON DELETE CASCADE,
+    deal_id UUID NOT NULL REFERENCES sm27_transfer_deals(id) ON DELETE CASCADE,
+    buyer_club_id UUID REFERENCES clubs(id) ON DELETE SET NULL,
+    seller_club_id UUID REFERENCES clubs(id) ON DELETE SET NULL,
+    due_on DATE NOT NULL,
+    amount BIGINT NOT NULL CHECK (amount >= 0),
+    paid_on DATE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (deal_id, due_on)
+);
+CREATE INDEX IF NOT EXISTS sm27_transfer_payments_due_idx
+    ON sm27_transfer_payments(game_state_id, due_on)
+    WHERE paid_on IS NULL;
