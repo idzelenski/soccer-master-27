@@ -16,7 +16,7 @@ def test_press_feed_is_on_overview_not_a_separate_tab():
     assert "if (tab === 'news')" not in js
     assert "SM27 DAILY" not in js
     html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-    assert html.count("sm27-world-market-mark-20261130") == 2
+    assert html.count("sm27-transfer-daily-touch-20261130") == 2
     assert "sm27-scouting-media-20261129" not in html
 
 
@@ -73,7 +73,7 @@ def test_transfer_windows_ai_volume_squad_floor_and_realism_checks():
     assert "def _transfer_window_name(game_date: date)" in main
     assert "if game_date.month in (6, 7, 8)" in main
     assert "return \"winter\"" in main
-    assert "random.randint(0, 10 if window == \"summer\" else 4)" in main
+    assert "random.randint(0, 2 if window == \"summer\" else 1)" in main
     assert "if int(candidate[\"squad_size\"] or 0) <= 16" in main
     assert "HAVING count(p.id)<32" in main
     assert "abs(c.reputation-%s)<=28" in main
@@ -156,7 +156,7 @@ def test_world_transfer_feed_covers_cross_league_clubs():
     assert "def process_world_transfer_market(" in main
     assert "target.league_code<>%s" in main
     assert "career_player.external_id=w.source_id" in main
-    assert "random.randint(6, 10) if window == \"summer\" else random.randint(2, 4)" in main
+    assert "target_count = random.randint(1, 2)" in main
     assert "sm27_world_transfer_window_runs" in main
     assert "sm27_world_transfer_deals" in main
     assert '"world_items": serialise(world_items)' in main
@@ -182,7 +182,7 @@ def test_scouting_player_profile_has_explicit_mobile_button():
     assert "row.tagName !== 'BUTTON'" in js
     assert "touch-action:manipulation" in css
     assert "market-player-open:focus-visible" in css
-    assert html.count("sm27-world-market-mark-20261130") == 2
+    assert html.count("sm27-transfer-daily-touch-20261130") == 2
 
 
 def test_curated_league_marks_use_centered_rpl_bear_and_ligue1_monogram():

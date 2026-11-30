@@ -34,8 +34,7 @@ def test_world_ai_market_uses_all_catalog_clubs_and_generates_cross_league_moves
     assert "target_flow.incoming" in helper
     assert "stage IN ('completed','pending_arrival')" in helper
     assert "target.squad_count" in helper
-    assert "random.randint(6, 10) if window == \"summer\"" in helper
-    assert "random.randint(2, 4)" in helper
+    assert "target_count = random.randint(1, 2)" in helper
     assert "AND abs(coalesce(target.team_strength,50)-%s)<=22" in helper
     assert "pending.stage='pending_arrival'" in helper
     assert "arrival_on<=%s" in helper
@@ -125,3 +124,95 @@ def test_nationality_options_deduplicate_by_iso_flag():
     assert "NATIONALITY_FLAG_NAMES.get(flag, label)" in options
     assert '"russian federation": "Russia"' in main
 
+
+
+def test_world_and_career_markets_are_idempotent_per_game_day_not_per_window():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    migration = (ROOT / "sql" / "021_daily_transfer_market.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS sm27_transfer_market_daily_runs" in migration
+    assert "PRIMARY KEY (game_state_id, market_date)" in migration
+    assert "def _claim_transfer_market_day(" in main
+    assert '_claim_transfer_market_day(conn, game_state_id, game_date, "world")' in main
+    assert '_claim_transfer_market_day(conn, game_state_id, game_date, "career")' in main
+    assert "target_count = random.randint(1, 2)" in main
+    assert "world_transfers_generated=%s" in main
+    assert "career_transfers_generated=%s,offers_generated=%s" in main
+    assert "range(1, (target_date - current_date).days + 1)" in main
+    assert "range(1, (match_date - current_date).days + 1)" in main
+
+
+def test_ai_cannot_auto_sell_managed_club_players():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    career = main.split("def process_career_transfer_market", 1)[1].split(
+        "def simulate_matchday", 1
+    )[0]
+    response = main.split('@app.post("/api/market/incoming-offers/{offer_id}")', 1)[1].split(
+        '@app.get("/api/market/watchlist")', 1
+    )[0]
+    assert "WHERE p.game_state_id=%s AND p.club_id<>%s" in career
+    assert "status='pending'" in career
+    assert 'if decision == "reject"' in response
+    assert 'if decision == "accept"' in response
+    assert "UPDATE players SET club_id=NULL" in career
+    assert "p.contract_end<%s" in career
+
+
+def test_incoming_offer_expiry_uses_seven_to_fourteen_game_days():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    migration = (ROOT / "sql" / "021_daily_transfer_market.sql").read_text(encoding="utf-8")
+    assert "expires_on DATE" in migration
+    assert "random.randint(7, 14)" in main
+    assert "expires_on<%s" in main
+    assert "o.expires_on>=%s" in main
+    assert "expires_at,expires_on,terms" in main
+
+
+def test_world_transfer_history_shows_contract_expiry_year():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "d.contract_end" in main
+    migration = (ROOT / "sql" / "021_daily_transfer_market.sql").read_text(encoding="utf-8")
+    assert "ADD COLUMN IF NOT EXISTS contract_end DATE" in migration
+    assert "const contractYear = item.contract_end ? String(item.contract_end).slice(0,4) : '';" in js
+    assert "<th>КОНТРАКТ ДО</th>" in js
+    assert "До ' + esc(contractYear)" in js
+
+
+def test_mobile_horizontal_swipe_does_not_open_player_or_pull_refresh():
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    css = (ROOT / "app" / "static" / "app.css").read_text(encoding="utf-8")
+    assert "marketPointerStartX" in js and "marketPointerSwipedAt" in js
+    assert "Math.abs(event.clientX - startX) > 9" in js
+    assert "event.target.closest('.player-modal,.player-modal-backdrop')" in js
+    assert "overscroll-behavior-y: none" in css
+    assert "overscroll-behavior-x: contain" in css
+
+
+def test_scouting_search_ignores_diacritics_and_flag_duplicates():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "normalize(lower(w.name), NFD)" in main
+    assert "SEARCH_COMBINING_MARKS" in main
+    assert "normalise_market_search(q)" in main
+    assert "normalizeSearchText" in js
+    assert "const seenFlags=new Set()" in js
+    assert "flagAssetUrl(item.flag || item.value)" in js
+
+
+def test_market_negotiation_and_loan_actions_can_prepare_missing_in_save_player():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "def _ensure_market_player_in_save(" in main
+    assert "_ensure_market_player_in_save(conn, save, source_id)" in main
+    assert "def _ensure_market_club_roster_in_save(" in main
+    assert "_ensure_market_club_roster_in_save(conn, save, source[\"club_source_id\"])" in main
+    assert "available_pool_club" in main
+    assert "buyer.budget AS buyer_budget" in main
+    assert "player.market_deal_available === false" in js
+    assert "dealUnavailable || player.is_free_agent" in js
+
+
+def test_match_simulation_player_development_imports_clamp():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    assert "from app.engine import (" in main
+    assert "    clamp," in main

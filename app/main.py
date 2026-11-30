@@ -32,6 +32,7 @@ from app.config import settings
 from app.db import close_pool, connection, migrate
 from app.engine import (
     INJURY_CATALOG,
+    clamp,
     estimate_transfer_value,
     league_schedule_dates,
     morale_overall_modifier,
@@ -54,6 +55,14 @@ from app.player_baselines import backfill_player_baseline_catalog
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 LOGGER = logging.getLogger("sm27")
+SEARCH_COMBINING_MARKS = "".join(chr(codepoint) for codepoint in range(0x0300, 0x0370))
+
+
+def normalise_market_search(value: str | None) -> str:
+    decomposed = unicodedata.normalize("NFKD", value or "")
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
 
 
 def _json_safe_date(value: Any) -> Any:
@@ -1451,8 +1460,8 @@ def market_players(
     clauses = ["b.baseline_overall IS NOT NULL"]
     params: list[Any] = []
     if q.strip():
-        clauses.append("w.name ILIKE %s")
-        params.append(f"%{q.strip()}%")
+        clauses.append("translate(normalize(lower(w.name), NFD), %s, '') ILIKE %s")
+        params.extend([SEARCH_COMBINING_MARKS, f"%{normalise_market_search(q).casefold()}%"])
     if nationality.strip():
         selected_flag = flag_for_nationality(nationality.strip())
         if selected_flag:
@@ -1594,6 +1603,208 @@ def _market_player_exists(conn: Connection, source_id: str) -> dict:
     return dict(row)
 
 
+def _ensure_market_club_roster_in_save(
+    conn: Connection, save: dict, club_source_id: str
+) -> str:
+    """Import one external club and its real catalog squad only when a negotiation needs it."""
+    pool_row = conn.execute(
+        """SELECT source_id,club_name,country,league_name,continent,fifa_stars,
+                  team_strength,stadium_capacity,stadium,logo_url,colors_hex
+           FROM sm27_club_pool WHERE source_id=%s""",
+        (club_source_id,),
+    ).fetchone()
+    if not pool_row:
+        raise HTTPException(status_code=409, detail="Клуб игрока отсутствует в мировом каталоге")
+    club_id = make_club(conn, str(save["id"]), dict(pool_row))
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    source_rows = conn.execute(
+        """SELECT w.source_id,w.name,w.nationality,w.date_of_birth,w.position,
+                  w.market_value_eur,w.source_name,w.source_url,
+                  b.baseline_age,b.baseline_position,b.baseline_overall,b.baseline_potential,
+                  b.baseline_market_value,b.baseline_weekly_wage,b.baseline_contract_end,
+                  b.baseline_attributes,b.baseline_market_value_source,b.baseline_profile_source,
+                  b.baseline_source_name,b.baseline_source_url,b.fc27_player_id,
+                  b.fc27_position,b.fc27_overall,b.fc27_potential,b.fc27_attributes
+           FROM world_player_catalog w
+           JOIN sm27_player_baseline_catalog b ON b.source_id=w.source_id
+           WHERE w.club_source_id=%s
+           ORDER BY w.name""",
+        (club_source_id,),
+    ).fetchall()
+    inserts = []
+    for source in source_rows:
+        age = int(source.get("baseline_age") or (
+            max(15, min(60, int((game_date - source["date_of_birth"]).days / 365.2425)))
+            if source.get("date_of_birth") else 24
+        ))
+        position = normalise_player_position(
+            source.get("baseline_position") or source.get("fc27_position")
+            or source.get("position") or "CM",
+            source["source_id"],
+        )
+        overall = max(1, min(99, int(source.get("baseline_overall") or source.get("fc27_overall") or 50)))
+        potential = max(1, min(99, int(source.get("baseline_potential") or source.get("fc27_potential") or overall + 5)))
+        attributes = dict(
+            source.get("baseline_attributes") or source.get("fc27_attributes")
+            or player_attributes(overall, position, source["source_id"])
+        )
+        market_value = int(source.get("baseline_market_value") or source.get("market_value_eur") or 0)
+        if market_value <= 0:
+            market_value = estimated_market_value(
+                overall, potential, age, pool_row.get("league_name") or "",
+                pool_row.get("country") or "", attributes,
+            )
+        weekly_wage = int(source.get("baseline_weekly_wage") or estimated_weekly_wage(
+            overall, age, int(pool_row.get("team_strength") or 50), source["name"]
+        ))
+        contract_end = source.get("baseline_contract_end") or estimated_contract_end(age, source["source_id"])
+        player_club_id = None if contract_end < game_date else club_id
+        market_source = source.get("baseline_market_value_source") or (
+            "Transfermarkt" if int(source.get("market_value_eur") or 0) > 0 else "SM27 estimate"
+        )
+        original_data = {
+            "sm27_baseline": player_baseline_snapshot(overall, potential, market_value, attributes),
+            "market_value_source": market_source,
+            "market_value_model": "career-lazy-import-baseline-v1",
+        }
+        inserts.append((
+            save["id"], player_club_id, source["source_id"], source["name"], source.get("nationality"),
+            source.get("date_of_birth"), age, position, overall, potential, market_value,
+            weekly_wage, contract_end, Jsonb(attributes), Jsonb(original_data),
+            source.get("baseline_source_name") or source.get("source_name") or "SM27 world player catalog",
+            source.get("baseline_source_url") or source.get("source_url"),
+            flag_for_nationality(source.get("nationality")),
+            source.get("baseline_profile_source") or "SM27 career market baseline",
+            source.get("fc27_player_id"), market_source,
+        ))
+    if inserts:
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """INSERT INTO players (
+                       game_state_id,club_id,external_id,name,nationality,birth_date,age,position,
+                       secondary_positions,overall,potential,market_value,weekly_wage,contract_end,
+                       attributes,original_data,source_name,source_url,form,morale,sharpness,
+                       nationality_flag,profile_source,fc27_player_id,market_value_source
+                   ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,ARRAY[]::text[],%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                             50,70,85,%s,%s,%s,%s)
+                   ON CONFLICT (game_state_id,external_id) DO NOTHING""",
+                inserts,
+            )
+    return club_id
+
+
+def _ensure_market_player_in_save(conn: Connection, save: dict, source_id: str) -> dict:
+    """Lazily add only a player from a club in this career, or a genuine free agent."""
+    existing = conn.execute(
+        "SELECT id FROM players WHERE game_state_id=%s AND external_id=%s LIMIT 1",
+        (save["id"], source_id),
+    ).fetchone()
+    if existing:
+        row = conn.execute(
+            """SELECT id,club_id,market_value,weekly_wage,overall,contract_end,
+                      loan_until,last_transfer_date,release_clause
+               FROM players WHERE game_state_id=%s AND external_id=%s""",
+            (save["id"], source_id),
+        ).fetchone()
+        return dict(row)
+
+    source = conn.execute(
+        """SELECT w.source_id,w.name,w.nationality,w.position,w.club_source_id,w.market_value_eur,
+                  b.date_of_birth,b.baseline_age,b.baseline_position,b.baseline_overall,
+                  b.baseline_potential,b.baseline_market_value,b.baseline_weekly_wage,
+                  b.baseline_contract_end,b.baseline_attributes,b.baseline_market_value_source,
+                  b.baseline_profile_source,b.baseline_source_name,b.baseline_source_url,
+                  b.fc27_player_id,b.fc27_position,b.fc27_overall,b.fc27_potential,b.fc27_attributes,
+                  career_club.id AS career_club_id,career_club.reputation,
+                  career_club.league,career_club.country
+           FROM world_player_catalog w
+           JOIN sm27_player_baseline_catalog b ON b.source_id=w.source_id
+           LEFT JOIN clubs career_club
+             ON career_club.game_state_id=%s AND career_club.external_id=w.club_source_id
+           WHERE w.source_id=%s""",
+        (save["id"], source_id),
+    ).fetchone()
+    if not source:
+        raise HTTPException(status_code=404, detail="Игрок не найден в глобальном каталоге")
+
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    contract_end = source.get("baseline_contract_end")
+    is_expired = bool(contract_end and contract_end < game_date)
+    club_id = source.get("career_club_id")
+    is_free_agent = club_id is None and (source.get("club_source_id") is None or is_expired)
+    if club_id is None and source.get("club_source_id") and not is_expired:
+        club_id = _ensure_market_club_roster_in_save(conn, save, source["club_source_id"])
+        imported = conn.execute(
+            """SELECT id,club_id,market_value,weekly_wage,overall,contract_end,
+                      loan_until,last_transfer_date,release_clause
+               FROM players WHERE game_state_id=%s AND external_id=%s""",
+            (save["id"], source_id),
+        ).fetchone()
+        if imported:
+            return dict(imported)
+    if club_id is None and not is_free_agent:
+        raise HTTPException(
+            status_code=409,
+            detail="Не удалось добавить клуб игрока в текущую карьеру.",
+        )
+
+    age = int(source.get("baseline_age") or 24)
+    if not source.get("baseline_age") and source.get("date_of_birth"):
+        age = max(16, min(43, int((game_date - source["date_of_birth"]).days / 365.2425)))
+    position = normalise_player_position(
+        source.get("baseline_position") or source.get("fc27_position") or source.get("position") or "CM",
+        source_id,
+    )
+    overall = max(1, min(99, int(source.get("baseline_overall") or source.get("fc27_overall") or 50)))
+    potential = max(1, min(99, int(source.get("baseline_potential") or source.get("fc27_potential") or overall + 5)))
+    attributes = dict(source.get("baseline_attributes") or source.get("fc27_attributes") or player_attributes(overall, position, source_id))
+    league = source.get("league") or ""
+    country = source.get("country") or ""
+    market_value = int(source.get("baseline_market_value") or source.get("market_value_eur") or estimated_market_value(
+        overall, potential, age, league, country, attributes
+    ))
+    weekly_wage = int(source.get("baseline_weekly_wage") or estimated_weekly_wage(
+        overall, age, int(source.get("reputation") or 50), source["name"]
+    ))
+    contract_end = contract_end or estimated_contract_end(age, source_id)
+    market_source = source.get("baseline_market_value_source") or (
+        "Transfermarkt" if int(source.get("market_value_eur") or 0) > 0 else "SM27 estimate"
+    )
+    original_data = {
+        "sm27_baseline": player_baseline_snapshot(overall, potential, market_value, attributes),
+        "market_value_source": market_source,
+        "market_value_model": "career-lazy-import-baseline-v1",
+    }
+    conn.execute(
+        """INSERT INTO players (
+               game_state_id,club_id,external_id,name,nationality,birth_date,age,position,
+               secondary_positions,overall,potential,market_value,weekly_wage,contract_end,
+               attributes,original_data,source_name,source_url,form,morale,sharpness,
+               nationality_flag,profile_source,fc27_player_id,market_value_source
+           ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,ARRAY[]::text[],%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                     50,70,85,%s,%s,%s,%s)
+           ON CONFLICT (game_state_id,external_id) DO NOTHING""",
+        (
+            save["id"], club_id, source_id, source["name"], source.get("nationality"),
+            source.get("date_of_birth"), age, position, overall, potential, market_value,
+            weekly_wage, contract_end, Jsonb(attributes), Jsonb(original_data),
+            source.get("baseline_source_name") or "SM27 world player catalog",
+            source.get("baseline_source_url"), flag_for_nationality(source.get("nationality")),
+            source.get("baseline_profile_source") or "SM27 career market baseline",
+            source.get("fc27_player_id"), market_source,
+        ),
+    )
+    created = conn.execute(
+        """SELECT id,club_id,market_value,weekly_wage,overall,contract_end,
+                  loan_until,last_transfer_date,release_clause
+           FROM players WHERE game_state_id=%s AND external_id=%s""",
+        (save["id"], source_id),
+    ).fetchone()
+    if not created:
+        raise HTTPException(status_code=409, detail="Не удалось подготовить игрока для трансферных переговоров")
+    return dict(created)
+
+
 @app.get("/api/market/players/{source_id}")
 def market_player_details(
     source_id: str,
@@ -1707,6 +1918,35 @@ def market_player_details(
             and result.get("contract_end") < game_date
         )
     )
+    available_club = None
+    available_pool_club = None
+    if result.get("career_player_id") is None and result.get("baseline_club_source_id"):
+        available_club = conn.execute(
+            "SELECT id FROM clubs WHERE game_state_id=%s AND external_id=%s LIMIT 1",
+            (save["id"], result["baseline_club_source_id"]),
+        ).fetchone()
+        if not available_club:
+            available_pool_club = conn.execute(
+                "SELECT source_id FROM sm27_club_pool WHERE source_id=%s",
+                (result["baseline_club_source_id"],),
+            ).fetchone()
+    result["market_deal_available"] = bool(
+        result.get("is_free_agent")
+        or (
+            result.get("career_player_id") is not None
+            and str(result.get("current_club_id")) != str(save["managed_club_id"])
+        )
+        or (
+            (available_club and str(available_club["id"]) != str(save["managed_club_id"]))
+            or available_pool_club
+        )
+    )
+    result["market_deal_unavailable_reason"] = (
+        "Игрок уже выступает за твой клуб. Его переход возможен только по твоему решению."
+        if result.get("career_player_id") is not None
+        and str(result.get("current_club_id")) == str(save["managed_club_id"])
+        else "Игрок не входит в клубы текущей карьеры и не является свободным агентом."
+    ) if not result["market_deal_available"] else None
     result["watchlisted"] = bool(conn.execute(
         """SELECT 1 FROM sm27_transfer_watchlist
            WHERE game_state_id=%s AND player_source_id=%s""",
@@ -1854,6 +2094,7 @@ def start_market_negotiations(
 ) -> dict:
     save = require_save(conn, str(manager["id"]))
     _market_player_exists(conn, source_id)
+    _ensure_market_player_in_save(conn, save, source_id)
     game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     action = str(body.get("action") or "club_offer")
     player = conn.execute(
@@ -1861,7 +2102,7 @@ def start_market_negotiations(
                   p.contract_end,p.release_clause,p.last_transfer_date,p.loan_until,
                   seller.name AS seller_name,seller.reputation AS seller_reputation,
                   buyer.id AS buyer_id,buyer.name AS buyer_name,
-                  buyer.reputation AS buyer_reputation,buyer.budget,
+                  buyer.reputation AS buyer_reputation,buyer.budget AS buyer_budget,
                   (SELECT count(*) FROM players seller_squad
                    WHERE seller_squad.game_state_id=p.game_state_id
                      AND seller_squad.club_id=p.club_id
@@ -2096,6 +2337,7 @@ def offer_market_player_loan(
 ) -> dict:
     save = require_save(conn, str(manager["id"]))
     _market_player_exists(conn, source_id)
+    _ensure_market_player_in_save(conn, save, source_id)
     game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     if not ((game_date.month in (6, 7, 8)) or game_date.month == 1):
         raise HTTPException(status_code=409, detail="Аренда доступна только в трансферные окна: июнь–август и январь.")
@@ -2257,6 +2499,7 @@ def market_transfer_history(
     world_rows = conn.execute(
         """SELECT d.player_source_id AS source_id,w.name,w.nationality,
                   coalesce(b.baseline_overall,b.fc27_overall,0)::int AS overall,
+                  d.contract_end,
                   d.transfer_fee,d.deal_type,d.loan_months,d.stage,
                   d.arrival_on AS transferred_at,
                   seller.club_name AS from_club,seller.logo_url AS from_logo,
@@ -2282,16 +2525,16 @@ def market_transfer_history(
         world_items.append(item)
 
     incoming_rows = conn.execute(
-        """SELECT o.id AS offer_id,o.offer_amount,o.offered_at,o.expires_at,
-                  p.external_id AS source_id,p.name AS player_name,p.overall,p.position,
+        """SELECT o.id AS offer_id,o.offer_amount,o.offered_at,o.expires_at,o.expires_on,
+                  p.external_id AS source_id,p.name AS player_name,p.overall,p.position,p.contract_end,
                   buyer.id AS buyer_club_id,buyer.name AS buyer_name,buyer.logo_url AS buyer_logo
            FROM transfer_offers o
            JOIN players p ON p.id=o.player_id
            JOIN clubs buyer ON buyer.id=o.buying_club_id
            WHERE o.game_state_id=%s AND o.selling_club_id=%s
-             AND o.status='pending' AND (o.expires_at IS NULL OR o.expires_at>now())
+             AND o.status='pending' AND (o.expires_on IS NULL OR o.expires_on>=%s)
            ORDER BY o.offer_amount DESC,o.offered_at DESC LIMIT 20""",
-        (save["id"], save["managed_club_id"]),
+        (save["id"], save["managed_club_id"], game_date),
     ).fetchall()
     incoming = [dict(row) for row in incoming_rows]
     return {
@@ -2326,6 +2569,13 @@ def respond_to_incoming_offer(
     ).fetchone()
     if not offer or offer["status"] != "pending":
         raise HTTPException(status_code=404, detail="Предложение больше не активно")
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    if offer.get("expires_on") and offer["expires_on"] < game_date:
+        conn.execute(
+            "UPDATE transfer_offers SET status='withdrawn' WHERE id=%s AND game_state_id=%s AND status='pending'",
+            (offer_id, save["id"]),
+        )
+        return {"ok": True, "status": "withdrawn", "message": "Срок ответа на предложение истёк. Сделка отменена."}
     if decision == "reject":
         conn.execute(
             "UPDATE transfer_offers SET status='rejected' WHERE id=%s AND game_state_id=%s",
@@ -2333,7 +2583,6 @@ def respond_to_incoming_offer(
         )
         return {"ok": True, "status": "rejected", "message": "Предложение отклонено."}
 
-    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     if _transfer_window_name(game_date) is None:
         raise HTTPException(status_code=409, detail="Трансферное окно закрыто. Принять предложение можно только с 1 июня по 31 августа и с 1 по 31 января.")
     if str(offer["club_id"]) != str(save["managed_club_id"]):
@@ -4255,18 +4504,10 @@ def process_world_transfer_market(
     window = _transfer_window_name(game_date)
     if not window:
         return
-    run = conn.execute(
-        """INSERT INTO sm27_world_transfer_window_runs
-           (game_state_id,window_year,window_name,processed_on,transfers_generated)
-           VALUES (%s,%s,%s,%s,0)
-           ON CONFLICT (game_state_id,window_year,window_name) DO NOTHING
-           RETURNING game_state_id""",
-        (game_state_id, game_date.year, window, game_date),
-    ).fetchone()
-    if not run:
+    if not _claim_transfer_market_day(conn, game_state_id, game_date, "world"):
         return
 
-    target_count = random.randint(6, 10) if window == "summer" else random.randint(2, 4)
+    target_count = random.randint(1, 2)
     generated = 0
     for _ in range(target_count):
         candidates = conn.execute(
@@ -4411,13 +4652,14 @@ def process_world_transfer_market(
             if not buyer:
                 continue
             arrival = game_date + timedelta(days=random.randint(2, 3))
+            contract_end = date(arrival.year + random.randint(2, 4), 6, 30)
             conn.execute(
                 """INSERT INTO sm27_world_transfer_deals
                    (game_state_id,player_source_id,from_club_source_id,to_club_source_id,
-                    deal_type,stage,transfer_fee,proposed_on,arrival_on,visible_on)
-                   VALUES (%s,%s,%s,%s,'permanent','pending_arrival',%s,%s,%s,%s)""",
+                    deal_type,stage,transfer_fee,proposed_on,arrival_on,visible_on,contract_end)
+                   VALUES (%s,%s,%s,%s,'permanent','pending_arrival',%s,%s,%s,%s,%s)""",
                 (game_state_id,candidate["source_id"],candidate["seller_source_id"],
-                 buyer["source_id"],fee,game_date,arrival,arrival+timedelta(days=1)),
+                 buyer["source_id"],fee,game_date,arrival,arrival+timedelta(days=1),contract_end),
             )
             generated += 1
             moved = True
@@ -4425,9 +4667,19 @@ def process_world_transfer_market(
         if not moved:
             break
     conn.execute(
-        """UPDATE sm27_world_transfer_window_runs SET transfers_generated=%s
-           WHERE game_state_id=%s AND window_year=%s AND window_name=%s""",
-        (generated,game_state_id,game_date.year,window),
+        """INSERT INTO sm27_world_transfer_window_runs
+               (game_state_id,window_year,window_name,processed_on,transfers_generated)
+           VALUES (%s,%s,%s,%s,%s)
+           ON CONFLICT (game_state_id,window_year,window_name) DO UPDATE SET
+               processed_on=EXCLUDED.processed_on,
+               transfers_generated=sm27_world_transfer_window_runs.transfers_generated+EXCLUDED.transfers_generated""",
+        (game_state_id,game_date.year,window,game_date,generated),
+    )
+    conn.execute(
+        """UPDATE sm27_transfer_market_daily_runs
+           SET world_transfers_generated=%s,updated_at=now()
+           WHERE game_state_id=%s AND market_date=%s""",
+        (generated,game_state_id,game_date),
     )
 
 
@@ -4440,10 +4692,34 @@ def _transfer_window_name(game_date: date) -> str | None:
     return None
 
 
+def _claim_transfer_market_day(
+    conn: Connection, game_state_id: str, game_date: date, scope: str
+) -> bool:
+    columns = {"world": "world_processed", "career": "career_processed"}
+    processed_column = columns.get(scope)
+    if not processed_column:
+        raise ValueError("Unknown transfer market scope")
+    conn.execute(
+        """INSERT INTO sm27_transfer_market_daily_runs (game_state_id,market_date)
+           VALUES (%s,%s) ON CONFLICT (game_state_id,market_date) DO NOTHING""",
+        (game_state_id, game_date),
+    )
+    claimed = conn.execute(
+        f"""UPDATE sm27_transfer_market_daily_runs
+            SET {processed_column}=true,updated_at=now()
+            WHERE game_state_id=%s AND market_date=%s AND {processed_column}=false
+            RETURNING game_state_id""",
+        (game_state_id, game_date),
+    ).fetchone()
+    return claimed is not None
+
+
 def process_career_transfer_market(
     conn: Connection, game_state_id: str, game_date: date, managed_club_id: str
 ) -> None:
-    """Complete delayed arrivals/loan returns and generate bounded AI market activity."""
+    """Advance the save-scoped career market once for this exact in-game day."""
+    if not _claim_transfer_market_day(conn, game_state_id, game_date, "career"):
+        return
     returned = conn.execute(
         """SELECT id,name,external_id,loan_original_wage FROM players
            WHERE game_state_id=%s AND loan_until IS NOT NULL AND loan_until<=%s
@@ -4466,6 +4742,40 @@ def process_career_transfer_market(
             (game_state_id, "loan-return:" + str(player["id"]),
              player["name"] + " вернулся из аренды",
              player["name"] + " завершил арендное соглашение и вернулся в родной клуб.",
+             game_date, player["external_id"]),
+        )
+
+    conn.execute(
+        """UPDATE transfer_offers SET status='withdrawn'
+           WHERE game_state_id=%s AND status='pending'
+             AND expires_on IS NOT NULL AND expires_on<%s""",
+        (game_state_id, game_date),
+    )
+    expired_contracts = conn.execute(
+        """SELECT p.id,p.external_id,p.name FROM players p
+           WHERE p.game_state_id=%s AND p.club_id=%s AND p.contract_end<%s
+             AND (p.loan_until IS NULL OR p.loan_until<=%s)
+             AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
+             AND NOT EXISTS (
+                 SELECT 1 FROM sm27_transfer_deals d
+                 WHERE d.game_state_id=p.game_state_id AND d.player_source_id=p.external_id
+                   AND d.stage IN ('club','player','pending_arrival')
+             )""",
+        (game_state_id, managed_club_id, game_date, game_date),
+    ).fetchall()
+    for player in expired_contracts:
+        conn.execute(
+            "UPDATE players SET club_id=NULL,release_clause=NULL,updated_at=now() WHERE id=%s AND game_state_id=%s",
+            (player["id"], game_state_id),
+        )
+        conn.execute(
+            """INSERT INTO sm27_news_items
+               (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+               VALUES (%s,%s,'transfer',%s,%s,%s,%s)
+               ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+            (game_state_id, "contract-expiry:" + str(player["id"]),
+             player["name"] + " покинул клуб по окончании контракта",
+             player["name"] + " стал свободным агентом после истечения контракта.",
              game_date, player["external_id"]),
         )
 
@@ -4574,19 +4884,9 @@ def process_career_transfer_market(
     window = _transfer_window_name(game_date)
     if not window:
         return
-    run = conn.execute(
-        """INSERT INTO sm27_transfer_window_runs
-           (game_state_id,window_year,window_name,processed_on,transfers_generated)
-           VALUES (%s,%s,%s,%s,0)
-           ON CONFLICT (game_state_id,window_year,window_name) DO NOTHING
-           RETURNING game_state_id""",
-        (game_state_id, game_date.year, window, game_date),
-    ).fetchone()
-    if not run:
-        return
-
-    target_count = random.randint(0, 10 if window == "summer" else 4)
+    target_count = random.randint(0, 2 if window == "summer" else 1)
     generated = 0
+    offers_generated = 0
     for _ in range(target_count):
         candidates = conn.execute(
             """SELECT p.id,p.external_id,p.name,p.club_id,p.position,p.overall,p.market_value,
@@ -4707,14 +5007,18 @@ def process_career_transfer_market(
             ).fetchone()
             if interested:
                 amount = int(managed["market_value"] * random.uniform(1.05, 1.35))
+                expires_on = game_date + timedelta(days=random.randint(7, 14))
                 conn.execute(
                     """INSERT INTO transfer_offers
                        (game_state_id,player_id,buying_club_id,selling_club_id,offer_amount,
-                        status,offered_at,expires_at,terms)
-                       VALUES (%s,%s,%s,%s,%s,'pending',now(),now()+interval '7 days',%s)""",
+                        status,offered_at,expires_at,expires_on,terms)
+                       VALUES (%s,%s,%s,%s,%s,'pending',now(),NULL,%s,%s)""",
                     (game_state_id, managed["id"], interested["id"], managed_club_id,
-                     amount, Jsonb({"kind": "ai_incoming_offer", "game_date": game_date.isoformat()})),
+                     amount, expires_on,
+                     Jsonb({"kind": "ai_incoming_offer", "game_date": game_date.isoformat(),
+                            "expires_on": expires_on.isoformat()})),
                 )
+                offers_generated += 1
                 conn.execute(
                     """INSERT INTO sm27_news_items
                        (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
@@ -4727,9 +5031,19 @@ def process_career_transfer_market(
                      game_date, managed["external_id"]),
                 )
     conn.execute(
-        """UPDATE sm27_transfer_window_runs SET transfers_generated=%s
-           WHERE game_state_id=%s AND window_year=%s AND window_name=%s""",
-        (generated, game_state_id, game_date.year, window),
+        """INSERT INTO sm27_transfer_window_runs
+               (game_state_id,window_year,window_name,processed_on,transfers_generated)
+           VALUES (%s,%s,%s,%s,%s)
+           ON CONFLICT (game_state_id,window_year,window_name) DO UPDATE SET
+               processed_on=EXCLUDED.processed_on,
+               transfers_generated=sm27_transfer_window_runs.transfers_generated+EXCLUDED.transfers_generated""",
+        (game_state_id,game_date.year,window,game_date,generated),
+    )
+    conn.execute(
+        """UPDATE sm27_transfer_market_daily_runs
+           SET career_transfers_generated=%s,offers_generated=%s,updated_at=now()
+           WHERE game_state_id=%s AND market_date=%s""",
+        (generated,offers_generated,game_state_id,game_date),
     )
 
 
@@ -4894,9 +5208,12 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
                       last_autosave_at=now(),updated_at=now() WHERE id=%s""",
             (next_season, first_day, first_day, save["id"]),
         )
-        process_career_transfer_market(
-            conn, str(save["id"]), first_day, str(save["managed_club_id"])
-        )
+        current_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+        for day_offset in range(1, (first_day - current_date).days + 1):
+            process_career_transfer_market(
+                conn, str(save["id"]), current_date + timedelta(days=day_offset),
+                str(save["managed_club_id"]),
+            )
         return {
             "ok": True,
             "new_season": next_season,
@@ -4908,6 +5225,12 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
         }
 
     match_date = next_round["match_date"]
+    current_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    for day_offset in range(1, (match_date - current_date).days + 1):
+        process_career_transfer_market(
+            conn, str(save["id"]), current_date + timedelta(days=day_offset),
+            str(save["managed_club_id"]),
+        )
     completed, manager_results = simulate_matchday(
         conn, save, match_date, int(next_round["matchday"]), str(next_round["tournament_id"]),
         through_date=match_date,
@@ -4937,6 +5260,11 @@ def advance_game_to_date(
     season_end = date(season_start_year, 12, 31) if calendar_year_season else date(season_start_year + 1, 6, 30)
     if target_date > season_end:
         raise HTTPException(status_code=422, detail="Выбери дату внутри текущего игрового сезона")
+    for day_offset in range(1, (target_date - current_date).days + 1):
+        process_career_transfer_market(
+            conn, str(save["id"]), current_date + timedelta(days=day_offset),
+            str(save["managed_club_id"]),
+        )
     rounds = conn.execute(
         """SELECT tournament_id,matchday,max(match_date::date) AS match_date,
                   min(match_date::date) AS first_match_date
