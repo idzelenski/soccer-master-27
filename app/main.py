@@ -506,7 +506,7 @@ NATIONALITY_ENGLISH_OVERRIDES = {
     "guinée": "Guinea", "guinée-bissau": "Guinea-Bissau",
     "guinee-bissau": "Guinea-Bissau", "haiti": "Haiti", "haïti": "Haiti",
     "hollanda": "Netherlands", "hongkong": "Hong Kong", "hongrie": "Hungary",
-    "iJsland".casefold(): "Iceland", "ijsland": "Iceland",
+    "ijsland": "Iceland",
     "indonésie": "Indonesia", "indonesie": "Indonesia", "irak": "Iraq",
     "irlande": "Ireland", "islande": "Iceland", "israël": "Israel",
     "italie": "Italy", "italië": "Italy", "ivoorkust": "Ivory Coast",
