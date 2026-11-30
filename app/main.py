@@ -2202,6 +2202,7 @@ def market_watchlist(
     return serialise(result)
 
 
+# Keep global-market initialization explicit: the history GET route stays read-only.
 @app.post("/api/market/world-transfers/process")
 def process_world_transfers_for_current_save(
     manager: dict = Depends(manager_dep),
