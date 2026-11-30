@@ -1396,9 +1396,9 @@ def market_options(
     leagues = []
     for row in league_rows:
         league = dict(row)
-        league["logo_url"] = league.get("logo_url") or tournament_logo_url(
+        league["logo_url"] = tournament_logo_url(
             league.get("label"), league.get("country")
-        )
+        ) or league.get("logo_url")
         leagues.append(league)
     return {
         "nationalities": nationalities,
@@ -1559,9 +1559,9 @@ def market_players(
             + list(player.pop("career_secondary_positions") or [])
         ) - {player["position"]})
         player["nationality_flag"] = flag_for_nationality(player.get("nationality"))
-        player["league_logo_url"] = player.get("league_logo_url") or tournament_logo_url(
+        player["league_logo_url"] = tournament_logo_url(
             player.get("league_name"), player.get("country")
-        )
+        ) or player.get("league_logo_url")
         items.append(player)
     return {"items": serialise(items), "total": int(total), "limit": 20}
 
@@ -1630,9 +1630,9 @@ def market_player_details(
         raise HTTPException(status_code=404, detail="Игрок не найден в глобальном каталоге")
     result = dict(player)
     result["nationality_flag"] = flag_for_nationality(result.get("nationality"))
-    result["league_logo_url"] = result.get("league_logo_url") or tournament_logo_url(
+    result["league_logo_url"] = tournament_logo_url(
         result.get("league_name"), result.get("country")
-    )
+    ) or result.get("league_logo_url")
     result["secondary_positions"] = sorted(set(
         list(result.pop("ea_secondary_positions") or [])
         + list(result.pop("career_secondary_positions") or [])
