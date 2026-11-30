@@ -146,6 +146,7 @@ def test_russia_and_russian_federation_collapse_to_one_english_option():
     assert '"russia": "Russia"' in main
     assert '"russian federation": "Russia"' in main
     assert '"ru": "Russia"' in main
+    assert "canonical_nationality_name(row[\"nationality\"])" in main
 
 
 def test_world_transfer_feed_covers_cross_league_clubs():
@@ -154,6 +155,7 @@ def test_world_transfer_feed_covers_cross_league_clubs():
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert "def process_world_transfer_market(" in main
     assert "target.league_code<>seller.league_code" in main
+    assert "career_player.external_id=w.source_id" in main
     assert "random.randint(6, 10) if window == \"summer\" else random.randint(2, 4)" in main
     assert "sm27_world_transfer_window_runs" in main
     assert "sm27_world_transfer_deals" in main
