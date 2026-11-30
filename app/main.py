@@ -1702,7 +1702,15 @@ def start_market_negotiations(
                   p.contract_end,p.release_clause,p.last_transfer_date,p.loan_until,
                   seller.name AS seller_name,seller.reputation AS seller_reputation,
                   buyer.id AS buyer_id,buyer.name AS buyer_name,
-                  buyer.reputation AS buyer_reputation,buyer.budget
+                  buyer.reputation AS buyer_reputation,buyer.budget,
+                  (SELECT count(*) FROM players seller_squad
+                   WHERE seller_squad.game_state_id=p.game_state_id
+                     AND seller_squad.club_id=p.club_id
+                     AND coalesce(seller_squad.original_data->>'roster_excluded','false')<>'true') AS seller_squad_size,
+                  (SELECT count(*) FROM players buyer_squad
+                   WHERE buyer_squad.game_state_id=p.game_state_id
+                     AND buyer_squad.club_id=buyer.id
+                     AND coalesce(buyer_squad.original_data->>'roster_excluded','false')<>'true') AS buyer_squad_size
            FROM players p
            LEFT JOIN clubs seller ON seller.id=p.club_id AND seller.game_state_id=p.game_state_id
            JOIN clubs buyer ON buyer.id=%s AND buyer.game_state_id=p.game_state_id
@@ -1717,6 +1725,10 @@ def start_market_negotiations(
         )
     if str(player["club_id"]) == str(save["managed_club_id"]):
         raise HTTPException(status_code=409, detail="Игрок уже выступает за твой клуб")
+    if int(player["buyer_squad_size"] or 0) >= 32:
+        raise HTTPException(status_code=409, detail="В составе твоего клуба уже 32 игрока. Освободи место перед трансфером.")
+    if player["club_id"] is not None and int(player["seller_squad_size"] or 0) <= 16:
+        raise HTTPException(status_code=409, detail="Клуб не может отпустить игрока: в составе должно остаться не менее 16 футболистов")
     window_open = (game_date.month in (6, 7, 8)) or game_date.month == 1
     if not window_open:
         raise HTTPException(status_code=409, detail="Трансферное окно закрыто. Переговоры доступны с 1 июня по 31 августа и с 1 по 31 января.")
