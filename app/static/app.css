@@ -1673,3 +1673,33 @@ body {
   transform:none !important;
   background:transparent !important;
 }
+
+
+/* Explicit, keyboard- and touch-friendly scouting profile target. */
+.market-player-open {
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:center;
+  gap:3px;
+  width:100%;
+  min-width:0;
+  padding:2px 0;
+  border:0;
+  border-radius:4px;
+  color:inherit;
+  background:transparent;
+  font:inherit;
+  line-height:1.35;
+  text-align:left;
+  cursor:pointer;
+  touch-action:manipulation;
+  -webkit-tap-highlight-color:rgba(99,227,210,.2);
+}
+.market-player-open .player-name-text { color:#eef5ff; }
+.market-player-open:hover .player-name-text { color:#8cf0e7; }
+.market-player-open:active { opacity:.72; }
+.market-player-open:focus-visible {
+  outline:2px solid rgba(99,227,210,.85);
+  outline-offset:3px;
+}
