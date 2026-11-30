@@ -2000,7 +2000,7 @@ def offer_market_player_loan(
         raise HTTPException(status_code=409, detail="Аренда доступна только в трансферные окна: июнь–август и январь.")
     player = conn.execute(
         """SELECT p.id,p.name,p.club_id,p.market_value,p.weekly_wage,p.overall,p.last_transfer_date,
-                  p.loan_until,seller.name AS seller_name,
+                  p.contract_end,p.loan_until,seller.name AS seller_name,
                   (SELECT count(*) FROM players squad WHERE squad.game_state_id=p.game_state_id
                      AND squad.club_id=p.club_id
                      AND coalesce(squad.original_data->>'roster_excluded','false')<>'true') AS seller_squad_size,
@@ -2010,14 +2010,16 @@ def offer_market_player_loan(
                      AND coalesce(squad.original_data->>'roster_excluded','false')<>'true') AS buyer_squad_size
            FROM players p
            LEFT JOIN clubs seller ON seller.id=p.club_id AND seller.game_state_id=p.game_state_id
-           JOIN clubs buyer ON buyer.id=%s
+           JOIN clubs buyer ON buyer.id=%s AND buyer.game_state_id=p.game_state_id
            WHERE p.game_state_id=%s AND p.external_id=%s AND p.club_id IS DISTINCT FROM buyer.id
            LIMIT 1""",
         (save["managed_club_id"], save["id"], source_id),
     ).fetchone()
     if not player:
         raise HTTPException(status_code=409, detail="Игрок не входит в составы клубов текущей карьеры")
-    if player["club_id"] is None:
+    if player["club_id"] is None or (
+        player["contract_end"] is not None and player["contract_end"] < game_date
+    ):
         raise HTTPException(status_code=409, detail="Свободный агент подписывается постоянным контрактом, а не берётся в аренду")
     if player["loan_until"] and player["loan_until"] > game_date:
         raise HTTPException(status_code=409, detail="Игрок уже находится в аренде")
