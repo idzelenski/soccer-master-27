@@ -29,6 +29,10 @@ def test_world_ai_market_uses_all_catalog_clubs_and_generates_cross_league_moves
     assert "target.league_code<>%s" in helper
     assert "seller.has_squad IS TRUE" in helper
     assert "seller_squad_size" in helper
+    assert "club_transfer_flow AS (" in helper
+    assert "seller_flow.incoming" in helper
+    assert "target_flow.incoming" in helper
+    assert "stage IN ('completed','pending_arrival')" in helper
     assert "target.squad_count" in helper
     assert "random.randint(6, 10) if window == \"summer\"" in helper
     assert "random.randint(2, 4)" in helper
