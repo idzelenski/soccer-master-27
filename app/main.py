@@ -416,7 +416,9 @@ FLAG_SPECIAL_CODES = {
     "cta": "cf", "cur": "cw", "cuw": "cw", "gam": "gm", "grn": "gd",
     "mad": "mg", "mas": "my", "maw": "mw", "mtn": "mr", "ncl": "nc",
     "pur": "pr", "skn": "kn", "sud": "sd", "tan": "tz", "tri": "tt",
-    "vie": "vn",
+    "vie": "vn", "cgo": "cg", "eqg": "gq", "spa": "es",
+    "gua": "gt", "phi": "ph", "phl": "ph", "rwa": "rw",
+    "som": "so", "tjk": "tj", "tkm": "tm", "uzb": "uz",
 }
 
 
@@ -550,6 +552,9 @@ NATIONALITY_ENGLISH_OVERRIDES = {
     "vlag van montenegro": "Montenegro", "vlag van nederland": "Netherlands",
     "vlag van nigeria": "Nigeria", "vlag van noorwegen": "Norway",
     "southern sudan": "South Sudan", "st. kitts & nevis": "Saint Kitts and Nevis",
+    "the gambia": "Gambia", "republic of the congo": "Congo",
+    "republic of congo": "Congo", "congo-kinshasa": "DR Congo",
+    "rd congo": "DR Congo", "rdc": "DR Congo", "drc": "DR Congo",
 }
 NATIONALITY_FLAG_NAMES = {
     "gb-eng": "England", "gb-sct": "Scotland", "gb-wls": "Wales",
