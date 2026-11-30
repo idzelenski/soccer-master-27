@@ -1671,6 +1671,7 @@ function renderTransfers(payload) {
 function renderMarketTransfers(payload) {
   payload = payload || {};
   const items = payload.items || [];
+  const worldItems = payload.world_items || [];
   const incoming = payload.incoming || [];
   const offerCards = incoming.map(function(offer) {
     return '<article class="incoming-offer-card">' +
@@ -1682,25 +1683,35 @@ function renderMarketTransfers(payload) {
       '<button type="button" class="btn-quiet" data-offer-decision="reject" data-offer-id="' + esc(offer.offer_id) + '">Отклонить</button>' +
       '</div></article>';
   }).join('');
-  const rows = items.map(function(item) {
-    return '<tr data-market-player="' + esc(item.source_id) + '">' +
-      '<td><div class="market-player-name-cell">' + flagIcon(item.nationality_flag || item.nationality,item.nationality) +
-      '<b class="player-name-text">' + esc(item.name) + '</b></div></td>' +
-      '<td><span class="rating">' + Number(item.overall || 0) + '</span></td>' +
-      '<td><div class="team-cell">' + crest(item.from_club,item.from_logo) + '<span>' + esc(item.from_club || '—') + '</span></div></td>' +
-      '<td><div class="team-cell">' + crest(item.to_club,item.to_logo) + '<span>' + esc(item.to_club || '—') + '</span></div></td>' +
-      '<td>' + (item.deal_type === 'loan' ? 'Аренда · ' + Number(item.loan_months || 0) + ' мес.' : 'Покупка') + '</td>' +
-      '<td class="value">' + money(item.transfer_fee) + '</td><td>' + (item.transferred_at ? dateLabel(item.transferred_at) : '—') + '</td></tr>';
-  }).join('');
+  const rowsFor = function(list, world) {
+    return list.map(function(item) {
+      const fromLeague = world && item.from_league ? '<small class="transfer-league-label">' + esc(item.from_league) + '</small>' : '';
+      const toLeague = world && item.to_league ? '<small class="transfer-league-label">' + esc(item.to_league) + '</small>' : '';
+      return '<tr class="market-player-row" data-market-player="' + esc(item.source_id) + '" tabindex="0" role="button" aria-label="Открыть профиль ' + esc(item.name) + '">' +
+        '<td><div class="market-player-name-cell">' + flagIcon(item.nationality_flag || item.nationality,item.nationality) +
+        '<span><b class="player-name-text">' + esc(item.name) + '</b>' + (world ? '<small class="market-player-nationality">Мировой рынок</small>' : '') + '</span></div></td>' +
+        '<td><span class="rating">' + Number(item.overall || 0) + '</span></td>' +
+        '<td><div class="team-cell">' + crest(item.from_club,item.from_logo) + '<span>' + esc(item.from_club || '—') + fromLeague + '</span></div></td>' +
+        '<td><div class="team-cell">' + crest(item.to_club,item.to_logo) + '<span>' + esc(item.to_club || '—') + toLeague + '</span></div></td>' +
+        '<td>' + (item.deal_type === 'loan' ? 'Аренда · ' + Number(item.loan_months || 0) + ' мес.' : 'Покупка') + '</td>' +
+        '<td class="value">' + money(item.transfer_fee) + '</td><td>' + (item.transferred_at ? dateLabel(item.transferred_at) : '—') + '</td></tr>';
+    }).join('');
+  };
+  const worldRows = rowsFor(worldItems,true);
+  const careerRows = rowsFor(items,false);
   const incomingSection = '<section class="panel incoming-offers-panel"><div class="panel-head"><h3>Предложения по игрокам твоего клуба</h3><span>' + incoming.length + ' АКТИВНЫХ</span></div>' +
     (offerCards || '<div class="market-awaiting compact"><b>Новых предложений нет</b><small>Когда другие клубы заинтересуются твоими футболистами, предложения появятся здесь.</small></div>') +
     '</section>';
-  return pageHead('ТРАНСФЕРНЫЙ ЦЕНТР','Трансферы','Управляй входящими предложениями и смотри подтверждённые переходы.') +
-    incomingSection +
-    '<section class="panel scouting-panel"><div class="panel-head"><h3>История трансферов</h3><span>' + items.length + ' СДЕЛОК</span></div>' +
-    (rows ? '<div class="table-wrap"><table class="market-table"><thead><tr><th>ИГРОК</th><th>ОВР</th><th>ОТКУДА</th><th>КУДА</th><th>ТИП</th><th>СУММА</th><th>ДАТА</th></tr></thead><tbody>' + rows + '</tbody></table></div>' :
-      '<div class="market-awaiting"><span class="market-search-mark">⇄</span><b>Подтверждённых трансферов пока нет</b><small>Здесь появятся только завершённые переходы. Принятое предложение отображается после прибытия игрока и следующего игрового дня.</small></div>') +
+  const worldSection = '<section class="panel scouting-panel"><div class="panel-head"><h3>Мировые трансферы</h3><span>' + worldItems.length + ' СДЕЛОК</span></div>' +
+    (worldRows ? '<div class="table-wrap"><table class="market-table"><thead><tr><th>ИГРОК</th><th>ОВР</th><th>ОТКУДА</th><th>КУДА</th><th>ТИП</th><th>СУММА</th><th>ДАТА</th></tr></thead><tbody>' + worldRows + '</tbody></table></div>' :
+      '<div class="market-awaiting"><span class="market-search-mark">⇄</span><b>Мировые сделки появятся в трансферное окно</b><small>Игра моделирует переходы между разными странами и лигами. Завершённые сделки будут показаны после прибытия игроков и следующего игрового дня.</small></div>') +
     '</section>';
+  const careerSection = '<section class="panel scouting-panel"><div class="panel-head"><h3>Трансферы твоей карьеры</h3><span>' + items.length + ' СДЕЛОК</span></div>' +
+    (careerRows ? '<div class="table-wrap"><table class="market-table"><thead><tr><th>ИГРОК</th><th>ОВР</th><th>ОТКУДА</th><th>КУДА</th><th>ТИП</th><th>СУММА</th><th>ДАТА</th></tr></thead><tbody>' + careerRows + '</tbody></table></div>' :
+      '<div class="market-awaiting compact"><b>Трансферов в текущей карьере пока нет</b></div>') +
+    '</section>';
+  return pageHead('ТРАНСФЕРНЫЙ ЦЕНТР','Трансферы','Мировой трансферный рынок и сделки в твоей карьере.') +
+    incomingSection + worldSection + careerSection;
 }
 function renderWatchlist(players) {
   const items = players || [];
