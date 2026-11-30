@@ -1730,7 +1730,7 @@ function renderMarketPlayerDetails(player) {
     return '<div class="market-attribute"><span>' + pair[1] + '</span><b>' + value + '</b><i><em style="width:' + value + '%"></em></i></div>';
   }).join('');
   const noCareer = !player.has_career_data;
-  const condition = noCareer ? '<div class="market-profile-note">Форма, настрой, тонус и сведения о травмах будут доступны, когда игрок окажется в ростере текущего сохранения.</div>' :
+  const condition = noCareer ? '<div class="market-profile-note">Доступность: нет активного статуса травмы или дисквалификации в доступных данных. Игровые форма, настрой и тонус пока не отслеживаются для этого футболиста.</div>' :
     '<div class="market-detail-grid">' +
       '<div class="player-metric"><small>Настрой</small><b>' + Number(player.morale ?? 70) + '/100</b></div>' +
       '<div class="player-metric"><small>Форма</small><b>' + Number(player.form ?? 50) + '/100</b></div>' +
@@ -1739,20 +1739,25 @@ function renderMarketPlayerDetails(player) {
     '</div>';
   const statuses = (activeInjury ? '<div class="market-status injury-status"><b>Травма: ' + esc(player.injury_name || 'Неизвестный тип') + '</b><span>До ' + dateLabel(player.injury_until) + ' · осталось ' + Number(player.injury_days_remaining) + ' дн.</span></div>' : '') +
     (suspended ? '<div class="market-status suspension-status"><b>Дисквалификация</b><span>' + Number(player.suspension_matches) + ' матч. · ' + esc(player.suspension_reason || 'Причина не указана') + (player.suspension_return_date ? ' · до ' + dateLabel(player.suspension_return_date) : '') + '</span></div>' : '') +
-    (!activeInjury && !suspended && !noCareer ? '<div class="market-profile-note">Нет активных травм или дисквалификаций в текущем сохранении.</div>' : '');
+    (!activeInjury && !suspended && !noCareer ? '<div class="market-profile-note">Доступен: нет активных травм или дисквалификаций.</div>' : '') +
+    (noCareer ? '<div class="market-profile-note">Данные доступности неполные: игрок не входит в ростер текущего сохранения.</div>' : '') +
+    (player.permanent_move_blocked ? '<div class="market-profile-note">Игрок недавно сменил клуб. Постоянный трансфер недоступен в течение первых шести месяцев; возможна аренда.</div>' : '');
   const agentInfo = agentPending
     ? '<div class="market-profile-note">Агент уже работает. Отчёт ожидается к ' + dateLabel(agent.returns_on) + ' игрового календаря.</div>'
     : report
       ? '<div class="market-profile-note market-report-ready">Отчёт скаута готов (' + dateLabel(agent.returns_on) + '). Ниже доступны дополнительные игровые характеристики.</div>'
       : '<div class="market-profile-note">Отправь агента: подробный отчёт поступит через 2–7 игровых дней. Одновременно доступно до пяти агентов.</div>';
-  const negotiationLabel = player.negotiation_stage === 'player' ? 'Переговоры с игроком' : player.negotiation_stage === 'club' ? 'Переговоры с клубом' : 'Начать переговоры';
-  const negotiationDisabled = player.negotiation_stage === 'club' || player.negotiation_stage === 'player' || player.negotiation_stage === 'completed';
+  const negotiationLabel = player.negotiation_stage === 'player' ? 'Предложить личный контракт' :
+    player.negotiation_stage === 'club' ? 'Предложить новую сумму' :
+    player.permanent_move_blocked ? 'Только аренда · недавний переход' :
+    player.is_free_agent ? 'Предложить контракт' : 'Начать переговоры';
+  const negotiationDisabled = noCareer || player.negotiation_stage === 'pending_arrival' || player.negotiation_stage === 'completed';
   const modal = document.createElement('div');
   modal.id = 'market-player-modal';
   modal.className = 'player-modal-backdrop';
   modal.innerHTML =
     '<section class="player-modal market-player-modal panel">' +
-      '<button class="modal-close" id="close-market-player-modal" aria-label="Закрыть">×</button>' +
+      '<button type="button" class="modal-close" id="close-market-player-modal" aria-label="Закрыть">×</button>' +
       '<div class="player-modal-head">' +
         '<div class="player-modal-flag">' + flagIcon(player.nationality_flag || player.nationality,player.nationality) + '</div>' +
         '<div><div class="eyebrow">ТРАНСФЕРНЫЙ ЦЕНТР · ПРОФИЛЬ ИГРОКА</div><h2>' + esc(player.name) + '</h2><p>' + esc(nationalityLabel(player.nationality)) + ' · ' + Number(player.age || 0) + ' лет · ' + esc(player.position || '—') + '</p></div>' +
@@ -1763,6 +1768,8 @@ function renderMarketPlayerDetails(player) {
         '<div class="player-metric"><small>Контракт до</small><b>' + (player.contract_end ? dateLabel(player.contract_end) : 'Нет данных') + '</b></div>' +
         '<div class="player-metric"><small>Зарплата</small><b>' + (player.weekly_wage != null ? money(player.weekly_wage) + ' / нед.' : 'Нет данных') + '</b></div>' +
         '<div class="player-metric"><small>Стоимость</small><b>' + money(player.market_value) + '</b></div>' +
+        (player.release_clause ? '<div class="player-metric"><small>Отступные</small><b>' + money(player.release_clause) + '</b></div>' : '') +
+        (player.last_transfer_date ? '<div class="player-metric"><small>Последний переход</small><b>' + dateLabel(player.last_transfer_date) + '</b></div>' : '') +
         '<div class="player-metric"><small>Позиции</small><b>' + esc([player.position].concat(player.secondary_positions || []).filter(Boolean).join(' · ')) + '</b></div>' +
       '</div>' +
       '<div class="panel-head market-subhead"><h3>Состояние футболиста</h3><span>' + (noCareer ? 'НЕТ ДАННЫХ КАРЬЕРЫ' : 'ТЕКУЩЕЕ СОХРАНЕНИЕ') + '</span></div>' +
