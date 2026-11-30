@@ -346,3 +346,9 @@
 - Corrected Argentine Primera scheduling to retain the intended number of midweek rounds while selecting each round at least three calendar days from the previous/next matchday.
 - Updated the tests to assert actual arrival-day transfer visibility, managed-club-only personal history, and the expanded squad SQL parameter order. The all-league rest-gap test now reports the failing calendar if any league still violates the interval.
 - Re-run CI is required before deployment; current active careers and Neon remain untouched.
+
+## 67. SM27 — REST-GAP FALLBACK — 2026-11-30
+- CI confirmed the only remaining test failure was La Liga: its designated weekend/midweek candidate list could not always provide 38 dates separated by at least three days.
+- The calendar selector now falls back to evenly distributed dates across that league's existing season window only when the preferred candidates cannot satisfy the rest interval. This keeps the minimum three-day match-date difference instead of silently reverting to closely packed rounds.
+- Argentine Primera keeps its explicit weekend/midweek split, including exactly two Wednesday rounds for the 32-round calendar, while applying the same rest constraint.
+- Re-run CI and Render deployment remain pending.

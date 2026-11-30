@@ -718,6 +718,13 @@ def _spaced_round_dates(
         if costs[index][round_count - 1] is not None
     ]
     if not final_candidates:
+        span_days = (candidates[-1] - candidates[0]).days
+        if span_days >= min_gap_days * (round_count - 1):
+            full_calendar = [
+                candidates[0] + timedelta(days=offset)
+                for offset in range(span_days + 1)
+            ]
+            return _evenly_spaced(full_calendar, round_count)
         return []
     _, current = min(final_candidates)
     selected = [candidates[current]]
