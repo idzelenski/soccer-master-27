@@ -33,7 +33,7 @@ def test_scouting_uses_generic_placeholders_and_normalized_english_nationalities
     assert '"ban": "bd"' in main
     assert '"geq": "gq"' in main
     assert '"ple": "ps"' in main
-    assert "canonical_nationality_name(row[\"nationality\"])" in main
+    assert "canonical_nationality_name(raw)" in main
     assert "flag_for_nationality(row[\"nationality\"]) == selected_flag" in main
 
 
@@ -146,7 +146,7 @@ def test_russia_and_russian_federation_collapse_to_one_english_option():
     assert '"russia": "Russia"' in main
     assert '"russian federation": "Russia"' in main
     assert '"ru": "Russia"' in main
-    assert "canonical_nationality_name(row[\"nationality\"])" in main
+    assert "canonical_nationality_name(raw)" in main
 
 
 def test_world_transfer_feed_covers_cross_league_clubs():
@@ -190,8 +190,8 @@ def test_curated_league_marks_use_centered_rpl_bear_and_ligue1_monogram():
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     css = (ROOT / "app" / "static" / "app.css").read_text(encoding="utf-8")
     assert "https://dezigma.com/files/logos/rpl/icon.svg" in main
-    assert "https://assets.footylogos.com/logos/eliteserien-norway/eliteserien-norway-logo-footylogos.svg" in main
-    assert "https://dl.memuplay.com/new_market/img/com.lfp.myligue.icon.2024-12-29-19-18-49.png" in main
+    assert "https://assets.football-logos.cc/logos/norway/700x700/eliteserien--no-text.5ff5cbeb.png" in main
+    assert "https://covred.fr/cdn/shop/collections/1_a8ae7972-8aff-4dad-88dd-215799cdba28.webp" in main
     assert "tournament-mark--rpl" in js
     assert "tournament-mark--eliteserien" in js
     assert "tournament-mark--ligue1" in js
