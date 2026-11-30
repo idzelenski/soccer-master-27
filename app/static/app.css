@@ -1670,9 +1670,7 @@ body {
   object-fit:contain !important;
   object-position:center !important;
   padding:0 !important;
-  /* Keep the official L1 monogram; crop the small app mark's wordmark. */
-  transform:scale(1.62) !important;
-  transform-origin:center 18% !important;
+  transform:none !important;
   background:transparent !important;
 }
 

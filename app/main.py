@@ -727,7 +727,7 @@ def tournament_logo_url(name: str | None, country: str | None = None) -> str | N
     if "serie a" in title:
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Serie%20A%20logo%202022.svg"
     if "ligue 1" in title:
-        return "https://covred.fr/cdn/shop/collections/1_a8ae7972-8aff-4dad-88dd-215799cdba28.webp?crop=center&height=1200&v=1728034744&width=1200"
+        return "https://assets.footylogos.com/logos/ligue-1-france-logo-square-footylogos.png"
     if "eredivisie" in title:
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Eredivisie%20nieuw%20logo%202017-.svg"
     if "eliteserien" in title:

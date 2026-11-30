@@ -107,7 +107,7 @@ def test_russia_aliases_collapse_and_requested_league_emblems_have_square_assets
     assert '"eliteserien" in title' in main
     assert "assets.football-logos.cc/logos/norway/700x700/eliteserien--no-text.5ff5cbeb.png" in main
     assert "dezigma.com/files/logos/rpl/icon.svg" in main
-    assert "covred.fr/cdn/shop/collections/1_a8ae7972-8aff-4dad-88dd-215799cdba28.webp" in main
+    assert "https://assets.footylogos.com/logos/ligue-1-france-logo-square-footylogos.png" in main
     assert '"russian federation": "Russia"' in main
     assert "tournament-mark--rpl" in js
     assert "tournament-mark--eliteserien" in js
@@ -115,7 +115,7 @@ def test_russia_aliases_collapse_and_requested_league_emblems_have_square_assets
     assert ".tournament-mark--rpl img" in css
     assert ".tournament-mark--eliteserien img" in css
     assert ".tournament-mark--ligue1 img" in css
-    assert "transform:scale(1.62)" in css
+    assert "transform:none !important;" in css
     
 def test_nationality_options_deduplicate_by_iso_flag():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
