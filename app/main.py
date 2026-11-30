@@ -4240,6 +4240,20 @@ def process_world_transfer_market(
                    WHERE game_state_id=%s AND stage='completed'
                      AND deal_type='permanent' AND arrival_on<=%s
                    GROUP BY player_source_id
+               ),
+               club_transfer_flow AS (
+                   SELECT club_source_id,sum(incoming)::int AS incoming,sum(outgoing)::int AS outgoing
+                   FROM (
+                       SELECT to_club_source_id AS club_source_id,1 AS incoming,0 AS outgoing
+                       FROM sm27_world_transfer_deals
+                       WHERE game_state_id=%s AND stage IN ('completed','pending_arrival')
+                         AND deal_type='permanent'
+                       UNION ALL
+                       SELECT from_club_source_id AS club_source_id,0 AS incoming,1 AS outgoing
+                       FROM sm27_world_transfer_deals
+                       WHERE game_state_id=%s AND stage IN ('completed','pending_arrival')
+                         AND deal_type='permanent'
+                   ) movement GROUP BY club_source_id
                )
                SELECT w.source_id,w.name,w.position,
                       coalesce(b.baseline_overall,b.fc27_overall,60)::int AS overall,
@@ -4248,7 +4262,7 @@ def process_world_transfer_market(
                       seller.club_name AS seller_name,seller.league_name AS seller_league,
                       seller.league_code AS seller_league_code,
                       coalesce(seller.team_strength,50)::int AS seller_strength,
-                      coalesce(seller.squad_count,0)::int AS seller_squad_size
+                      (coalesce(seller.squad_count,0)+coalesce(seller_flow.incoming,0)-coalesce(seller_flow.outgoing,0))::int AS seller_squad_size
                FROM world_player_catalog w
                JOIN sm27_player_baseline_catalog b ON b.source_id=w.source_id
                LEFT JOIN latest_move lm ON lm.player_source_id=w.source_id
@@ -4262,8 +4276,9 @@ def process_world_transfer_market(
                     WHEN lm.deal_type='loan' THEN lm.from_club_source_id
                     ELSE lm.to_club_source_id
                  END
+               LEFT JOIN club_transfer_flow seller_flow ON seller_flow.club_source_id=seller.source_id
                WHERE seller.has_squad IS TRUE
-                 AND coalesce(seller.squad_count,0)>16
+                 AND (coalesce(seller.squad_count,0)+coalesce(seller_flow.incoming,0)-coalesce(seller_flow.outgoing,0))>16
                  AND coalesce(w.market_value_eur,b.baseline_market_value,0)>100000
                  AND coalesce(b.baseline_overall,b.fc27_overall,60) BETWEEN 55 AND 92
                  AND (lp.last_permanent_on IS NULL OR lp.last_permanent_on<=%s-interval '6 months')
@@ -4277,6 +4292,7 @@ def process_world_transfer_market(
                  )
                ORDER BY random() LIMIT 60""",
             (game_state_id, game_date, game_state_id, game_date,
+             game_state_id, game_state_id,
              game_date, game_date, game_date, game_state_id),
         ).fetchall()
         if not candidates:
@@ -4287,13 +4303,28 @@ def process_world_transfer_market(
             value = int(candidate["market_value"] or 0)
             fee = max(50000, int(value * random.uniform(0.78, 1.12)))
             buyer = conn.execute(
-                """SELECT target.source_id,target.club_name,target.league_name,
+                """WITH club_transfer_flow AS (
+                       SELECT club_source_id,sum(incoming)::int AS incoming,sum(outgoing)::int AS outgoing
+                       FROM (
+                           SELECT to_club_source_id AS club_source_id,1 AS incoming,0 AS outgoing
+                           FROM sm27_world_transfer_deals
+                           WHERE game_state_id=%s AND stage IN ('completed','pending_arrival')
+                             AND deal_type='permanent'
+                           UNION ALL
+                           SELECT from_club_source_id AS club_source_id,0 AS incoming,1 AS outgoing
+                           FROM sm27_world_transfer_deals
+                           WHERE game_state_id=%s AND stage IN ('completed','pending_arrival')
+                             AND deal_type='permanent'
+                       ) movement GROUP BY club_source_id
+                   )
+                   SELECT target.source_id,target.club_name,target.league_name,
                           coalesce(target.team_strength,50)::int AS strength
                    FROM sm27_club_pool target
+                   LEFT JOIN club_transfer_flow target_flow ON target_flow.club_source_id=target.source_id
                    WHERE target.has_squad IS TRUE
                      AND target.source_id<>%s
                      AND target.league_code<>%s
-                     AND coalesce(target.squad_count,0) BETWEEN 17 AND 31
+                     AND (coalesce(target.squad_count,0)+coalesce(target_flow.incoming,0)-coalesce(target_flow.outgoing,0)) BETWEEN 17 AND 31
                      AND abs(coalesce(target.team_strength,50)-%s)<=22
                      AND coalesce(target.team_strength,50)>=%s-18
                      AND coalesce(target.team_strength,50)<=%s+22
@@ -4309,7 +4340,8 @@ def process_world_transfer_market(
                      ) <= CASE WHEN %s='GK' THEN 2 ELSE 4 END
                    ORDER BY abs(coalesce(target.team_strength,50)-%s),random()
                    LIMIT 1""",
-                (candidate["seller_source_id"], candidate["seller_league_code"],
+                (game_state_id,game_state_id,
+                 candidate["seller_source_id"], candidate["seller_league_code"],
                  candidate["seller_strength"], candidate["overall"],
                  candidate["overall"], fee, candidate["position"],
                  candidate["position"], candidate["seller_strength"]),
