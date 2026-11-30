@@ -444,6 +444,70 @@ def flag_for_nationality(value: str | None) -> str:
         return ""
 
 
+
+NATIONALITY_ENGLISH_OVERRIDES = {
+    "afrique du sud": "South Africa", "albanie": "Albania", "algerie": "Algeria",
+    "algérie": "Algeria", "alemania": "Germany", "allemagne": "Germany",
+    "almanya": "Germany", "angleterre": "England", "arabie saoudite": "Saudi Arabia",
+    "argentine": "Argentina", "australie": "Australia", "autriche": "Austria",
+    "avusturya": "Austria", "belçika": "Belgium", "belgique": "Belgium",
+    "biélorussie": "Belarus", "bielorussie": "Belarus", "belorussie": "Belarus",
+    "bosna-hersek": "Bosnia and Herzegovina", "bosnie-herzégovine": "Bosnia and Herzegovina",
+    "brasil": "Brazil", "brésil": "Brazil", "bulgarie": "Bulgaria",
+    "cap-vert": "Cape Verde", "cape verde islands": "Cape Verde",
+    "cameroun": "Cameroon", "chili": "Chile", "colombie": "Colombia",
+    "comores": "Comoros", "corée du sud": "South Korea",
+    "cote d'ivoire": "Ivory Coast", "côte d'ivoire": "Ivory Coast",
+    "côte d’ivoire": "Ivory Coast", "croatie": "Croatia",
+    "danemark": "Denmark", "dinamarca": "Denmark", "espagne": "Spain",
+    "españa": "Spain", "estonie": "Estonia", "finlande": "Finland",
+    "grèce": "Greece", "géorgie": "Georgia", "güney kore": "South Korea",
+    "hollanda": "Netherlands", "holland": "Netherlands", "hongrie": "Hungary",
+    "haïti": "Haiti", "irlande": "Ireland", "islande": "Iceland",
+    "israël": "Israel", "italie": "Italy", "japon": "Japan", "japón": "Japan",
+    "kosova": "Kosovo", "libye": "Libya", "macédoine du nord": "North Macedonia",
+    "malte": "Malta", "maroc": "Morocco", "mexique": "Mexico",
+    "moldavie": "Moldova", "monténégro": "Montenegro",
+    "pays-bas": "Netherlands", "république tchèque": "Czechia",
+    "republique tcheque": "Czechia", "royaume-uni": "United Kingdom",
+    "russie": "Russia", "serbie": "Serbia", "slovaquie": "Slovakia",
+    "slovénie": "Slovenia", "suisse": "Switzerland", "turquie": "Türkiye",
+    "ucrania": "Ukraine", "ukraine": "Ukraine",
+    "états-unis": "United States", "etats-unis": "United States",
+    "groot brittannië 🇬🇧": "United Kingdom",
+}
+NATIONALITY_FLAG_NAMES = {
+    "gb-eng": "England", "gb-sct": "Scotland", "gb-wls": "Wales",
+    "gb-nir": "Northern Ireland", "xk": "Kosovo", "kr": "South Korea",
+    "kp": "North Korea", "ci": "Ivory Coast", "cd": "DR Congo",
+    "cg": "Congo", "cz": "Czechia", "md": "Moldova", "mk": "North Macedonia",
+    "gb": "United Kingdom", "va": "Vatican City", "ps": "Palestine",
+}
+
+
+def canonical_nationality_name(value: str | None) -> str:
+    """Display one English country name for aliases, localized labels and ISO codes."""
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    key = raw.casefold()
+    if key in NATIONALITY_ENGLISH_OVERRIDES:
+        return NATIONALITY_ENGLISH_OVERRIDES[key]
+    flag = flag_for_nationality(raw)
+    if flag in NATIONALITY_FLAG_NAMES:
+        return NATIONALITY_FLAG_NAMES[flag]
+    try:
+        import pycountry
+        if flag and len(flag) == 2:
+            country = pycountry.countries.get(alpha_2=flag.upper())
+            if country:
+                return country.name
+        return pycountry.countries.lookup(raw).name
+    except (ImportError, LookupError, AttributeError):
+        return raw
+
+
+
 def backfill_player_nationality_flags(conn: Connection) -> int:
     """Persist and correct ISO flag codes for existing career players."""
     rows = conn.execute(
@@ -1230,11 +1294,16 @@ def market_options(
            GROUP BY c.league_code,c.league_name
            ORDER BY lower(c.league_name),c.league_name"""
     ).fetchall()
-    nationalities = [
-        {"value": row["nationality"], "label": row["nationality"],
-         "flag": flag_for_nationality(row["nationality"])}
-        for row in nationality_rows
-    ]
+    nationality_by_english: dict[str, dict] = {}
+    for row in nationality_rows:
+        label = canonical_nationality_name(row["nationality"])
+        if not label:
+            continue
+        flag = flag_for_nationality(row["nationality"])
+        current = nationality_by_english.get(label)
+        if current is None or (not current.get("flag") and flag):
+            nationality_by_english[label] = {"value": label, "label": label, "flag": flag}
+    nationalities = sorted(nationality_by_english.values(), key=lambda item: item["label"].casefold())
     leagues = []
     for row in league_rows:
         league = dict(row)
