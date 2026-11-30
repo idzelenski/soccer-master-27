@@ -4302,10 +4302,17 @@ def process_world_transfer_market(
                        AND pending.player_source_id=w.source_id
                        AND pending.stage='pending_arrival'
                  )
+                 -- Keep the active career's own roster in the career transfer engine.
+                 -- The world feed handles the other leagues independently.
+                 AND NOT EXISTS (
+                     SELECT 1 FROM players career_player
+                     WHERE career_player.game_state_id=%s
+                       AND career_player.external_id=w.source_id
+                 )
                ORDER BY random() LIMIT 60""",
             (game_state_id, game_date, game_state_id, game_date,
              game_state_id, game_state_id,
-             game_date, game_date, game_date, game_state_id),
+             game_date, game_date, game_date, game_state_id, game_state_id),
         ).fetchall()
         if not candidates:
             break
