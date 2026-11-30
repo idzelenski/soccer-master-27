@@ -377,3 +377,11 @@
 - Completed finals now generate a champion headline immediately when the final score establishes a winner; the winner's club crest is surfaced in the news item and the detail modal remains available. A drawn final is not assigned a false winner.
 - Fixed the remaining incoming-offer acceptance paths that still had a one-day delayed `visible_on` date; migration 022 repairs existing rows.
 - Added regression coverage for five tactical roles, their match-engine use, champion news, and transfer arrival visibility.
+
+
+## 98. SM27 — DATA REPAIR AND RELEASE CHECK — 2026-11-30
+- Applied the transfer-visibility data repair directly to Neon: 6 world deals and 9 career deals corrected; verification query returned 0 mismatches in either table. The same SQL remains in migration 022 for idempotent startup.
+- GitHub Actions passed for code commit `635c23209bd3b641202bc2465226a7152b29687a`.
+- The latest Render deployment record still reports live commit `208d16bd54cf25506264e26609d6e7818f2dae34`; the service is configured for auto-deploy, but the new SHA is not yet confirmed live. Do not claim the web app has been updated until a matching successful Render deploy is visible.
+- Added a final UI safeguard so that after formation changes, any set-piece assignment no longer in the starting XI is automatically reassigned to a player who is in the new XI.
+- Not yet implemented from the broader feature brief: full multi-league/cup/European/FIFA competition simulation and "Other World" tournament browser; complete 1 July season rollover with prize money and contract handling; the full multi-stage transfer negotiation workspace (exchange players, resale percentage, bonuses, contract role/term); own-player sale listing flow; 30 October annual award ceremony; five individual training choices per player; further profiling/optimization of standings, scouting, and transfer page load.

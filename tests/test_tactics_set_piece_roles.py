@@ -35,3 +35,12 @@ def test_news_names_the_winner_of_a_completed_final():
     assert 'row["headline"] = winner_name + " выиграл " + tournament_name + "!"' in news
     assert 'row["winner_name"] = winner_name' in news
     assert "стал победителем турнира" in news
+
+ 
+ 
+def test_role_assignments_are_repaired_when_the_formation_changes():
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    render = js.split("function renderTactics(", 1)[1].split("function setupTacticsInteractions(", 1)[0]
+    assert "preferredSetPiecePositions" in render
+    assert "if (!setPiecePlayers.some(player => String(player.id) === selectedRoleId))" in render
+    assert 'settings.set_piece_roles[role] = fallback ? String(fallback.id) : ""' in render

@@ -902,6 +902,18 @@ function renderTactics(players, tactics) {
     ["left_corner","Левый угловой"],["right_corner","Правый угловой"]
   ];
   const setPiecePlayers = state.tacticSlots.map(id => byId.get(String(id))).filter(Boolean);
+  settings.set_piece_roles ||= {};
+  const preferredSetPiecePositions = {
+    captain:["CM","CDM","CB"], penalty:["ST","CF","CAM"], free_kick:["CAM","CM","RM","LM"],
+    left_corner:["LW","LM","LWB"], right_corner:["RW","RM","RWB"]
+  };
+  for (const [role] of setPieceDefinitions) {
+    const selectedRoleId = String(settings.set_piece_roles[role] || "");
+    if (!setPiecePlayers.some(player => String(player.id) === selectedRoleId)) {
+      const fallback = setPiecePlayers.find(player => preferredSetPiecePositions[role].includes(String(player.position || "").toUpperCase())) || setPiecePlayers[0];
+      settings.set_piece_roles[role] = fallback ? String(fallback.id) : "";
+    }
+  }
   const setPieceRoleFields = setPieceDefinitions.map(([role,label]) => {
     const options = setPiecePlayers.map(player => '<option value="' + esc(player.id) + '" ' +
       (String(settings.set_piece_roles?.[role] || "") === String(player.id) ? "selected" : "") + '>' +
