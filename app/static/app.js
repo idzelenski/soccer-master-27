@@ -1669,7 +1669,19 @@ function renderTransfers(payload) {
     '</section>';
 }
 function renderMarketTransfers(payload) {
-  const items = (payload && payload.items) || [];
+  payload = payload || {};
+  const items = payload.items || [];
+  const incoming = payload.incoming || [];
+  const offerCards = incoming.map(function(offer) {
+    return '<article class="incoming-offer-card">' +
+      '<div class="incoming-offer-club">' + crest(offer.buyer_name,offer.buyer_logo) +
+      '<span><b>' + esc(offer.buyer_name) + '</b><small>Предложение за ' + esc(offer.player_name) + ' · OVR ' + Number(offer.overall||0) + '</small></span></div>' +
+      '<strong class="incoming-offer-value">' + money(offer.offer_amount) + '</strong>' +
+      '<div class="incoming-offer-actions">' +
+      '<button type="button" class="btn-primary" data-offer-decision="accept" data-offer-id="' + esc(offer.offer_id) + '">Принять</button>' +
+      '<button type="button" class="btn-quiet" data-offer-decision="reject" data-offer-id="' + esc(offer.offer_id) + '">Отклонить</button>' +
+      '</div></article>';
+  }).join('');
   const rows = items.map(function(item) {
     return '<tr data-market-player="' + esc(item.source_id) + '">' +
       '<td><div class="market-player-name-cell">' + flagIcon(item.nationality_flag || item.nationality,item.nationality) +
@@ -1680,10 +1692,14 @@ function renderMarketTransfers(payload) {
       '<td>' + (item.deal_type === 'loan' ? 'Аренда · ' + Number(item.loan_months || 0) + ' мес.' : 'Покупка') + '</td>' +
       '<td class="value">' + money(item.transfer_fee) + '</td><td>' + (item.transferred_at ? dateLabel(item.transferred_at) : '—') + '</td></tr>';
   }).join('');
-  return pageHead('ТРАНСФЕРНЫЙ ЦЕНТР','Трансферы','Недавние и крупные подтверждённые переходы в текущей карьере.') +
+  const incomingSection = '<section class="panel incoming-offers-panel"><div class="panel-head"><h3>Предложения по игрокам твоего клуба</h3><span>' + incoming.length + ' АКТИВНЫХ</span></div>' +
+    (offerCards || '<div class="market-awaiting compact"><b>Новых предложений нет</b><small>Когда другие клубы заинтересуются твоими футболистами, предложения появятся здесь.</small></div>') +
+    '</section>';
+  return pageHead('ТРАНСФЕРНЫЙ ЦЕНТР','Трансферы','Управляй входящими предложениями и смотри подтверждённые переходы.') +
+    incomingSection +
     '<section class="panel scouting-panel"><div class="panel-head"><h3>История трансферов</h3><span>' + items.length + ' СДЕЛОК</span></div>' +
     (rows ? '<div class="table-wrap"><table class="market-table"><thead><tr><th>ИГРОК</th><th>ОВР</th><th>ОТКУДА</th><th>КУДА</th><th>ТИП</th><th>СУММА</th><th>ДАТА</th></tr></thead><tbody>' + rows + '</tbody></table></div>' :
-      '<div class="market-awaiting"><span class="market-search-mark">⇄</span><b>Подтверждённых трансферов пока нет</b><small>Здесь появятся только завершённые переходы. Принятое предложение или начатые переговоры не считаются состоявшимся трансфером.</small></div>') +
+      '<div class="market-awaiting"><span class="market-search-mark">⇄</span><b>Подтверждённых трансферов пока нет</b><small>Здесь появятся только завершённые переходы. Принятое предложение отображается после прибытия игрока и следующего игрового дня.</small></div>') +
     '</section>';
 }
 function renderWatchlist(players) {
@@ -2190,6 +2206,15 @@ async function renderCurrent() {
       const payload=await api('/api/market/transfers');
       shell(renderMarketTransfers(payload),'Трансферы');
       document.querySelectorAll('[data-market-player]').forEach(row=>row.addEventListener('click',()=>showMarketPlayerDetails(row.dataset.marketPlayer)));
+      document.querySelectorAll('[data-offer-decision]').forEach(button=>button.addEventListener('click',async event=>{
+        event.preventDefault();
+        const id=button.dataset.offerId, decision=button.dataset.offerDecision;
+        try {
+          const result=await api('/api/market/incoming-offers/'+encodeURIComponent(id)+'?decision='+decision,{method:'POST'});
+          toast(result.message || (decision==='accept'?'Предложение принято':'Предложение отклонено'));
+          await renderCurrent();
+        } catch(error){toast(error.message,true);}
+      }));
     } else if (tab === 'watchlist') {
       const payload=await api('/api/market/watchlist');
       shell(renderWatchlist(payload),'Список отслеживания');
