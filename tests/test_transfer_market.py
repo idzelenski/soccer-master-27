@@ -16,7 +16,7 @@ def test_press_feed_is_on_overview_not_a_separate_tab():
     assert "if (tab === 'news')" not in js
     assert "SM27 DAILY" not in js
     html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-    assert html.count("sm27-world-market-fix-20261130") == 2
+    assert html.count("sm27-world-market-mark-20261130") == 2
     assert "sm27-scouting-media-20261129" not in html
 
 
@@ -182,7 +182,7 @@ def test_scouting_player_profile_has_explicit_mobile_button():
     assert "row.tagName !== 'BUTTON'" in js
     assert "touch-action:manipulation" in css
     assert "market-player-open:focus-visible" in css
-    assert html.count("sm27-world-market-fix-20261130") == 2
+    assert html.count("sm27-world-market-mark-20261130") == 2
 
 
 def test_curated_league_marks_use_centered_rpl_bear_and_ligue1_monogram():
@@ -191,7 +191,7 @@ def test_curated_league_marks_use_centered_rpl_bear_and_ligue1_monogram():
     css = (ROOT / "app" / "static" / "app.css").read_text(encoding="utf-8")
     assert "https://dezigma.com/files/logos/rpl/icon.svg" in main
     assert "https://assets.football-logos.cc/logos/norway/700x700/eliteserien--no-text.5ff5cbeb.png" in main
-    assert "https://covred.fr/cdn/shop/collections/1_a8ae7972-8aff-4dad-88dd-215799cdba28.webp" in main
+    assert "https://assets.footylogos.com/logos/ligue-1-france-logo-square-footylogos.png" in main
     assert "tournament-mark--rpl" in js
     assert "tournament-mark--eliteserien" in js
     assert "tournament-mark--ligue1" in js
