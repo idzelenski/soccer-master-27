@@ -1753,9 +1753,11 @@ def start_market_negotiations(
                            f"{counter:,}".replace(",", " ") + " в неделю.",
             }
         fee = int(current_deal["transfer_fee"] or 0)
-        total_cost = fee + int(current_deal["signing_bonus"] or 0)
-        if int(player["buyer_budget"] or 0) < total_cost:
-            raise HTTPException(status_code=409, detail="Недостаточно средств для суммы трансфера и подписного бонуса")
+        installments = max(1, min(6, int(current_deal["installments"] or 1)))
+        first_installment = (fee + installments - 1) // installments
+        signing_bonus = int(current_deal["signing_bonus"] or 0)
+        if int(player["buyer_budget"] or 0) < first_installment + signing_bonus:
+            raise HTTPException(status_code=409, detail="Недостаточно средств для первого платежа и подписного бонуса")
         arrival_on = game_date + timedelta(days=random.randint(2, 3))
         conn.execute(
             """UPDATE sm27_transfer_deals
@@ -1768,8 +1770,27 @@ def start_market_negotiations(
         )
         conn.execute(
             "UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
-            (total_cost, player["buyer_id"], save["id"]),
+            (signing_bonus, player["buyer_id"], save["id"]),
         )
+        if fee > 0 and current_deal["selling_club_id"]:
+            base_payment, remainder = divmod(fee, installments)
+            schedule = [
+                (
+                    save["id"], current_deal["id"], player["buyer_id"],
+                    current_deal["selling_club_id"],
+                    arrival_on + timedelta(days=30 * installment_index),
+                    base_payment + (1 if installment_index < remainder else 0),
+                )
+                for installment_index in range(installments)
+            ]
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    """INSERT INTO sm27_transfer_payments
+                       (game_state_id,deal_id,buyer_club_id,seller_club_id,due_on,amount)
+                       VALUES (%s,%s,%s,%s,%s,%s)
+                       ON CONFLICT (deal_id,due_on) DO NOTHING""",
+                    schedule,
+                )
         conn.execute(
             """UPDATE sm27_market_actions SET negotiation_stage='completed',
                    negotiation_status='pending_arrival',updated_at=now()
@@ -3915,7 +3936,7 @@ def process_career_transfer_market(
                  arrival_date.year + int(deal["contract_years"] or 3), arrival_date,
                  deal["player_id"], game_state_id),
             )
-            if deal["selling_club_id"]:
+            if deal["selling_club_id"] and deal["is_ai"]:
                 conn.execute(
                     "UPDATE clubs SET budget=budget+%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
                     (deal["transfer_fee"], deal["selling_club_id"], game_state_id),
@@ -3944,6 +3965,34 @@ def process_career_transfer_market(
                ON CONFLICT (game_state_id,event_key) DO NOTHING""",
             (game_state_id, "transfer-arrived:" + str(deal["id"]), headline, body,
              arrival_date, deal["player_source_id"]),
+        )
+
+    due_payments = conn.execute(
+        """SELECT id,buyer_club_id,seller_club_id,amount
+           FROM sm27_transfer_payments
+           WHERE game_state_id=%s AND paid_on IS NULL AND due_on<=%s
+           ORDER BY due_on,id""",
+        (game_state_id, game_date),
+    ).fetchall()
+    for payment in due_payments:
+        buyer_budget = conn.execute(
+            "SELECT budget FROM clubs WHERE id=%s AND game_state_id=%s FOR UPDATE",
+            (payment["buyer_club_id"], game_state_id),
+        ).fetchone()
+        if not buyer_budget or int(buyer_budget["budget"] or 0) < int(payment["amount"] or 0):
+            continue
+        conn.execute(
+            "UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+            (payment["amount"], payment["buyer_club_id"], game_state_id),
+        )
+        if payment["seller_club_id"]:
+            conn.execute(
+                "UPDATE clubs SET budget=budget+%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+                (payment["amount"], payment["seller_club_id"], game_state_id),
+            )
+        conn.execute(
+            "UPDATE sm27_transfer_payments SET paid_on=%s WHERE id=%s AND paid_on IS NULL",
+            (game_date, payment["id"]),
         )
 
     window = _transfer_window_name(game_date)
