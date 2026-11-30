@@ -79,3 +79,16 @@ CREATE TABLE IF NOT EXISTS sm27_transfer_payments (
 CREATE INDEX IF NOT EXISTS sm27_transfer_payments_due_idx
     ON sm27_transfer_payments(game_state_id, due_on)
     WHERE paid_on IS NULL;
+
+
+ALTER TABLE players ADD COLUMN IF NOT EXISTS loan_original_wage BIGINT;
+
+-- Correct older club-interest headlines so the feed always names the actual club.
+UPDATE sm27_news_items AS n
+SET headline = replace(n.headline, 'Клуб проявил интерес к ', c.name || ' проявил интерес к '),
+    body = c.name || ' публично сообщил об интересе к футболисту. Переговоры и переход не подтверждены.'
+FROM game_states AS gs
+JOIN clubs AS c ON c.id=gs.managed_club_id
+WHERE n.game_state_id=gs.id
+  AND n.category='club'
+  AND n.headline LIKE 'Клуб проявил интерес к %';
