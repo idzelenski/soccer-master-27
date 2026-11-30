@@ -2211,6 +2211,30 @@ def market_transfer_history(
         item = dict(row)
         item["nationality_flag"] = flag_for_nationality(item.get("nationality"))
         items.append(item)
+    world_rows = conn.execute(
+        """SELECT d.player_source_id AS source_id,w.name,w.nationality,
+                  coalesce(b.baseline_overall,b.fc27_overall,0)::int AS overall,
+                  d.transfer_fee,d.deal_type,d.loan_months,d.arrival_on AS transferred_at,
+                  seller.club_name AS from_club,seller.logo_url AS from_logo,
+                  seller.league_name AS from_league,seller.country AS from_country,
+                  buyer.club_name AS to_club,buyer.logo_url AS to_logo,
+                  buyer.league_name AS to_league,buyer.country AS to_country
+           FROM sm27_world_transfer_deals d
+           JOIN world_player_catalog w ON w.source_id=d.player_source_id
+           LEFT JOIN sm27_player_baseline_catalog b ON b.source_id=d.player_source_id
+           JOIN sm27_club_pool seller ON seller.source_id=d.from_club_source_id
+           JOIN sm27_club_pool buyer ON buyer.source_id=d.to_club_source_id
+           WHERE d.game_state_id=%s AND d.stage='completed' AND d.visible_on<=%s
+           ORDER BY d.arrival_on DESC,d.transfer_fee DESC LIMIT 100""",
+        (save["id"],game_date),
+    ).fetchall()
+    world_items = []
+    for row in world_rows:
+        item = dict(row)
+        item["nationality_flag"] = flag_for_nationality(item.get("nationality"))
+        item["scope"] = "world"
+        world_items.append(item)
+
     incoming_rows = conn.execute(
         """SELECT o.id AS offer_id,o.offer_amount,o.offered_at,o.expires_at,
                   p.external_id AS source_id,p.name AS player_name,p.overall,p.position,
@@ -2226,7 +2250,9 @@ def market_transfer_history(
     incoming = [dict(row) for row in incoming_rows]
     return {
         "items": serialise(items),
+        "world_items": serialise(world_items),
         "total": len(items),
+        "world_total": len(world_items),
         "incoming": serialise(incoming),
     }
 
