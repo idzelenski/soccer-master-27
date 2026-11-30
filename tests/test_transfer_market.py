@@ -23,6 +23,10 @@ def test_scouting_uses_generic_placeholders_and_normalized_english_nationalities
     assert "def canonical_nationality_name" in main
     assert '"bielorussie": "Belarus"' in main
     assert '"afrique du sud": "South Africa"' in main
+    assert '"vlag van brazilië": "Brazil"' in main
+    assert '"ban": "bd"' in main
+    assert '"geq": "gq"' in main
+    assert '"ple": "ps"' in main
     assert "canonical_nationality_name(row[\"nationality\"])" in main
     assert "flag_for_nationality(row[\"nationality\"]) == selected_flag" in main
 
