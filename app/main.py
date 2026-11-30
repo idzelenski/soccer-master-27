@@ -1785,7 +1785,11 @@ def start_market_negotiations(
         raise HTTPException(status_code=409, detail="Игрок уже выступает за твой клуб")
     if int(player["buyer_squad_size"] or 0) >= 32:
         raise HTTPException(status_code=409, detail="В составе твоего клуба уже 32 игрока. Освободи место перед трансфером.")
-    if player["club_id"] is not None and int(player["seller_squad_size"] or 0) <= 16:
+    if (
+        player["club_id"] is not None
+        and not (player["contract_end"] is not None and player["contract_end"] < game_date)
+        and int(player["seller_squad_size"] or 0) <= 16
+    ):
         raise HTTPException(status_code=409, detail="Клуб не может отпустить игрока: в составе должно остаться не менее 16 футболистов")
     window_open = (game_date.month in (6, 7, 8)) or game_date.month == 1
     if not window_open:
@@ -1894,7 +1898,10 @@ def start_market_negotiations(
         raise HTTPException(status_code=409, detail="Игрок уже согласовал переход и скоро прибудет")
     release_clause = int(player["release_clause"] or 0)
     pay_release_clause = bool(body.get("pay_release_clause")) and release_clause > 0
-    free_agent = player["club_id"] is None or player["contract_end"] is None or player["contract_end"] < game_date
+    free_agent = (
+        player["club_id"] is None
+        or (player["contract_end"] is not None and player["contract_end"] < game_date)
+    )
     amount = release_clause if pay_release_clause else max(0, int(body.get("offer_amount") or 0))
     bonus = max(0, int(body.get("signing_bonus") or 0))
     installments = max(1, min(6, int(body.get("installments") or 1)))
