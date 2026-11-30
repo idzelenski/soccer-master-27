@@ -1699,7 +1699,7 @@ function renderMarketTransfers(payload) {
         '<td><span class="rating">' + Number(item.overall || 0) + '</span></td>' +
         '<td><div class="team-cell">' + crest(item.from_club,item.from_logo) + '<span>' + esc(item.from_club || '—') + fromLeague + '</span></div></td>' +
         '<td><div class="team-cell">' + crest(item.to_club,item.to_logo) + '<span>' + esc(item.to_club || '—') + toLeague + '</span></div></td>' +
-        '<td>' + (item.deal_type === 'loan' ? 'Аренда · ' + Number(item.loan_months || 0) + ' мес.' : 'Покупка') + '</td>' +
+        '<td>' + (item.stage === 'pending_arrival' ? 'В пути' : 'Завершён') + ' · ' + (item.deal_type === 'loan' ? 'Аренда · ' + Number(item.loan_months || 0) + ' мес.' : 'Покупка') + '</td>' +
         '<td class="value">' + money(item.transfer_fee) + '</td><td>' + (item.transferred_at ? dateLabel(item.transferred_at) : '—') + '</td></tr>';
     }).join('');
   };
@@ -1945,14 +1945,28 @@ function bindMarketPlayerRows() {
     row.dataset.playerClickBound = 'true';
     const openProfile = function(event) {
       if (event.type === 'keydown') {
+        // A real button already synthesizes click for Enter/Space.
+        if (row.tagName === 'BUTTON' || event.target !== row) return;
         if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault();
-      } else if (row.tagName !== 'BUTTON' && event.target.closest('button,a,input,select,textarea')) {
-        return;
+      } else if (event.type === 'pointerup') {
+        // iOS Safari can occasionally miss a synthesized click on dense table rows.
+        if (event.pointerType === 'mouse') return;
+        if (row.tagName !== 'BUTTON' && event.target.closest('button,a,input,select,textarea')) return;
+        event.preventDefault();
+        row.dataset.marketPointerHandledAt = String(Date.now());
+      } else {
+        const handledAt = Number(row.dataset.marketPointerHandledAt || 0);
+        if (handledAt && Date.now() - handledAt < 800) {
+          row.dataset.marketPointerHandledAt = '0';
+          return;
+        }
+        if (row.tagName !== 'BUTTON' && event.target.closest('button,a,input,select,textarea')) return;
       }
       const sourceId = row.dataset.marketPlayer;
       if (sourceId) void showMarketPlayerDetails(sourceId);
     };
+    row.addEventListener('pointerup', openProfile);
     row.addEventListener('click', openProfile);
     row.addEventListener('keydown', openProfile);
   });
@@ -2240,6 +2254,7 @@ async function renderCurrent() {
       bindMarketPlayerRows();
       setupMarketScouting();
     } else if (tab === 'market-transfers') {
+      await api('/api/market/world-transfers/process',{method:'POST'});
       const payload=await api('/api/market/transfers');
       shell(renderMarketTransfers(payload),'Трансферы');
       bindMarketPlayerRows();

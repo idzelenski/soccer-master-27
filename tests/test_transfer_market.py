@@ -16,7 +16,7 @@ def test_press_feed_is_on_overview_not_a_separate_tab():
     assert "if (tab === 'news')" not in js
     assert "SM27 DAILY" not in js
     html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-    assert html.count("sm27-world-transfers-20261130") == 2
+    assert html.count("sm27-world-market-fix-20261130") == 2
     assert "sm27-scouting-media-20261129" not in html
 
 
@@ -182,7 +182,7 @@ def test_scouting_player_profile_has_explicit_mobile_button():
     assert "row.tagName !== 'BUTTON'" in js
     assert "touch-action:manipulation" in css
     assert "market-player-open:focus-visible" in css
-    assert html.count("sm27-world-transfers-20261130") == 2
+    assert html.count("sm27-world-market-fix-20261130") == 2
 
 
 def test_curated_league_marks_use_centered_rpl_bear_and_ligue1_monogram():

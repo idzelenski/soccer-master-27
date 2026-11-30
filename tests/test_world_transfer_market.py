@@ -57,6 +57,13 @@ def test_global_market_runs_during_career_simulation_and_is_returned_by_api():
     assert "JOIN sm27_club_pool buyer ON buyer.source_id=d.to_club_source_id" in history
     assert '"world_items": serialise(world_items)' in history
     assert '"world_total": len(world_items)' in history
+    assert "d.stage='pending_arrival'" in history
+    assert "d.visible_on<=%s" in history
+    assert '@app.post("/api/market/world-transfers/process")' in main
+    starter = main.split('@app.post("/api/market/world-transfers/process")', 1)[1].split(
+        '@app.get("/api/market/transfers")', 1
+    )[0]
+    assert 'process_world_transfer_market(conn, str(save["id"]), game_date)' in starter
 
 
 def test_transfers_screen_separates_world_history_from_current_career_history():
@@ -67,6 +74,11 @@ def test_transfers_screen_separates_world_history_from_current_career_history():
     assert "rowsFor(worldItems,true)" in js
     assert "item.from_league" in js
     assert "item.to_league" in js
+    assert "item.stage === 'pending_arrival' ? 'В пути' : 'Завершён'" in js
+    market_tab = js.split("} else if (tab === 'market-transfers')", 1)[1].split(
+        "} else if (tab === 'watchlist')", 1
+    )[0]
+    assert "api('/api/market/world-transfers/process',{method:'POST'})" in market_tab
 
 
 def test_scouting_player_rows_open_on_touch_and_keyboard():
@@ -78,6 +90,7 @@ def test_scouting_player_rows_open_on_touch_and_keyboard():
     assert "data-market-player=" in scouting
     assert 'tabindex="0" role="button"' in scouting
     assert "function bindMarketPlayerRows()" in js
+    assert "row.addEventListener('pointerup', openProfile)" in js
     assert "row.addEventListener('click', openProfile)" in js
     assert "row.addEventListener('keydown', openProfile)" in js
     assert "bindMarketPlayerRows();" in js
@@ -92,9 +105,9 @@ def test_russia_aliases_collapse_and_requested_league_emblems_have_square_assets
     assert '"ru": "Russia"' in main
     assert 'if flag in NATIONALITY_FLAG_NAMES' in main
     assert '"eliteserien" in title' in main
-    assert "assets.footylogos.com/logos/eliteserien-norway/eliteserien-norway-logo-footylogos.svg" in main
+    assert "assets.football-logos.cc/logos/norway/700x700/eliteserien--no-text.5ff5cbeb.png" in main
     assert "dezigma.com/files/logos/rpl/icon.svg" in main
-    assert "com.lfp.myligue.icon.2024-12-29-19-18-49.png" in main
+    assert "covred.fr/cdn/shop/collections/1_a8ae7972-8aff-4dad-88dd-215799cdba28.webp" in main
     assert '"russian federation": "Russia"' in main
     assert "tournament-mark--rpl" in js
     assert "tournament-mark--eliteserien" in js
@@ -102,3 +115,13 @@ def test_russia_aliases_collapse_and_requested_league_emblems_have_square_assets
     assert ".tournament-mark--rpl img" in css
     assert ".tournament-mark--eliteserien img" in css
     assert ".tournament-mark--ligue1 img" in css
+    assert "transform:scale(1.62)" in css
+    
+def test_nationality_options_deduplicate_by_iso_flag():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    options = main.split("def market_options(", 1)[1].split("@app.get(\"/api/market/players\")", 1)[0]
+    assert "nationality_by_identity" in options
+    assert 'identity = f"flag:{flag}"' in options
+    assert "NATIONALITY_FLAG_NAMES.get(flag, label)" in options
+    assert '"russian federation": "Russia"' in main
+

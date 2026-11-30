@@ -727,11 +727,11 @@ def tournament_logo_url(name: str | None, country: str | None = None) -> str | N
     if "serie a" in title:
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Serie%20A%20logo%202022.svg"
     if "ligue 1" in title:
-        return "https://dl.memuplay.com/new_market/img/com.lfp.myligue.icon.2024-12-29-19-18-49.png"
+        return "https://covred.fr/cdn/shop/collections/1_a8ae7972-8aff-4dad-88dd-215799cdba28.webp?crop=center&height=1200&v=1728034744&width=1200"
     if "eredivisie" in title:
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Eredivisie%20nieuw%20logo%202017-.svg"
     if "eliteserien" in title:
-        return "https://assets.footylogos.com/logos/eliteserien-norway/eliteserien-norway-logo-footylogos.svg"
+        return "https://assets.football-logos.cc/logos/norway/700x700/eliteserien--no-text.5ff5cbeb.png"
     if "belgian pro league" in title or ("pro league" in title and "belgium" in nation):
         return "https://commons.wikimedia.org/wiki/Special:FilePath/Belgian%20Pro%20League%20logo%20(2020,%20boxed).svg"
     if "süper lig" in title or "super lig" in title:
@@ -1384,16 +1384,30 @@ def market_options(
            GROUP BY c.league_code,c.league_name
            ORDER BY lower(c.league_name),c.league_name"""
     ).fetchall()
-    nationality_by_english: dict[str, dict] = {}
+    # Resolve aliases by ISO flag first. This also merges source labels such as
+    # "Russia" and "Russian Federation", even if pycountry returns a different
+    # official spelling for one of them.
+    nationality_by_identity: dict[str, dict] = {}
     for row in nationality_rows:
-        label = canonical_nationality_name(row["nationality"])
+        raw = str(row["nationality"] or "").strip()
+        label = canonical_nationality_name(raw)
         if not label:
             continue
-        flag = flag_for_nationality(row["nationality"])
-        current = nationality_by_english.get(label)
+        flag = flag_for_nationality(raw)
+        if flag:
+            label = NATIONALITY_FLAG_NAMES.get(flag, label)
+            identity = f"flag:{flag}"
+        else:
+            identity = f"name:{label.casefold()}"
+        current = nationality_by_identity.get(identity)
         if current is None or (not current.get("flag") and flag):
-            nationality_by_english[label] = {"value": label, "label": label, "flag": flag}
-    nationalities = sorted(nationality_by_english.values(), key=lambda item: item["label"].casefold())
+            nationality_by_identity[identity] = {
+                "value": label, "label": label, "flag": flag,
+            }
+    nationalities = sorted(
+        nationality_by_identity.values(),
+        key=lambda item: item["label"].casefold(),
+    )
     leagues = []
     for row in league_rows:
         league = dict(row)
@@ -2188,6 +2202,31 @@ def market_watchlist(
     return serialise(result)
 
 
+@app.post("/api/market/world-transfers/process")
+def process_world_transfers_for_current_save(
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    """Start this save's global market window once, without advancing the calendar."""
+    save = require_save(conn, str(manager["id"]))
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    window = _transfer_window_name(game_date)
+    if not window:
+        return {"ok": True, "window": None, "transfers_generated": 0}
+    process_world_transfer_market(conn, str(save["id"]), game_date)
+    run = conn.execute(
+        """SELECT transfers_generated
+           FROM sm27_world_transfer_window_runs
+           WHERE game_state_id=%s AND window_year=%s AND window_name=%s""",
+        (save["id"], game_date.year, window),
+    ).fetchone()
+    return {
+        "ok": True,
+        "window": window,
+        "transfers_generated": int(run["transfers_generated"] or 0) if run else 0,
+    }
+
+
 @app.get("/api/market/transfers")
 def market_transfer_history(
     manager: dict = Depends(manager_dep),
@@ -2217,7 +2256,8 @@ def market_transfer_history(
     world_rows = conn.execute(
         """SELECT d.player_source_id AS source_id,w.name,w.nationality,
                   coalesce(b.baseline_overall,b.fc27_overall,0)::int AS overall,
-                  d.transfer_fee,d.deal_type,d.loan_months,d.arrival_on AS transferred_at,
+                  d.transfer_fee,d.deal_type,d.loan_months,d.stage,
+                  d.arrival_on AS transferred_at,
                   seller.club_name AS from_club,seller.logo_url AS from_logo,
                   seller.league_name AS from_league,seller.country AS from_country,
                   buyer.club_name AS to_club,buyer.logo_url AS to_logo,
@@ -2227,7 +2267,9 @@ def market_transfer_history(
            LEFT JOIN sm27_player_baseline_catalog b ON b.source_id=d.player_source_id
            JOIN sm27_club_pool seller ON seller.source_id=d.from_club_source_id
            JOIN sm27_club_pool buyer ON buyer.source_id=d.to_club_source_id
-           WHERE d.game_state_id=%s AND d.stage='completed' AND d.visible_on<=%s
+           WHERE d.game_state_id=%s
+             AND (d.stage='pending_arrival'
+                  OR (d.stage='completed' AND d.visible_on<=%s))
            ORDER BY d.arrival_on DESC,d.transfer_fee DESC LIMIT 100""",
         (save["id"],game_date),
     ).fetchall()
