@@ -1677,11 +1677,12 @@ function renderMarketTransfers(payload) {
       '<td><span class="rating">' + Number(item.overall || 0) + '</span></td>' +
       '<td><div class="team-cell">' + crest(item.from_club,item.from_logo) + '<span>' + esc(item.from_club || '—') + '</span></div></td>' +
       '<td><div class="team-cell">' + crest(item.to_club,item.to_logo) + '<span>' + esc(item.to_club || '—') + '</span></div></td>' +
-      '<td class="value">' + money(item.transfer_fee) + '</td><td>' + (item.contract_end ? dateLabel(item.contract_end) : '—') + '</td></tr>';
+      '<td>' + (item.deal_type === 'loan' ? 'Аренда · ' + Number(item.loan_months || 0) + ' мес.' : 'Покупка') + '</td>' +
+      '<td class="value">' + money(item.transfer_fee) + '</td><td>' + (item.transferred_at ? dateLabel(item.transferred_at) : '—') + '</td></tr>';
   }).join('');
   return pageHead('ТРАНСФЕРНЫЙ ЦЕНТР','Трансферы','Недавние и крупные подтверждённые переходы в текущей карьере.') +
     '<section class="panel scouting-panel"><div class="panel-head"><h3>История трансферов</h3><span>' + items.length + ' СДЕЛОК</span></div>' +
-    (rows ? '<div class="table-wrap"><table class="market-table"><thead><tr><th>ИГРОК</th><th>ОВР</th><th>ОТКУДА</th><th>КУДА</th><th>СУММА</th><th>КОНТРАКТ ДО</th></tr></thead><tbody>' + rows + '</tbody></table></div>' :
+    (rows ? '<div class="table-wrap"><table class="market-table"><thead><tr><th>ИГРОК</th><th>ОВР</th><th>ОТКУДА</th><th>КУДА</th><th>ТИП</th><th>СУММА</th><th>ДАТА</th></tr></thead><tbody>' + rows + '</tbody></table></div>' :
       '<div class="market-awaiting"><span class="market-search-mark">⇄</span><b>Подтверждённых трансферов пока нет</b><small>Здесь появятся только завершённые переходы. Принятое предложение или начатые переговоры не считаются состоявшимся трансфером.</small></div>') +
     '</section>';
 }
