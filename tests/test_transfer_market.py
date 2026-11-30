@@ -6,6 +6,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_press_feed_is_on_overview_not_a_separate_tab():
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    assert '"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"' in main
+    assert '"Pragma": "no-cache"' in main
     assert "Новости СМИ" in js
     assert "renderNewsCards(data.news || [])" in js
     assert "api('/api/news?limit=8')" in js
