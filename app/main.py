@@ -367,6 +367,7 @@ FLAG_SPECIAL_CODES = {
     "democratic republic of the congo": "cd", "republic of korea": "kr", "guinea-bissau": "gw",
     "cape verde": "cv", "new zealand": "nz", "united states": "us", "united states of america": "us",
     "north korea": "kp", "iran": "ir", "ir iran": "ir", "ivory coast": "ci",
+    "angleterre":"gb-eng","england":"gb-eng","l angleterre":"gb-eng",
     "czech republic": "cz", "bolivia": "bo", "vietnam": "vn",
     "syria": "sy", "taiwan": "tw",
     "por": "pt", "prt": "pt", "ned": "nl", "nld": "nl", "ger": "de", "deu": "de", "sui": "ch", "che": "ch",
@@ -479,10 +480,30 @@ FIFA_NATIONALITY_CODE_NAMES = {
     "WAL":"Wales","ZAN":"Tanzania","ZAF":"South Africa","XK":"Kosovo","GB-ENG":"England",
     "GB-SCT":"Scotland","GB-WLS":"Wales","GB-NIR":"Northern Ireland"
 }
+NATIONALITY_FLAG_NAMES = {
+    "gb-eng":"England","gb-sct":"Scotland","gb-wls":"Wales","gb-nir":"Northern Ireland",
+    "xk":"Kosovo","kr":"South Korea","kp":"North Korea","ci":"Ivory Coast","cd":"DR Congo",
+    "cg":"Congo","cz":"Czechia","md":"Moldova","mk":"North Macedonia","gb":"United Kingdom",
+    "ru":"Russia","va":"Vatican City","ps":"Palestine","ir":"IR Iran","bo":"Bolivia",
+    "ba":"Bosnia and Herzegovina","cv":"Cape Verde","gw":"Guinea-Bissau",
+    "za":"South Africa","tz":"Tanzania","cf":"Central African Republic","gq":"Equatorial Guinea",
+    "cl":"Chile","ne":"Niger","ng":"Nigeria","ao":"Angola","zm":"Zambia","ht":"Haiti",
+    "hn":"Honduras","gm":"Gambia","bd":"Bangladesh","dz":"Algeria","eg":"Egypt",
+    "lu":"Luxembourg","ie":"Ireland","se":"Sweden","br":"Brazil","fr":"France",
+    "de":"Germany","nl":"Netherlands","us":"United States"
+}
+
+
 NATIONALITY_DISPLAY_ALIASES = {
     "zuid africa":"South Africa","zuid afrika":"South Africa",
     "bosnia":"Bosnia and Herzegovina","bosnia herzegovina":"Bosnia and Herzegovina",
     "bosna hersek":"Bosnia and Herzegovina","bosnie herzegovine":"Bosnia and Herzegovina",
+    "bosnie en herzegovina":"Bosnia and Herzegovina","bosnie herzégovine":"Bosnia and Herzegovina",
+    "belgie":"Belgium","duitsland":"Germany","nederland":"Netherlands","kaapverdie":"Cape Verde",
+    "algerije":"Algeria","ivoorkust":"Ivory Coast","ierland":"Ireland",
+    "zweden":"Sweden","noorwegen":"Norway","tsjechie":"Czechia","oostenrijk":"Austria",
+    "polen":"Poland","griekenland":"Greece","rusland":"Russia","spanje":"Spain",
+    "engeland":"England","schotland":"Scotland","zuid afrika":"South Africa",
     "cape verde islands":"Cape Verde","cabo verde":"Cape Verde","cap vert":"Cape Verde",
     "guinee bissau":"Guinea-Bissau","guinea bissau":"Guinea-Bissau",
     "drc":"DR Congo","rd congo":"DR Congo","rdc":"DR Congo","congo dr":"DR Congo",
@@ -497,6 +518,8 @@ NATIONALITY_DISPLAY_ALIASES = {
     "gb eng":"England","gb sct":"Scotland","gb wls":"Wales","gb nir":"Northern Ireland",
     "groot brittannie":"United Kingdom","irland":"Ireland","zanzibar":"Tanzania",
     "vlag van algeria":"Algeria","vlag van bosnie herzegovine":"Bosnia and Herzegovina",
+    "republique populaire de chine":"China","republique de chine":"Taiwan",
+    "china":"China","l angleterre":"England","angleterre":"England",
     "vlag van zuid afrika":"South Africa","vlag van kaapverdie":"Cape Verde",
     "kosova":"Kosovo","kosovo":"Kosovo","vatican":"Vatican City",
     "holland":"Netherlands","the netherlands":"Netherlands","ivory coast":"Ivory Coast",
@@ -517,6 +540,7 @@ def _nationality_key(value: str) -> str:
         if value.startswith(prefix):
             value = value[len(prefix):].strip()
             break
+    value = re.sub(r"^(?:l['’]|la |le |les )", "", value).strip()
     value = re.sub(r"[^a-z0-9]+", " ", value)
     return " ".join(value.split())
 
@@ -534,6 +558,18 @@ def _canonical_nationality_name_full(value: str | None) -> str:
         return ""
     if key in NATIONALITY_DISPLAY_ALIASES:
         return NATIONALITY_DISPLAY_ALIASES[key]
+    ascii_key = unicodedata.normalize("NFKD", key).encode("ascii", "ignore").decode("ascii")
+    for candidate in (key, ascii_key):
+        special_flag = FLAG_SPECIAL_CODES.get(candidate)
+        canonical_flag_name = NATIONALITY_FLAG_NAMES.get(special_flag or "")
+        if canonical_flag_name:
+            return canonical_flag_name
+    # Compare normalized keys as well: source labels can contain accents and Dutch prefixes.
+    for source_label, special_flag in FLAG_SPECIAL_CODES.items():
+        if _nationality_key(source_label) == key:
+            canonical_flag_name = NATIONALITY_FLAG_NAMES.get(special_flag)
+            if canonical_flag_name:
+                return canonical_flag_name
     aliases = globals().get("NATIONALITY_ENGLISH_OVERRIDES", {})
     for alias, label in aliases.items():
         if _nationality_key(alias) == key:
@@ -566,6 +602,32 @@ def canonical_nationality_name(value: str | None) -> str:
     """Return one normalized English label without recursive flag lookups."""
     return _canonical_nationality_name_full(value)
 
+
+
+def flag_for_nationality(value: str | None) -> str:
+    """Resolve canonical country labels and football-specific nations to rectangular flag codes."""
+    label = canonical_nationality_name(value)
+    key = (label or str(value or "")).strip().casefold()
+    if not key:
+        return ""
+    ascii_key = unicodedata.normalize("NFKD", key).encode("ascii", "ignore").decode("ascii")
+    for candidate in (key, ascii_key):
+        if candidate in FLAG_SPECIAL_CODES:
+            return FLAG_SPECIAL_CODES[candidate]
+    aliases = globals().get("NATIONALITY_ENGLISH_OVERRIDES", {})
+    lookup_name = aliases.get(key) or aliases.get(ascii_key) or label or ascii_key
+    try:
+        import pycountry
+        country = None
+        if len(key) == 3 and key.isalpha():
+            country = pycountry.countries.get(alpha_3=key.upper())
+        elif len(key) == 2 and key.isalpha():
+            country = pycountry.countries.get(alpha_2=key.upper())
+        if country is None:
+            country = pycountry.countries.lookup(lookup_name)
+        return (country.alpha_2 or "").lower()
+    except (ImportError, LookupError, AttributeError):
+        return ""
 
 
 def backfill_player_nationality_flags(conn: Connection) -> int:
