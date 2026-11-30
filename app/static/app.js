@@ -2253,7 +2253,7 @@ async function renderCurrent() {
     } else if (tab === 'watchlist') {
       const payload=await api('/api/market/watchlist');
       shell(renderWatchlist(payload),'Список отслеживания');
-      document.querySelectorAll('[data-market-player]').forEach(row=>row.addEventListener('click',()=>showMarketPlayerDetails(row.dataset.marketPlayer)));
+      bindMarketPlayerRows();
     } else if (tab === 'office') {
       const data = await loadTabData('home', () => api('/api/dashboard'));
       state.save = data.save;
