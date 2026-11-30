@@ -152,7 +152,8 @@ def test_ai_cannot_auto_sell_managed_club_players():
     assert "WHERE p.game_state_id=%s AND p.club_id<>%s" in career
     assert "status='pending'" in career
     assert 'if decision == "reject"' in response
-    assert 'if decision == "accept"' in response
+    assert 'decision not in {"accept", "reject"}' in response
+    assert "arrival_on = game_date + timedelta(days=random.randint(2, 3))" in response
     assert "UPDATE players SET club_id=NULL" in career
     assert "p.contract_end<%s" in career
 
