@@ -92,9 +92,10 @@ def test_russia_aliases_collapse_and_requested_league_emblems_have_square_assets
     assert '"ru": "Russia"' in main
     assert 'if flag in NATIONALITY_FLAG_NAMES' in main
     assert '"eliteserien" in title' in main
-    assert "eliteserien--no-text.5ff5cbeb.png" in main
-    assert "russian-premier-league-logo-footylogos.png" in main
-    assert "icon-download-ligue-1-app-officielle.jpg" in main
+    assert "assets.footylogos.com/logos/eliteserien-norway/eliteserien-norway-logo-footylogos.svg" in main
+    assert "dezigma.com/files/logos/rpl/icon.svg" in main
+    assert "com.lfp.myligue.icon.2024-12-29-19-18-49.png" in main
+    assert '"russian federation": "Russia"' in main
     assert "tournament-mark--rpl" in js
     assert "tournament-mark--eliteserien" in js
     assert "tournament-mark--ligue1" in js
