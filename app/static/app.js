@@ -813,9 +813,25 @@ function ensureTacticState(players, tactics) {
   state.tacticSettings = {
     build_up: "balanced", chance_creation: "balanced", pressing: "on_mistake",
     defensive_approach: "balanced", width: 50, depth: 55, tempo: "balanced",
-    focus: "balanced", player_roles: {}, ...(tactics.style || {})
+    focus: "balanced", set_piece_roles: {}, ...(tactics.style || {})
   };
-  state.tacticSettings.player_roles ||= {};
+  delete state.tacticSettings.player_roles;
+  state.tacticSettings.set_piece_roles ||= {};
+  const currentStarters = state.tacticSlots.map(id => existing.get(String(id))).filter(Boolean);
+  const preferredStarter = positions => currentStarters.find(player => positions.includes(String(player.position || "").toUpperCase())) || currentStarters[0] || null;
+  const defaults = {
+    captain: preferredStarter(["CM","CDM","CB"]),
+    penalty: preferredStarter(["ST","CF","CAM"]),
+    free_kick: preferredStarter(["CAM","CM","RM","LM"]),
+    left_corner: preferredStarter(["LW","LM","LWB"]),
+    right_corner: preferredStarter(["RW","RM","RWB"])
+  };
+  for (const [role,player] of Object.entries(defaults)) {
+    const selectedId = String(state.tacticSettings.set_piece_roles[role] || "");
+    if (!currentStarters.some(item => String(item.id) === selectedId)) {
+      state.tacticSettings.set_piece_roles[role] = player ? String(player.id) : "";
+    }
+  }
   const savedReserve = Array.isArray(state.tacticSettings.reserve_order) ? state.tacticSettings.reserve_order.map(String) : [];
   const assigned = new Set([...state.tacticSlots, ...state.tacticBench]);
   state.tacticReserve = savedReserve.filter(id => existing.has(id) && !assigned.has(id));
@@ -881,6 +897,18 @@ function renderTactics(players, tactics) {
       '<small>' + esc(p.position) + ' · резерв</small></span></button></div>' : '';
   }).join("");
   const settings = state.tacticSettings;
+  const setPieceDefinitions = [
+    ["captain","Капитан"],["penalty","Пенальти"],["free_kick","Штрафной"],
+    ["left_corner","Левый угловой"],["right_corner","Правый угловой"]
+  ];
+  const setPiecePlayers = state.tacticSlots.map(id => byId.get(String(id))).filter(Boolean);
+  const setPieceRoleFields = setPieceDefinitions.map(([role,label]) => {
+    const options = setPiecePlayers.map(player => '<option value="' + esc(player.id) + '" ' +
+      (String(settings.set_piece_roles?.[role] || "") === String(player.id) ? "selected" : "") + '>' +
+      esc(player.name) + ' · ' + esc(player.position) + '</option>').join("");
+    return '<label class="tactic-setting"><span>' + label + '</span><select data-set-piece-role="' + role +
+      '" class="select-input">' + options + '</select></label>';
+  }).join("");
   const select = (id,label,value,options) => `<label class="tactic-setting"><span>${label}</span><select id="${id}" class="select-input">${options.map(([v,l])=>`<option value="${v}" ${value===v?"selected":""}>${l}</option>`).join("")}</select></label>`;
   const options = {
     balanced:"Сбалансированно", short:"Короткий пас", direct:"Вертикальный пас", fast:"Быстрый выход",
@@ -914,8 +942,8 @@ function renderTactics(players, tactics) {
         ${select("focus","Акцент команды",settings.focus,[["balanced","Баланс"],["attack","Атака"],["defence","Оборона"],["left","Левый фланг"],["right","Правый фланг"],["centre","Центр поля"]])}
         <label class="tactic-setting"><span>Ширина атаки <b id="width-value">${settings.width}</b></span><input type="range" id="tactic-width" min="1" max="100" value="${settings.width}"></label>
         <label class="tactic-setting"><span>Высота линии <b id="depth-value">${settings.depth}</b></span><input type="range" id="tactic-depth" min="1" max="100" value="${settings.depth}"></label>
-        <div class="panel-head"><h3>Роли игроков</h3><span>Указания футболистам</span></div>
-        <div class="player-role-list">${state.tacticSlots.map((id,index)=>{const p=byId.get(id);return p?`<label class="tactic-setting"><span>${esc(p.name)}</span><select data-player-role="${esc(id)}" class="select-input">${[["balanced","Сбалансированно"],["attack","Подключаться в атаку"],["stay","Оставаться сзади"],["free","Свободная роль"],["press","Активный прессинг"]].map(([v,l])=>`<option value="${v}" ${(settings.player_roles[id]||"balanced")===v?"selected":""}>${l}</option>`).join("")}</select></label>`: ""}).join("")}</div>
+        <div class="panel-head"><h3>Роли</h3><span>Назначения на стандарты и капитан</span></div>
+        <div class="player-role-list">${setPieceRoleFields}</div>
       </aside>
     </div>`;
 }
@@ -1077,8 +1105,9 @@ function setupTacticsInteractions() {
     state.tacticSettings.depth=Number(event.target.value);
     document.getElementById("depth-value").textContent=event.target.value;
   });
-  document.querySelectorAll("[data-player-role]").forEach(node=>node.addEventListener("change",event=>{
-    state.tacticSettings.player_roles[event.target.dataset.playerRole]=event.target.value;
+  document.querySelectorAll("[data-set-piece-role]").forEach(node=>node.addEventListener("change",event=>{
+    state.tacticSettings.set_piece_roles ||= {};
+    state.tacticSettings.set_piece_roles[event.target.dataset.setPieceRole]=event.target.value;
   }));
   document.getElementById("save-tactics")?.addEventListener("click",saveTactics);
 }

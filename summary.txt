@@ -369,3 +369,11 @@
 - First CI run after commit `a8188636cec22331df40aaa54e6df88f9bcc3b47` compiled successfully but failed a legacy static test that still required the removed 10-row pagination controls.
 - Updated `tests/test_market_realism_release.py` to verify the new unbounded same-day feed and separate future-arrival queue instead of the removed "load 10 more" UX.
 - Application code was not changed in this test-only follow-up; rerun the full GitHub Actions suite before accepting the release.
+
+
+## 97. SM27 — SET-PIECE ROLES AND CHAMPION NEWS — 2026-11-30
+- Completed the five requested tactical assignments: captain, penalty taker, free-kick taker, left-corner taker, and right-corner taker. The old per-player tactical-role panel is removed; assignments are saved in the existing tactics JSON and validated against the starting XI.
+- Match simulation now uses the selected captain for a small leadership-rating bonus, the penalty taker for a share of penalty goals and missed-penalty events, and the free-kick/corner takers for a share of set-piece assists. Missing/unavailable assignments fall back to normal match simulation.
+- Completed finals now generate a champion headline immediately when the final score establishes a winner; the winner's club crest is surfaced in the news item and the detail modal remains available. A drawn final is not assigned a false winner.
+- Fixed the remaining incoming-offer acceptance paths that still had a one-day delayed `visible_on` date; migration 022 repairs existing rows.
+- Added regression coverage for five tactical roles, their match-engine use, champion news, and transfer arrival visibility.

@@ -2456,7 +2456,7 @@ def offer_market_player_loan(
             accepted_on,arrival_on,visible_on,last_message)
            VALUES (%s,%s,%s,%s,%s,'loan','pending_arrival',%s,%s,%s,%s,%s,%s,%s,%s)""",
         (save["id"], player["id"], source_id, player["club_id"], player["buyer_id"],
-         fee, wage_offer, months, game_date, game_date, arrival_on, arrival_on + timedelta(days=1),
+         fee, wage_offer, months, game_date, game_date, arrival_on, arrival_on,
          f"Аренда согласована на {months} мес. Прибытие {arrival_on.isoformat()}"),
     )
     conn.execute(
@@ -2814,14 +2814,33 @@ def market_news(
         else:
             outcome = row["away_name"] + " одержал победу"
         if "final" in stage:
-            row["headline"] = "Финал: " + row["home_name"] + " — " + row["away_name"] + " " + str(home_score) + ":" + str(away_score)
+            tournament_name = row.get("tournament_name") or "турнир"
+            original_home, original_away = row["home_name"], row["away_name"]
+            if home_score > away_score:
+                winner_name, winner_logo, runner_up = original_home, row.get("home_logo"), original_away
+            elif away_score > home_score:
+                winner_name, winner_logo, runner_up = original_away, row.get("away_logo"), original_home
+            else:
+                winner_name, winner_logo, runner_up = None, None, None
+            if winner_name:
+                row["winner_name"] = winner_name
+                row["headline"] = winner_name + " выиграл " + tournament_name + "!"
+                row["body"] = (
+                    winner_name + " победил " + runner_up + " в финале со счётом "
+                    + str(home_score) + ":" + str(away_score)
+                    + " и стал победителем турнира. Итог официально определён после завершения финального матча."
+                )
+                row["home_name"], row["home_logo"] = winner_name, winner_logo
+            else:
+                row["headline"] = "Финал: " + original_home + " — " + original_away + " " + str(home_score) + ":" + str(away_score)
+                row["body"] = "Финал завершился вничью. Победитель будет объявлен после определения результата турнира."
         elif row.get("is_managed_club"):
             row["headline"] = outcome + " — " + str(home_score) + ":" + str(away_score)
         elif total_goals >= 5:
             row["headline"] = "Результативный матч: " + row["home_name"] + " " + str(home_score) + ":" + str(away_score) + " " + row["away_name"]
         else:
             row["headline"] = (row.get("tournament_name") or "Футбол") + ": " + row["home_name"] + " " + str(home_score) + ":" + str(away_score) + " " + row["away_name"]
-        row["body"] = (row.get("tournament_name") or "Турнир") + ". Результат смоделирован в текущей карьере Soccer Master 27."
+        row.setdefault("body", (row.get("tournament_name") or "Турнир") + ". Результат смоделирован в текущей карьере Soccer Master 27.")
         news.append(row)
     news.sort(key=lambda item: item.get("news_date") or date.min, reverse=True)
     return serialise(news[:limit])
@@ -3553,6 +3572,11 @@ def update_tactics(body: TacticIn, manager: dict = Depends(manager_dep), conn: C
         raise HTTPException(status_code=422, detail="Один игрок не может одновременно находиться в стартовом составе и запасе")
     if any(player_id not in valid_ids for player_id in combined):
         raise HTTPException(status_code=422, detail="В тактике можно выбрать только игроков своего клуба")
+    set_piece_roles = body.style.get("set_piece_roles") or {}
+    if not isinstance(set_piece_roles, dict):
+        raise HTTPException(status_code=422, detail="Роли стандартов заданы некорректно")
+    if any(str(player_id) not in body.starting_xi for player_id in set_piece_roles.values() if player_id):
+        raise HTTPException(status_code=422, detail="Исполнители стандартов должны входить в стартовый состав")
     conn.execute(
         """INSERT INTO tactics (game_state_id,club_id,formation,mentality,style,starting_xi,bench)
            VALUES (%s,%s,%s,%s,%s,%s,%s)
@@ -3922,6 +3946,7 @@ def _match_lineups(
                   GREATEST(coalesce(d.suspension_matches,0),coalesce(p.suspension_matches,0)) AS suspension_matches,
                   p.form,p.morale,p.sharpness,p.fatigue,
                   coalesce(t.starting_xi,ARRAY[]::uuid[]) AS starting_xi,
+                  coalesce(t.style->'set_piece_roles','{}'::jsonb) AS set_piece_roles,
                   role.target_position
            FROM players p
            LEFT JOIN tactics t ON t.game_state_id=p.game_state_id AND t.club_id=p.club_id
@@ -3946,6 +3971,7 @@ def _match_lineups(
         club_id = str(player["club_id"])
         player["id"] = str(player["id"])
         player["starting_xi"] = [str(item) for item in (player.get("starting_xi") or [])]
+        player["set_piece_roles"] = dict(player.get("set_piece_roles") or {})
         if int(player.get("suspension_matches") or 0) > 0:
             suspended_ids.append(player["id"])
         by_club.setdefault(club_id, []).append(player)
@@ -4067,34 +4093,64 @@ def _record_match_detail(
             })
         record_by_id = {record["player_id"]: record for record in records}
         field_players = [player for player in starters if player.get("position") != "GK"] or starters
+        set_piece_roles = dict(starters[0].get("set_piece_roles") or {}) if starters else {}
+        role_players = {
+            role: next((player for player in starters if str(player["id"]) == str(set_piece_roles.get(role))), None)
+            for role in ("captain", "penalty", "free_kick", "left_corner", "right_corner")
+        }
+        captain = role_players.get("captain")
+        if captain and captain["id"] in record_by_id:
+            record_by_id[captain["id"]]["rating"] += 0.08
+        penalty_taker = next(
+            (player for player in field_players if role_players.get("penalty") and player["id"] == role_players["penalty"]["id"]),
+            None,
+        )
         scorer_weights = [_position_weight(str(player.get("position") or "CM"), "shots") for player in field_players]
         for _ in range(goals):
             if not field_players:
                 break
-            scorer = rng.choices(field_players, weights=scorer_weights, k=1)[0]
+            penalty_goal = bool(penalty_taker and rng.random() < 0.10)
+            scorer = penalty_taker if penalty_goal else rng.choices(field_players, weights=scorer_weights, k=1)[0]
             scorer_record = record_by_id[scorer["id"]]
             scorer_record["goals"] += 1
             scorer_record["rating"] += 0.82
             assist_player = None
-            if len(field_players) > 1 and rng.random() < 0.76:
+            if not penalty_goal and len(field_players) > 1 and rng.random() < 0.76:
                 assist_options = [player for player in field_players if player["id"] != scorer["id"]]
-                assist_player = rng.choice(assist_options)
+                set_piece_assist = next(
+                    (role_players[key] for key in rng.sample(("free_kick", "left_corner", "right_corner"), 3)
+                     if role_players.get(key) and role_players[key]["id"] != scorer["id"]
+                     and role_players[key]["id"] in record_by_id),
+                    None,
+                )
+                if set_piece_assist and rng.random() < 0.18:
+                    assist_player = set_piece_assist
+                else:
+                    assist_player = rng.choice(assist_options)
                 assist_record = record_by_id[assist_player["id"]]
                 assist_record["assists"] += 1
                 assist_record["rating"] += 0.42
             minute = rng.randint(3, 90)
+            event_type = "penalty_goal" if penalty_goal else "goal"
             goal_events.append({
                 "club_id": club_id,
                 "player_id": scorer["id"],
                 "assist_player_id": assist_player["id"] if assist_player else None,
                 "minute": minute,
-                "event_type": "goal",
+                "event_type": event_type,
             })
             event_rows.append((
-                fixture["id"], minute, "goal", club_id, scorer["id"],
+                fixture["id"], minute, event_type, club_id, scorer["id"],
                 assist_player["id"] if assist_player else None,
-                Jsonb({"simulated": True, "assist": assist_player["name"] if assist_player else None}),
+                Jsonb({"simulated": True, "penalty": penalty_goal, "assist": assist_player["name"] if assist_player else None}),
             ))
+        if penalty_taker and rng.random() < 0.035:
+            minute = rng.randint(10, 88)
+            event_rows.append((
+                fixture["id"], minute, "penalty_miss", club_id, penalty_taker["id"], None,
+                Jsonb({"simulated": True, "reason": "Удар с пенальти не достиг цели"}),
+            ))
+            record_by_id[penalty_taker["id"]]["shots"] += 1
 
         yellow_count = rng.choices([0, 1, 2, 3], weights=[0.08, 0.38, 0.40, 0.14], k=1)[0]
         card_candidates = [player for player in field_players]
