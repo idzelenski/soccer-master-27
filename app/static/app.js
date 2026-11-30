@@ -1618,7 +1618,7 @@ function renderTransfers(payload) {
   const players = payload.items || [];
   const rows = players.map(function(player) {
     const secondary = (player.secondary_positions || []).join(' · ');
-    return '<tr class="market-player-row" data-market-player="' + esc(player.source_id) + '">' +
+    return '<tr class="market-player-row" data-market-player="' + esc(player.source_id) + '" tabindex="0" role="button" aria-label="Открыть профиль ' + esc(player.name) + '">' +
       '<td><span class="rating">' + Number(player.overall || 0) + '</span></td>' +
       '<td><span class="potential-rating">' + Number(player.potential || 0) + '</span></td>' +
       '<td><div class="market-player-name-cell">' + flagIcon(player.nationality_flag || player.nationality, player.nationality) +
@@ -1933,6 +1933,25 @@ async function showMarketPlayerDetails(sourceId) {
     toast(error.message,true);
   }
 }
+function bindMarketPlayerRows() {
+  document.querySelectorAll('[data-market-player]').forEach(function(row) {
+    if (row.dataset.playerClickBound === 'true') return;
+    row.dataset.playerClickBound = 'true';
+    const openProfile = function(event) {
+      if (event.type === 'keydown') {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+      } else if (event.target.closest('button,a,input,select,textarea')) {
+        return;
+      }
+      const sourceId = row.dataset.marketPlayer;
+      if (sourceId) void showMarketPlayerDetails(sourceId);
+    };
+    row.addEventListener('click', openProfile);
+    row.addEventListener('keydown', openProfile);
+  });
+}
+
 function setupMarketScouting() {
   const form=document.getElementById('market-search-form');
   const rangeFormatters={
@@ -2212,11 +2231,12 @@ async function renderCurrent() {
         state.marketResults=payload;
       }
       shell(renderTransfers(payload),'Скаутинг');
+      bindMarketPlayerRows();
       setupMarketScouting();
     } else if (tab === 'market-transfers') {
       const payload=await api('/api/market/transfers');
       shell(renderMarketTransfers(payload),'Трансферы');
-      document.querySelectorAll('[data-market-player]').forEach(row=>row.addEventListener('click',()=>showMarketPlayerDetails(row.dataset.marketPlayer)));
+      bindMarketPlayerRows();
       document.querySelectorAll('[data-offer-decision]').forEach(button=>button.addEventListener('click',async event=>{
         event.preventDefault();
         const id=button.dataset.offerId, decision=button.dataset.offerDecision;
