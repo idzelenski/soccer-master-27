@@ -3899,6 +3899,11 @@ def process_career_transfer_market(
                 (deal["buying_club_id"], deal["weekly_wage_offer"], deal["weekly_wage_offer"],
                  deal["selling_club_id"], loan_end, deal["player_id"], game_state_id),
             )
+            if deal["selling_club_id"]:
+                conn.execute(
+                    "UPDATE clubs SET budget=budget+%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+                    (deal["transfer_fee"], deal["selling_club_id"], game_state_id),
+                )
         else:
             conn.execute(
                 """UPDATE players SET club_id=%s,
@@ -4249,6 +4254,9 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
             """UPDATE game_states SET season=%s,game_date=%s,simulation_cursor=%s,
                       last_autosave_at=now(),updated_at=now() WHERE id=%s""",
             (next_season, first_day, first_day, save["id"]),
+        )
+        process_career_transfer_market(
+            conn, str(save["id"]), first_day, str(save["managed_club_id"])
         )
         return {
             "ok": True,
