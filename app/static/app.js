@@ -1626,9 +1626,11 @@ function renderTransfers(payload) {
       '<td><span class="rating">' + Number(player.overall || 0) + '</span></td>' +
       '<td><span class="potential-rating">' + Number(player.potential || 0) + '</span></td>' +
       '<td><div class="market-player-name-cell">' + flagIcon(player.nationality_flag || player.nationality, player.nationality) +
-        '<span><b class="player-name-text">' + esc(player.name) + '</b><small class="market-player-nationality">' +
-        esc(nationalityLabel(player.nationality || '')) + ' · ' + Number(player.age || 0) + ' лет · ' + esc(player.position || '—') +
-        (secondary ? ' / ' + esc(secondary) : '') + '</small></span></div></td>' +
+        '<button type="button" class="market-player-open" data-market-player="' + esc(player.source_id) +
+        '" aria-label="Открыть профиль ' + esc(player.name) + '"><b class="player-name-text">' + esc(player.name) +
+        '</b><small class="market-player-nationality">' + esc(nationalityLabel(player.nationality || '')) +
+        ' · ' + Number(player.age || 0) + ' лет · ' + esc(player.position || '—') +
+        (secondary ? ' / ' + esc(secondary) : '') + '</small></button></div></td>' +
       '<td><div class="team-cell">' + crest(player.club_name || 'Клуб не указан',player.logo_url) + '<span>' + esc(player.club_name || '—') + '</span></div></td>' +
       '<td><div class="market-league-cell">' + tournamentMark(player.league_name || 'Лига',player.league_logo_url) + '<span>' + esc(player.league_name || '—') + '</span></div></td>' +
       '<td class="value">' + money(player.market_value) + '</td></tr>';
@@ -1945,7 +1947,7 @@ function bindMarketPlayerRows() {
       if (event.type === 'keydown') {
         if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault();
-      } else if (event.target.closest('button,a,input,select,textarea')) {
+      } else if (row.tagName !== 'BUTTON' && event.target.closest('button,a,input,select,textarea')) {
         return;
       }
       const sourceId = row.dataset.marketPlayer;
