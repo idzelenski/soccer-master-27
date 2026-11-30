@@ -12,6 +12,9 @@ def test_press_feed_is_on_overview_not_a_separate_tab():
     assert "['news','Новости СМИ']" not in js
     assert "if (tab === 'news')" not in js
     assert "SM27 DAILY" not in js
+    html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    assert html.count("sm27-transfer-market-20261130") == 2
+    assert "sm27-scouting-media-20261129" not in html
 
 
 def test_scouting_uses_generic_placeholders_and_normalized_english_nationalities():
