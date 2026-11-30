@@ -1628,3 +1628,48 @@ body {
   .incoming-offer-actions { grid-column:1 / -1; }
   .incoming-offer-actions button { flex:1; }
 }
+
+
+/* World-transfer feed and reliable touch targets for scouting rows. */
+.market-table tbody tr.market-player-row {
+  cursor:pointer;
+  touch-action:manipulation;
+  -webkit-tap-highlight-color:rgba(99,227,210,.16);
+}
+.market-table tbody tr.market-player-row:focus-visible {
+  outline:2px solid rgba(99,227,210,.85);
+  outline-offset:-2px;
+}
+.transfer-league-label {
+  display:block;
+  margin-top:3px;
+  color:#8095af;
+  font-size:9px;
+  line-height:1.2;
+  white-space:normal;
+}
+.tournament-mark--rpl,
+.tournament-mark--eliteserien {
+  background:transparent !important;
+  overflow:hidden;
+}
+.tournament-mark--rpl img,
+.tournament-mark--eliteserien img {
+  object-fit:contain !important;
+  object-position:center !important;
+  padding:0 !important;
+  transform:none !important;
+  background:transparent !important;
+}
+.tournament-mark--ligue1 {
+  overflow:hidden;
+  background:#135cff !important;
+  border-radius:4px !important;
+}
+.tournament-mark--ligue1 img {
+  object-fit:contain !important;
+  object-position:center !important;
+  padding:0 !important;
+  transform:none !important;
+  background:transparent !important;
+}
