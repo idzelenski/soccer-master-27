@@ -44,7 +44,17 @@ def dynamic_overall_modifier(player: dict[str, Any]) -> int:
     form_modifier = int(round(clamp((clamp(form, 0, 100) - 50) * 0.04, -2, 2)))
     morale_modifier = morale_overall_modifier(player.get("morale"))
     fitness_modifier = player_match_fitness_modifier(player)
-    return int(clamp(form_modifier + morale_modifier + fitness_modifier, -9, 6))
+    total_modifier = form_modifier + morale_modifier + fitness_modifier
+    recent_minutes = player.get("recent_minutes")
+    recent_rating = player.get("recent_average_rating")
+    if recent_minutes is not None and int(recent_minutes or 0) < 90:
+        try:
+            recent_rating_value = None if recent_rating is None else float(recent_rating)
+        except (TypeError, ValueError):
+            recent_rating_value = None
+        if recent_rating_value is None or recent_rating_value >= 6.4:
+            total_modifier = max(total_modifier, -4)
+    return int(clamp(total_modifier, -7, 6))
 
 
 POSITION_OVR_WEIGHTS: dict[str, dict[str, float]] = {
@@ -322,9 +332,11 @@ def calculate_season_development(
 
     form_factor = clamp((clamp(form_value, 0, 100) - 50) * 0.012, -0.6, 0.6)
     morale_factor = clamp((clamp(morale_value, 0, 100) - 70) * 0.008, -0.56, 0.24)
+    bench_only = minutes_ratio < 0.05 and average_rating is None
+    minimum_delta = -4 if bench_only else -7
     accumulated = clamp(
         age_factor + playing_factor + performance_factor + potential_factor
-        + form_factor + morale_factor + stored_progress, -8, 8
+        + form_factor + morale_factor + stored_progress, minimum_delta, 8
     )
     delta = math.trunc(accumulated)
     remainder = round(accumulated - delta, 3)
@@ -663,6 +675,61 @@ def _window_dates(
     return days
 
 
+def _spaced_round_dates(
+    candidate_dates: list[date],
+    round_count: int,
+    min_gap_days: int = 3,
+) -> list[date]:
+    """Choose evenly distributed rounds while guaranteeing recovery days."""
+    candidates = sorted(set(candidate_dates))
+    if round_count <= 0:
+        return []
+    if len(candidates) < round_count:
+        return []
+
+    targets = _evenly_spaced(candidates, round_count)
+    size = len(candidates)
+    costs: list[list[int | None]] = [[None] * round_count for _ in range(size)]
+    parents: list[list[int]] = [[-1] * round_count for _ in range(size)]
+    for index, candidate in enumerate(candidates):
+        costs[index][0] = (candidate - targets[0]).days ** 2
+
+    for round_index in range(1, round_count):
+        target = targets[round_index]
+        for index, candidate in enumerate(candidates):
+            best_cost = None
+            best_parent = -1
+            for previous_index in range(index):
+                previous_cost = costs[previous_index][round_index - 1]
+                if previous_cost is None:
+                    continue
+                if (candidate - candidates[previous_index]).days < min_gap_days:
+                    continue
+                cost = previous_cost + (candidate - target).days ** 2
+                if best_cost is None or cost < best_cost:
+                    best_cost = cost
+                    best_parent = previous_index
+            costs[index][round_index] = best_cost
+            parents[index][round_index] = best_parent
+
+    final_candidates = [
+        (costs[index][round_count - 1], index)
+        for index in range(size)
+        if costs[index][round_count - 1] is not None
+    ]
+    if not final_candidates:
+        return []
+    _, current = min(final_candidates)
+    selected = [candidates[current]]
+    for round_index in range(round_count - 1, 0, -1):
+        current = parents[current][round_index]
+        if current < 0:
+            return []
+        selected.append(candidates[current])
+    selected.reverse()
+    return selected
+
+
 def _combine_round_dates(
     weekend_dates: list[date],
     midweek_dates: list[date],
@@ -670,15 +737,11 @@ def _combine_round_dates(
 ) -> list[date]:
     if round_count <= 0:
         return []
-    extras = sorted(set(midweek_dates))[:round_count]
-    weekend_count = max(0, round_count - len(extras))
-    selected = _evenly_spaced(sorted(set(weekend_dates)), weekend_count)
-    result = sorted(set(selected + extras))
-    if len(result) < round_count:
-        candidates = sorted(set(weekend_dates + midweek_dates))
-        result = _evenly_spaced(candidates, round_count)
-    return result[:round_count]
-
+    candidates = sorted(set(weekend_dates + midweek_dates))
+    selected = _spaced_round_dates(candidates, round_count, min_gap_days=3)
+    if len(selected) == round_count:
+        return selected
+    return _evenly_spaced(candidates, round_count)
 
 def league_schedule_dates(
     tournament_name: str,
@@ -700,7 +763,7 @@ def league_schedule_dates(
         second += [date(year + 1, 3, 17), date(year + 1, 4, 14)]
         first_rounds = round_count // 2
         second_rounds = round_count - first_rounds
-        return _evenly_spaced(first, first_rounds) + _evenly_spaced(sorted(set(second)), second_rounds)
+        return _spaced_round_dates(first, first_rounds) + _spaced_round_dates(sorted(set(second)), second_rounds)
 
     # Premier League: 33 weekend rounds plus five designated midweek rounds.
     if "premier league" in name and ("england" in nation or "royaume" in nation or "kingdom" in nation):
@@ -813,10 +876,7 @@ def league_schedule_dates(
         available_midweeks = _window_dates(date(year, 3, 11), date(year, 11, 25), (2,))
         midweek_count = min(14, max(0, round_count - 30))
         weekend_count = round_count - midweek_count
-        return sorted(
-            _evenly_spaced(weekends, weekend_count)
-            + _evenly_spaced(available_midweeks, midweek_count)
-        )
+        return _spaced_round_dates(weekends + available_midweeks, round_count)
 
     if "norway" in nation or "norwegian" in name or "eliteserien" in name:
         start, end = date(year, 3, 15), date(year, 11, 15)

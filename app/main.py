@@ -562,6 +562,8 @@ def _canonical_nationality_name_full(value: str | None) -> str:
     key = _nationality_key(raw)
     if not key:
         return ""
+    if key in {"turkey", "turkiye"}:
+        return "Turkey"
     if key in NATIONALITY_DISPLAY_ALIASES:
         return NATIONALITY_DISPLAY_ALIASES[key]
     ascii_key = unicodedata.normalize("NFKD", key).encode("ascii", "ignore").decode("ascii")
@@ -2546,9 +2548,10 @@ def market_transfer_history(
            LEFT JOIN clubs seller ON seller.id=d.selling_club_id
            LEFT JOIN clubs buyer ON buyer.id=d.buying_club_id
            WHERE d.game_state_id=%s AND d.stage IN ('pending_arrival','completed')
+             AND (d.selling_club_id=%s OR d.buying_club_id=%s)
              AND (d.stage='pending_arrival' OR d.visible_on<=%s)
            ORDER BY d.arrival_on DESC,d.transfer_fee DESC LIMIT 500""",
-        (save["id"], game_date),
+        (save["id"],save["managed_club_id"],save["managed_club_id"],game_date),
     ).fetchall()
     items = []
     for row in rows:
@@ -2560,7 +2563,7 @@ def market_transfer_history(
                   coalesce(b.baseline_overall,b.fc27_overall,0)::int AS overall,
                   d.contract_end,
                   d.transfer_fee,d.deal_type,d.loan_months,d.stage,
-                  d.proposed_on AS transferred_at,d.arrival_on,
+                  d.arrival_on AS transferred_at,d.arrival_on,
                   seller.club_name AS from_club,seller.logo_url AS from_logo,
                   seller.league_name AS from_league,seller.country AS from_country,
                   buyer.club_name AS to_club,buyer.logo_url AS to_logo,
@@ -2570,10 +2573,10 @@ def market_transfer_history(
            LEFT JOIN sm27_player_baseline_catalog b ON b.source_id=d.player_source_id
            JOIN sm27_club_pool seller ON seller.source_id=d.from_club_source_id
            JOIN sm27_club_pool buyer ON buyer.source_id=d.to_club_source_id
-           WHERE d.game_state_id=%s AND d.proposed_on=%s
+           WHERE d.game_state_id=%s AND d.arrival_on=%s
              AND (d.stage='pending_arrival'
                   OR (d.stage='completed' AND d.visible_on<=%s))
-           ORDER BY overall DESC,d.transfer_fee DESC LIMIT 200""",
+           ORDER BY overall DESC,d.transfer_fee DESC""",
         (save["id"],game_date,game_date),
     ).fetchall()
     world_items = []
@@ -2581,6 +2584,28 @@ def market_transfer_history(
         item = dict(row)
         item["nationality_flag"] = flag_for_nationality(item.get("nationality"))
         item["scope"] = "world"
+        world_items.append(item)
+
+    local_today_rows = conn.execute(
+        """SELECT d.player_source_id AS source_id,p.name,p.nationality,p.overall,p.contract_end,
+                  d.proposed_on,d.stage,d.transfer_fee,d.deal_type,d.loan_months,
+                  d.arrival_on AS transferred_at,d.arrival_on,
+                  seller.name AS from_club,seller.logo_url AS from_logo,seller.league AS from_league,
+                  buyer.name AS to_club,buyer.logo_url AS to_logo,buyer.league AS to_league
+           FROM sm27_transfer_deals d
+           JOIN players p ON p.id=d.player_id
+           LEFT JOIN clubs seller ON seller.id=d.selling_club_id
+           LEFT JOIN clubs buyer ON buyer.id=d.buying_club_id
+           WHERE d.game_state_id=%s AND d.arrival_on=%s
+             AND d.stage IN ('pending_arrival','completed')
+             AND (d.stage='pending_arrival' OR d.visible_on<=%s)
+           ORDER BY d.transfer_fee DESC""",
+        (save["id"],game_date,game_date),
+    ).fetchall()
+    for row in local_today_rows:
+        item = dict(row)
+        item["nationality_flag"] = flag_for_nationality(item.get("nationality"))
+        item["scope"] = "career"
         world_items.append(item)
 
     incoming_rows = conn.execute(
@@ -2711,7 +2736,7 @@ def market_news(
     save = require_save(conn, str(manager["id"]))
     limit = max(1, min(int(limit or 30), 50))
     press_rows = conn.execute(
-        """SELECT n.category,n.headline,n.body,n.occurred_on AS news_date,
+        """SELECT n.id,n.event_key,n.category,n.headline,n.body,n.occurred_on AS news_date,
                   n.player_source_id,w.name AS player_name
            FROM sm27_news_items n
            LEFT JOIN world_player_catalog w ON w.source_id=n.player_source_id
@@ -2720,7 +2745,7 @@ def market_news(
         (save["id"], limit),
     ).fetchall()
     fixture_rows = conn.execute(
-        """SELECT f.id,f.match_date::date AS news_date,f.stage,f.home_score,f.away_score,
+        """SELECT f.id AS fixture_id,f.id,f.match_date::date AS news_date,f.stage,f.home_score,f.away_score,
                   h.name AS home_name,h.logo_url AS home_logo,
                   a.name AS away_name,a.logo_url AS away_logo,
                   t.name AS tournament_name,t.logo_url AS tournament_logo,
@@ -3322,6 +3347,8 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
                   coalesce(season_stats.saves,0)::int AS season_saves,
                   coalesce(season_stats.clean_sheets,0)::int AS season_clean_sheets,
                   season_stats.average_rating AS season_average_rating,
+                  coalesce(recent_stats.recent_minutes,0)::int AS recent_minutes,
+                  recent_stats.recent_average_rating,
                   COALESCE(
                     p.suspension_return_date,
                     (
@@ -3355,6 +3382,19 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
              WHERE s.player_id=p.id AND s.game_state_id=p.game_state_id
                AND f.season=%s AND f.status='completed'
            ) season_stats ON true
+           LEFT JOIN LATERAL (
+             SELECT coalesce(sum(last_five.minutes_played),0)::int AS recent_minutes,
+                    avg(last_five.rating)::float AS recent_average_rating
+             FROM (
+               SELECT s.minutes_played,s.rating
+               FROM fixture_player_stats s
+               JOIN fixtures f ON f.id=s.fixture_id AND f.game_state_id=s.game_state_id
+               WHERE s.player_id=p.id AND s.game_state_id=p.game_state_id
+                 AND f.season=%s AND f.status='completed' AND s.minutes_played>0
+               ORDER BY f.match_date DESC,f.id DESC
+               LIMIT 5
+             ) last_five
+           ) recent_stats ON true
            WHERE p.game_state_id=%s AND p.club_id=%s
              AND COALESCE(p.original_data->>'roster_excluded','false') <> 'true'
            ORDER BY CASE p.position WHEN 'GK' THEN 0
@@ -3362,7 +3402,7 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
                      WHEN 'CDM' THEN 2 WHEN 'CM' THEN 2 WHEN 'CAM' THEN 2
                      WHEN 'RM' THEN 3 WHEN 'LM' THEN 3 WHEN 'RW' THEN 4 WHEN 'LW' THEN 4 ELSE 5 END,
                     p.overall DESC, p.name""",
-        (save["game_date"], save["season"], save["id"], save["managed_club_id"]),
+        (save["game_date"], save["season"], save["season"], save["id"], save["managed_club_id"]),
     ).fetchall()
     result = []
     game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
@@ -3635,7 +3675,7 @@ def advance_position_training(conn: Connection, game_state_id: str, club_id: str
 def update_player_season_development(
     conn: Connection, game_state_id: str, season: str
 ) -> dict[str, int]:
-    """Age players and update POT as a forecast, never a hard OVR ceiling."""
+    """Apply one end-of-season OVR/POT update with a protected bench-only decline."""
     rows = conn.execute(
         """WITH season_stats AS (
                SELECT s.player_id,
@@ -3659,11 +3699,14 @@ def update_player_season_development(
                ) played_clubs
                GROUP BY club_id
            )
-           SELECT p.id,p.overall,p.potential,p.age,p.original_data,
+           SELECT p.id,p.overall,p.potential,p.age,p.position,p.attributes,p.market_value,
+                  p.market_value_source,p.original_data,p.form,p.morale,p.growth_progress,
+                  c.league,c.country,
                   coalesce(ss.minutes_played,0)::int AS minutes_played,
                   ss.average_rating,
                   coalesce(tm.team_matches,0)::int AS team_matches
            FROM players p
+           JOIN clubs c ON c.id=p.club_id AND c.game_state_id=p.game_state_id
            LEFT JOIN season_stats ss ON ss.player_id=p.id
            LEFT JOIN team_matches tm ON tm.club_id=p.club_id
            WHERE p.game_state_id=%s
@@ -3674,6 +3717,7 @@ def update_player_season_development(
 
     updates = []
     potential_change_total = 0
+    overall_change_total = 0
     for row in rows:
         player = dict(row)
         matches = int(player.get("team_matches") or 0)
@@ -3691,8 +3735,6 @@ def update_player_season_development(
         average_rating = player.get("average_rating")
         potential_delta = 0
 
-        # POT is the expected career trajectory. Consistent performances can revise
-        # the forecast; a poor season or bad luck can lower it. OVR is never capped by it.
         if average_rating is not None:
             rating = float(average_rating)
             if rating >= 7.30 and minutes_ratio >= 0.45 and age <= 30:
@@ -3702,42 +3744,87 @@ def update_player_season_development(
         elif minutes_ratio < 0.10 and age <= 23:
             potential_delta = -1
 
-        # Small career-level uncertainty: forecast quality is not perfectly predictable.
         luck_seed = hashlib.sha256(f"{game_state_id}:{player['id']}:{season}".encode("utf-8")).hexdigest()
         luck = int(luck_seed[:8], 16) % 100
         if potential_delta > 0 and luck < 8 and age <= 25:
             potential_delta += 1
         elif potential_delta < 0 and luck < 18:
             potential_delta -= 1
+        new_potential = int(max(40, min(100, potential + potential_delta)))
 
-        new_potential = int(clamp(potential + potential_delta, 40, 100))
+        overall_delta, next_growth_progress = calculate_season_development(
+            overall=overall,
+            potential=new_potential,
+            age=age,
+            minutes_played=minutes,
+            team_matches=matches,
+            average_rating=float(average_rating) if average_rating is not None else None,
+            form=player.get("form"),
+            morale=player.get("morale"),
+            growth_progress=player.get("growth_progress"),
+        )
+        new_overall = max(40, min(100, overall + overall_delta))
+        attributes = dict(player.get("attributes") or {})
+        new_attributes = develop_attributes_for_season(
+            str(player.get("position") or "CM"), attributes, overall_delta, season
+        )
         new_age = min(45, age + 1)
-        original_data["sm27_potential_forecast"] = {
+
+        current_value = max(0, int(player.get("market_value") or 0))
+        old_model_value = estimated_market_value(
+            overall, potential, age, player.get("league") or "",
+            player.get("country") or "", attributes,
+        )
+        new_model_value = estimated_market_value(
+            new_overall, new_potential, new_age, player.get("league") or "",
+            player.get("country") or "", new_attributes,
+        )
+        adjusted_value = (
+            int(max(10_000, min(200_000_000, round(current_value * new_model_value / max(1, old_model_value)))))
+            if current_value > 0 else new_model_value
+        )
+        value_source = str(player.get("market_value_source") or "SM27 estimate")
+        next_value_source = (
+            f"{value_source} + SM27 season adjustment"
+            if value_source in {"Transfermarkt", "SofaScore"}
+            else "SM27 live estimate"
+        )
+        original_data["sm27_season_development"] = {
             "season": season,
-            "forecast": new_potential,
-            "previous_forecast": potential,
-            "season_average_rating": round(float(average_rating), 2) if average_rating is not None else None,
-            "minutes_ratio": round(minutes_ratio, 3),
-            "is_hard_ceiling": False,
+            "overall_before": overall,
+            "overall_after": new_overall,
+            "overall_delta": overall_delta,
+            "potential_before": potential,
+            "potential_after": new_potential,
+            "minutes_played": minutes,
+            "team_matches": matches,
+            "average_rating": round(float(average_rating), 2) if average_rating is not None else None,
+            "bench_only_decline_cap": 4,
         }
         original_data["sm27_last_progressed_season"] = season
-        updates.append((new_age, new_potential, Jsonb(original_data), player["id"], game_state_id))
+        updates.append((
+            new_age, new_potential, new_overall, Jsonb(new_attributes),
+            adjusted_value, next_value_source, next_growth_progress,
+            Jsonb(original_data), player["id"], game_state_id,
+        ))
         potential_change_total += potential_delta
+        overall_change_total += overall_delta
 
     if updates:
         with conn.cursor() as cursor:
             cursor.executemany(
                 """UPDATE players
-                   SET age=%s,potential=%s,original_data=%s,updated_at=now()
+                   SET age=%s,potential=%s,overall=%s,attributes=%s,
+                       market_value=%s,market_value_source=%s,growth_progress=%s,
+                       original_data=%s,updated_at=now()
                    WHERE id=%s AND game_state_id=%s""",
                 updates,
             )
     return {
         "players": len(updates),
-        "overall_change": 0,
+        "overall_change": overall_change_total,
         "potential_change": potential_change_total,
     }
-
 
 def _allocate_integer(total: int, weights: list[float]) -> list[int]:
     if not weights:
@@ -3914,7 +4001,14 @@ def _record_match_detail(
                 "name": player["name"],
                 "position": player["position"],
                 "minutes_played": 90,
-                "rating": 6.05 + (float(player.get("effective_overall") or player["overall"]) - 65) * 0.035 + rng.uniform(-0.34, 0.38),
+                "rating": (
+                    6.35 + rng.uniform(-0.18, 0.18)
+                    + min(0.30, (key_alloc[index] if index < len(key_alloc) else 0) * 0.04)
+                    + min(0.25, (tackle_alloc[index] if index < len(tackle_alloc) else 0) * 0.025)
+                    + min(0.25, (interception_alloc[index] if index < len(interception_alloc) else 0) * 0.035)
+                    + min(0.20, (sot_alloc[index] if index < len(sot_alloc) else 0) * 0.04)
+                    + (pass_accuracy - 0.82) * 0.75
+                ),
                 "goals": 0,
                 "assists": 0,
                 "shots": shot_alloc[index] if index < len(shot_alloc) else 0,
@@ -5428,6 +5522,74 @@ def simulate_matchday(
             conn,str(save["id"]),
             [uuid.UUID(result["fixture_id"]) for result in completed],
         )
+        completed_competitions = {
+            (str(row.get("tournament_id")), str(row.get("season") or save.get("season") or ""))
+            for row in rows if row.get("tournament_id")
+        }
+        for tournament_id_value, tournament_season in completed_competitions:
+            remaining = conn.execute(
+                """SELECT count(*)::int AS scheduled FROM fixtures
+                   WHERE game_state_id=%s AND tournament_id=%s AND season=%s
+                     AND status='scheduled'""",
+                (save["id"],tournament_id_value,tournament_season),
+            ).fetchone()
+            if int(remaining["scheduled"] or 0) > 0:
+                continue
+            tournament = conn.execute(
+                "SELECT name,tournament_type FROM tournaments WHERE id=%s",
+                (tournament_id_value,),
+            ).fetchone()
+            if not tournament:
+                continue
+            winner = None
+            if tournament["tournament_type"] == "league":
+                winner = conn.execute(
+                    """SELECT c.id,c.name,ct.points,ct.goal_difference
+                       FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
+                       WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+                       ORDER BY ct.points DESC,coalesce(ct.goal_difference,0) DESC,
+                                ct.goals_for DESC,c.name LIMIT 1""",
+                    (save["id"],tournament_id_value,tournament_season),
+                ).fetchone()
+            else:
+                final_match = conn.execute(
+                    """SELECT home_club_id,away_club_id,home_score,away_score,
+                              home_penalties,away_penalties
+                       FROM fixtures
+                       WHERE game_state_id=%s AND tournament_id=%s AND season=%s
+                         AND status='completed'
+                       ORDER BY match_date DESC,id DESC LIMIT 1""",
+                    (save["id"],tournament_id_value,tournament_season),
+                ).fetchone()
+                if final_match:
+                    home_won = (
+                        int(final_match["home_score"] or 0) > int(final_match["away_score"] or 0)
+                        or (
+                            int(final_match["home_score"] or 0) == int(final_match["away_score"] or 0)
+                            and int(final_match["home_penalties"] or 0) > int(final_match["away_penalties"] or 0)
+                        )
+                    )
+                    winner_id = final_match["home_club_id"] if home_won else final_match["away_club_id"]
+                    winner = conn.execute(
+                        "SELECT id,name FROM clubs WHERE id=%s AND game_state_id=%s",
+                        (winner_id,save["id"]),
+                    ).fetchone()
+            if winner:
+                headline = f"{winner['name']} — победитель турнира «{tournament['name']}»"
+                body = (
+                    f"{winner['name']} выиграл(а) турнир «{tournament['name']}» в сезоне "
+                    f"{tournament_season}. Итог зафиксирован после завершения всех матчей соревнования."
+                )
+                conn.execute(
+                    """INSERT INTO sm27_news_items
+                       (game_state_id,event_key,category,headline,body,occurred_on)
+                       VALUES (%s,%s,'tournament',%s,%s,%s)
+                       ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+                    (
+                        save["id"],f"winner:{tournament_id_value}:{tournament_season}",
+                        headline,body,last_match_date,
+                    ),
+                )
     if rows:
         conn.execute(
             """UPDATE game_states SET game_date=%s,simulation_cursor=%s,last_simulated_at=now(),
@@ -5674,8 +5836,26 @@ def tournament_details(
 
     standings_rows = conn.execute(
         """SELECT c.id AS club_id,c.name,c.logo_url,ct.played,ct.won,ct.drawn,ct.lost,
-                  ct.goals_for,ct.goals_against,ct.goal_difference,ct.points
+                  ct.goals_for,ct.goals_against,ct.goal_difference,ct.points,
+                  coalesce(last5.results,'[]'::json) AS form
            FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
+           LEFT JOIN LATERAL (
+             SELECT json_agg(recent.result ORDER BY recent.match_date ASC,recent.fixture_id ASC) AS results
+             FROM (
+               SELECT f.id AS fixture_id,f.match_date::date AS match_date,
+                      CASE WHEN f.home_club_id=ct.club_id
+                           THEN CASE WHEN f.home_score>f.away_score THEN 'W'
+                                     WHEN f.home_score=f.away_score THEN 'D' ELSE 'L' END
+                           ELSE CASE WHEN f.away_score>f.home_score THEN 'W'
+                                     WHEN f.away_score=f.home_score THEN 'D' ELSE 'L' END
+                      END AS result
+               FROM fixtures f
+               WHERE f.game_state_id=ct.game_state_id AND f.tournament_id=ct.tournament_id
+                 AND f.season=ct.season AND f.status='completed'
+                 AND (f.home_club_id=ct.club_id OR f.away_club_id=ct.club_id)
+               ORDER BY f.match_date DESC,f.id DESC LIMIT 5
+             ) recent
+           ) last5 ON true
            WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
            ORDER BY ct.points DESC,coalesce(ct.goal_difference,0) DESC,ct.goals_for DESC,c.name""",
         (save["id"], tournament_id, save["season"]),
@@ -5715,18 +5895,8 @@ def tournament_details(
            ORDER BY goals DESC,average_rating DESC,c.name""",
         (save["id"], tournament_id, save["season"]),
     ).fetchall()
-    match_rows = conn.execute(
-        """SELECT f.id,f.match_date,f.matchday,f.stage,f.status,f.home_score,f.away_score,
-                  f.home_xg,f.away_xg,h.name AS home_name,h.logo_url AS home_logo,
-                  a.name AS away_name,a.logo_url AS away_logo
-           FROM fixtures f
-           JOIN clubs h ON h.id=f.home_club_id
-           JOIN clubs a ON a.id=f.away_club_id
-           WHERE f.game_state_id=%s AND f.tournament_id=%s AND f.season=%s
-           ORDER BY f.match_date,f.matchday,f.id
-           LIMIT 700""",
-        (save["id"],tournament_id,save["season"]),
-    ).fetchall()
+    # The standings view does not render match rows; avoid fetching hundreds of unused records.
+    match_rows: list[dict] = []
     totals = conn.execute(
         """SELECT count(*) FILTER (WHERE status='completed')::int AS played_matches,
                   count(*) FILTER (WHERE status='scheduled')::int AS scheduled_matches,
@@ -5754,14 +5924,30 @@ def standings(manager: dict = Depends(manager_dep), conn: Connection = Depends(d
     save = require_save(conn, str(manager["id"]))
     rows = conn.execute(
         """SELECT c.name,c.logo_url,ct.played,ct.won,ct.drawn,ct.lost,ct.goals_for,ct.goals_against,
-                  ct.goal_difference,ct.points
+                  ct.goal_difference,ct.points,coalesce(last5.results,'[]'::json) AS form
            FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
+           LEFT JOIN LATERAL (
+             SELECT json_agg(recent.result ORDER BY recent.match_date ASC,recent.fixture_id ASC) AS results
+             FROM (
+               SELECT f.id AS fixture_id,f.match_date::date AS match_date,
+                      CASE WHEN f.home_club_id=ct.club_id
+                           THEN CASE WHEN f.home_score>f.away_score THEN 'W'
+                                     WHEN f.home_score=f.away_score THEN 'D' ELSE 'L' END
+                           ELSE CASE WHEN f.away_score>f.home_score THEN 'W'
+                                     WHEN f.away_score=f.home_score THEN 'D' ELSE 'L' END
+                      END AS result
+               FROM fixtures f
+               WHERE f.game_state_id=ct.game_state_id AND f.tournament_id=ct.tournament_id
+                 AND f.season=ct.season AND f.status='completed'
+                 AND (f.home_club_id=ct.club_id OR f.away_club_id=ct.club_id)
+               ORDER BY f.match_date DESC,f.id DESC LIMIT 5
+             ) recent
+           ) last5 ON true
            WHERE ct.game_state_id=%s AND ct.season=%s
            ORDER BY ct.points DESC,coalesce(ct.goal_difference,0) DESC,ct.goals_for DESC,c.name""",
         (save["id"], save["season"]),
     ).fetchall()
     return serialise([dict(row) for row in rows])
-
 
 @app.get("/api/data-status")
 def data_status(conn: Connection = Depends(db_dep)) -> dict:

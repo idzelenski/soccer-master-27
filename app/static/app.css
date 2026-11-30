@@ -1741,3 +1741,25 @@ body {
   cursor:not-allowed;
 }
 #world-transfers-load-more { min-width:180px; }
+
+
+/* Competition form: last five completed results. */
+.standings-form{display:flex;align-items:center;gap:4px;min-width:68px}
+.standings-form .form-square{display:inline-block;width:12px;height:12px;border-radius:3px;flex:0 0 12px}
+.standings-form .form-win{background:#36c879}
+.standings-form .form-draw{background:#e4bb4d}
+.standings-form .form-loss{background:#e26767}
+.standings-form .form-empty{color:var(--muted,#7f9388)}
+.news-card-clickable{cursor:pointer;transition:transform .16s ease,border-color .16s ease}
+.news-card-clickable:hover{transform:translateY(-2px)}
+.news-card-more{display:inline-block;margin-top:8px;color:var(--accent,#41d98b);font-weight:700}
+.news-detail-modal h2{margin:10px 42px 14px 0}
+.news-detail-body{white-space:pre-wrap;line-height:1.65;color:var(--text,#eaf4ed)}
+.news-detail-club{display:flex;align-items:center;gap:10px;margin:12px 0}
+.match-key-moments{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0 18px}
+.match-key-moments>div{display:flex;flex-direction:column;gap:7px;padding:12px;border:1px solid var(--line,#263c32);border-radius:12px}
+.match-key-moment{font-size:12px;line-height:1.45}
+.match-key-moment b{color:var(--accent,#41d98b);margin-right:4px}
+.match-player-table .gk-row .field-only{display:none}
+.match-player-table .field-row .keeper-only{display:none}
+@media(max-width:640px){.match-key-moments{grid-template-columns:1fr}.standings-form{gap:3px}.standings-form .form-square{width:10px;height:10px;flex-basis:10px}}

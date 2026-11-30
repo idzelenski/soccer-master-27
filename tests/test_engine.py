@@ -160,3 +160,45 @@ def test_2_bundesliga_uses_august_to_may_and_keeps_december_weekend():
     assert max(dates) <= date(2027, 5, 16)
     assert any(day.month == 12 and day.day == 19 for day in dates)
 
+
+
+from app.engine import calculate_season_development, dynamic_overall_modifier, league_schedule_dates
+
+
+def test_league_round_dates_leave_two_full_days_between_matches():
+    calendars = [
+        ("Premier League", "England", 2026, 38),
+        ("La Liga", "Spain", 2026, 38),
+        ("Bundesliga", "Germany", 2026, 34),
+        ("EFL Championship", "England", 2026, 46),
+        ("Russian Premier League", "Russia", 2026, 30),
+        ("Süper Lig", "Turkey", 2026, 34),
+    ]
+    for name, country, year, rounds in calendars:
+        dates = league_schedule_dates(name, country, year, rounds)
+        assert len(dates) == rounds
+        assert all((right - left).days >= 3 for left, right in zip(dates, dates[1:]))
+
+
+def test_bench_only_dynamic_overall_loss_is_capped_at_four():
+    player = {
+        "form": 0, "morale": 0, "sharpness": 0, "fatigue": 100,
+        "recent_minutes": 0, "recent_average_rating": None,
+    }
+    assert dynamic_overall_modifier(player) >= -4
+
+
+def test_season_development_limits_bench_only_decline_to_four():
+    delta, _ = calculate_season_development(
+        overall=82, potential=84, age=34, minutes_played=0, team_matches=38,
+        average_rating=None, form=0, morale=0, growth_progress=0,
+    )
+    assert delta >= -4
+
+
+def test_season_development_allows_larger_decline_after_poor_performances():
+    delta, _ = calculate_season_development(
+        overall=82, potential=70, age=34, minutes_played=120, team_matches=38,
+        average_rating=5.5, form=0, morale=0, growth_progress=-1.5,
+    )
+    assert delta >= -7

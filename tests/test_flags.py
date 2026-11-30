@@ -39,3 +39,8 @@ def test_turkish_catalog_nationalities_resolve_to_rectangular_flag_codes():
 
 def test_palestine_iso_alpha2_flag_resolves():
     assert flag_for_nationality("PS") == "ps"
+
+
+def test_turkish_nationality_variants_resolve():
+    for nationality in ("Turkey", "Türkiye", "Turkiye"):
+        assert flag_for_nationality(nationality) == "tr"

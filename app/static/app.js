@@ -23,7 +23,7 @@ document.addEventListener('touchmove', function(event) {
   const maxY = document.documentElement.scrollHeight - window.innerHeight;
   if ((y <= 0 && dy > 0) || (y >= maxY - 1 && dy < 0)) event.preventDefault();
 }, {passive:false});
-const state = { manager: null, save: null, summary: null, clubs: [], leagues: [], tab: 'home', squad: [], fixtures: [], tactics: null, search: '', league: '', clubTotal: 0, clubOffset: 0, calendarMonth: null, calendarRefreshPending: false, selectedCalendarDate: null, selectedTournamentId: null, tacticSlots: [], tacticBench: [], selectedTacticSlot: null, selectedTacticPlayer: null, tacticReserve: [], tacticSettings: {}, tacticFormation: '4-3-3', tabCache: {}, tabLoads: {}, cacheEpoch: 0, preloadStarted: false, creatingSave: false, marketSearch: '', marketPosition: '', marketFilters: {name:'',nationality:'',club:'',league:'',position:'',contractYear:0,freeAgents:false,ageMin:16,ageMax:50,valueMin:0,valueMax:1000000000,overallMin:40,overallMax:99,potentialMin:40,potentialMax:99}, marketFilterLabels:{}, marketOptions:null, marketSubmitted:false, marketResults:{items:[],total:0} };
+const state = { manager: null, save: null, summary: null, clubs: [], leagues: [], tab: 'home', squad: [], fixtures: [], tactics: null, search: '', league: '', clubTotal: 0, clubOffset: 0, calendarMonth: null, calendarRefreshPending: false, selectedCalendarDate: null, selectedTournamentId: null, tacticSlots: [], tacticBench: [], selectedTacticSlot: null, selectedTacticPlayer: null, tacticReserve: [], tacticSettings: {}, tacticFormation: '4-3-3', tabCache: {}, tabLoads: {}, cacheEpoch: 0, preloadStarted: false, creatingSave: false, newsItems: [], marketSearch: '', marketPosition: '', marketFilters: {name:'',nationality:'',club:'',league:'',position:'',contractYear:0,freeAgents:false,ageMin:16,ageMax:50,valueMin:0,valueMax:1000000000,overallMin:40,overallMax:99,potentialMin:40,potentialMax:99}, marketFilterLabels:{}, marketOptions:null, marketSubmitted:false, marketResults:{items:[],total:0} };
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const initials = (value) => String(value || 'SM').split(/[\s-]+/).slice(0,2).map((part) => part[0] || '').join('').toUpperCase();
@@ -51,7 +51,7 @@ function flagAssetUrl(code) {
   const names = {
     'almanya':'de','belcika':'be','italya':'it','avusturya':'at','hollanda':'nl',
     'guney kore':'kr','fildisi sahili':'ci','nijerya':'ng','romanya':'ro','sirbistan':'rs',
-    'turkiye':'tr','cekya':'cz','portekiz':'pt','bosna-hersek':'ba',
+    'turkey':'tr','turkiye':'tr','cekya':'cz','portekiz':'pt','bosna-hersek':'ba',
     'france':'fr','francia':'fr','francia':'fr','espagne':'es','españa':'es',
     'spain':'es','argentina':'ar','argentin':'ar','germany':'de','allemagne':'de','brésil':'br','brasil':'br',
     'brazil':'br','italie':'it','italy':'it','portugal':'pt','portugal':'pt',
@@ -975,13 +975,14 @@ function syncTacticSelectionUI() {
 }
 function setupTacticsInteractions() {
   document.getElementById("formation")?.addEventListener("change",event=>{
-    const result=optimiseLineup(state.squad,event.target.value);
-    state.tacticSlots=result.starters.map(player=>String(player.id));
-    state.tacticBench=result.remaining.slice(0,7).map(player=>String(player.id));
-    state.tacticReserve=[];
+    const previousXI=state.tacticSlots.map(id=>state.squad.find(player=>String(player.id)===String(id))).filter(Boolean);
+    const result=optimiseLineup(previousXI,event.target.value);
+    const preservedIds=result.starters.map(player=>String(player.id));
+    const missing=previousXI.map(player=>String(player.id)).filter(id=>!preservedIds.includes(id));
+    state.tacticSlots=preservedIds.concat(missing).slice(0,11);
+    state.tacticFormation=event.target.value;
     state.selectedTacticPlayer=null;
     state.selectedTacticSlot=null;
-    state.tacticFormation=event.target.value;
     redrawTactics();
   });
   document.getElementById("auto-lineup")?.addEventListener("click",()=>{
@@ -1405,15 +1406,27 @@ async function showMatchDetails(fixtureId) {
         <em>${esc(event.club_name || '')}</em>
       </div>`;
     }).join('');
-    const playerRows = players.map(player => `<tr class="${player.is_mvp ? 'mvp-row' : ''}">
-      <td>${player.is_mvp ? '<b class="mvp-mark">MVP</b>' : ''}${esc(player.name)}</td>
-      <td>${esc(player.club_name)}</td>
-      <td><b class="rating">${Number(player.rating).toFixed(1)}</b></td>
-      <td>${player.minutes_played}'</td>
-      <td>${player.goals}</td><td>${player.assists}</td><td>${player.shots}</td>
-      <td>${player.passes}</td><td>${player.accurate_passes}</td>
-      <td>${player.yellow_cards ? '🟨 ' + player.yellow_cards : '—'} ${player.red_cards ? '🟥 ' + player.red_cards : ''}</td>
-    </tr>`).join('');
+    const playerRows = players.map(player => {
+      const goalkeeper = String(player.position || '').toUpperCase() === 'GK';
+      const specialStats = goalkeeper
+        ? 'Сейвы: ' + Number(player.saves || 0) + (player.clean_sheet ? ' · Сухой матч' : '')
+        : 'Удары: ' + Number(player.shots || 0) + ' · Отборы: ' + Number(player.tackles || 0) + ' · Перехваты: ' + Number(player.interceptions || 0);
+      return '<tr class="' + (player.is_mvp ? 'mvp-row' : '') + '">' +
+        '<td>' + (player.is_mvp ? '<b class="mvp-mark">MVP</b>' : '') + esc(player.name) + '</td>' +
+        '<td>' + esc(player.club_name) + '</td><td><b class="rating">' + Number(player.rating).toFixed(1) + '</b></td>' +
+        '<td>' + Number(player.minutes_played || 0) + "'</td><td>" + Number(player.goals || 0) + '</td><td>' + Number(player.assists || 0) + '</td>' +
+        '<td>' + Number(player.passes || 0) + '</td><td>' + Number(player.passes ? Math.round(Number(player.accurate_passes || 0) * 100 / Number(player.passes)) : 0) + '%</td>' +
+        '<td>' + specialStats + '</td><td>' + (player.yellow_cards ? '🟨 ' + player.yellow_cards : '—') + ' ' + (player.red_cards ? '🟥 ' + player.red_cards : '') + '</td></tr>';
+    }).join('');
+    const keyMoments = events.filter(event => ['goal','penalty_goal','own_goal','penalty_miss','red_card'].includes(event.event_type));
+    const teamKeyMoments = club => keyMoments.filter(event => event.club_name === club).map(event => {
+      const detail = event.detail || {};
+      const label = event.event_type === 'penalty_miss' ? 'Пенальти не забит' : event.event_type === 'red_card' ? 'Красная карточка' :
+        event.event_type === 'own_goal' ? 'Автогол' : event.event_type === 'penalty_goal' ? 'Гол с пенальти' : 'Гол';
+      return '<div class="match-key-moment"><b>' + Number(event.minute || 0) + "'</b> " + esc(event.player_name || label) +
+        ' · ' + label + (event.assist_name ? ' · пас: ' + esc(event.assist_name) : '') +
+        (detail.reason ? ' · ' + esc(detail.reason) : '') + '</div>';
+    }).join('') || '<small>Ключевых эпизодов нет</small>';
     const modal = document.createElement('div');
     modal.id = 'match-detail-modal';
     modal.className = 'match-modal-backdrop';
@@ -1425,8 +1438,9 @@ async function showMatchDetails(fixtureId) {
         <strong>${fixture.status === 'completed' ? fixture.home_score + ' : ' + fixture.away_score : '— : —'}</strong>
         <div>${crest(fixture.away_name,fixture.away_logo,'large')}<b>${esc(fixture.away_name)}</b></div>
       </div>
+      ${hasStats ? '<section class="match-key-moments"><div><b>' + esc(fixture.home_name) + '</b>' + teamKeyMoments(fixture.home_name) + '</div><div><b>' + esc(fixture.away_name) + '</b>' + teamKeyMoments(fixture.away_name) + '</div></section>' : ''}
       ${data.historical_estimate ? '<div class="catalog-note estimate-note">Историческая реконструкция статистики. Итог матча сохранён, индивидуальные показатели и рейтинг рассчитаны приблизительно.</div>' : ''}
-      ${!hasStats ? '<div class="empty-state"><strong>Матч ещё не сыгран</strong>После симуляции появятся события, рейтинги и полная статистика.</div>' : ''}
+      ${!hasStats ? '<div class="empty-state"><strong>Матч ещё не сыгран</strong>После симуляции появятся события, рейтинги и статистика.</div>' : ''}
       ${hasStats ? `<section class="match-modal-section"><h3>Статистика матча</h3>
         ${matchStatRow('Владение',home.possession,away.possession,'%')}
         ${matchStatRow('Удары',home.shots,away.shots)}
@@ -1440,11 +1454,11 @@ async function showMatchDetails(fixtureId) {
         ${matchStatRow('Жёлтые карточки',home.yellow_cards,away.yellow_cards)}
         ${matchStatRow('Красные карточки',home.red_cards,away.red_cards)}
       </section>
-      <section class="match-modal-section"><h3>Игроки и оценки</h3><div class="table-wrap"><table class="match-player-table">
-        <thead><tr><th>Игрок</th><th>Клуб</th><th>Оценка</th><th>Мин.</th><th>Г</th><th>А</th><th>У</th><th>П</th><th>Точн.</th><th>Карточки</th></tr></thead>
+      <section class="match-modal-section"><h3>Ход матча</h3><div class="match-timeline">${timeline || '<div class="empty-state">События матча не записаны</div>'}</div></section>
+      <section class="match-modal-section"><h3>Оценки игроков</h3><div class="table-wrap"><table class="match-player-table">
+        <thead><tr><th>Игрок</th><th>Клуб</th><th>Оценка</th><th>Мин.</th><th>Г</th><th>А</th><th>П</th><th>Точн.</th><th>Показатели</th><th>Карточки</th></tr></thead>
         <tbody>${playerRows || '<tr><td colspan="10">Статистика игроков недоступна</td></tr>'}</tbody>
-      </table></div></section>
-      <section class="match-modal-section"><h3>Ход матча</h3><div class="match-timeline">${timeline || '<div class="empty-state">События матча не записаны</div>'}</div></section>` : ''}
+      </table></div></section>` : ''}
     </section>`;
     document.body.appendChild(modal);
     document.getElementById('close-match-modal').addEventListener('click', () => modal.remove());
@@ -1552,12 +1566,20 @@ function renderZoneLegend(tournament, standings = []) {
 }
 function renderTournamentStandings(rows, tournament) {
   const teamCount = (rows || []).length;
-  return `<div class="table-wrap"><table class="league-standings"><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>В</th><th>Н</th><th>П</th><th>ЗМ</th><th>ПМ</th><th>РМ</th><th>ОЧКИ</th></tr></thead>
-    <tbody>${(rows || []).map((r,i)=>{const zone=leagueZone(tournament,i+1,teamCount);return `<tr class="${zone} ${r.name===state.save?.club_name?'me-row':''}">
+  const formLabel = {W:'Победа',D:'Ничья',L:'Поражение'};
+  const formMarkup = result => {
+    const value = String(result || '').toUpperCase();
+    const tone = value === 'W' ? 'win' : value === 'D' ? 'draw' : 'loss';
+    return '<span class="form-square form-' + tone + '" title="' + formLabel[value] + '" aria-label="' + formLabel[value] + '"></span>';
+  };
+  return `<div class="table-wrap"><table class="league-standings"><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>В</th><th>Н</th><th>П</th><th>ЗМ</th><th>ПМ</th><th>РМ</th><th>ОЧКИ</th><th>ФОРМА</th></tr></thead>
+    <tbody>${(rows || []).map((r,i)=>{const zone=leagueZone(tournament,i+1,teamCount);const form=Array.isArray(r.form)?r.form:[];return `<tr class="${zone} ${r.name===state.save?.club_name?'me-row':''}">
       <td><span class="table-position">${i+1}</span></td><td><div class="team-cell">${crest(r.name,r.logo_url)}${esc(r.name)}</div></td>
       <td>${r.played}</td><td>${r.won}</td><td>${r.drawn}</td><td>${r.lost}</td><td>${r.goals_for}</td><td>${r.goals_against}</td><td>${r.goal_difference}</td><td><b>${r.points}</b></td>
-    </tr>`;}).join('') || '<tr><td colspan="10">Таблица пока пустая</td></tr>'}</tbody></table></div>${renderZoneLegend(tournament,rows)}`;
+      <td><div class="standings-form">${form.map(formMarkup).join('') || '<span class="form-empty">—</span>'}</div></td>
+    </tr>`;}).join('') || '<tr><td colspan="11">Таблица пока пустая</td></tr>'}</tbody></table></div>${renderZoneLegend(tournament,rows)}`;
 }
+
 function renderTopTen(title, players, field, formatter = value => value, minimumAppearances = 0) {
   const sorted = [...(players || [])].filter(p => Number(p[field] || 0) > 0 || field === 'average_rating')
     .filter(p => Number(p.appearances || 0) >= minimumAppearances)
@@ -1820,18 +1842,57 @@ function renderWatchlist(players) {
 }
 function renderNewsCards(items) {
   const news = items || [];
-  const cards = news.map(function(item) {
+  state.newsItems = news;
+  const cards = news.map(function(item,index) {
     const category = item.category === 'club' ? 'НОВОСТИ КЛУБА' : item.category === 'tournament' ? 'ТУРНИРЫ' : item.category === 'transfer' ? 'ТРАНСФЕРЫ' : 'МИРОВОЙ ФУТБОЛ';
     const logo = item.home_logo ? crest(item.home_name,item.home_logo) : '';
-    return '<article class="news-card"><div class="news-card-meta"><span>' + category + '</span><time>' + dateLabel(item.news_date) + '</time></div>' +
-      '<div class="news-card-heading">' + logo + '<h3>' + esc(item.headline) + '</h3></div><p>' + esc(item.body || '') + '</p></article>';
+    return '<article class="news-card news-card-clickable" data-news-index="' + index + '" tabindex="0" role="button" aria-label="Подробнее: ' + esc(item.headline) + '">' +
+      '<div class="news-card-meta"><span>' + category + '</span><time>' + dateLabel(item.news_date) + '</time></div>' +
+      '<div class="news-card-heading">' + logo + '<h3>' + esc(item.headline) + '</h3></div><p>' + esc(item.body || '') + '</p><small class="news-card-more">Подробнее →</small></article>';
   }).join('');
   return cards || '<div class="market-awaiting"><span class="market-search-mark">▤</span><b>Пока нет новостей</b><small>Лента начнёт наполняться после первых игровых событий.</small></div>';
 }
+
 function renderNews(items) {
   return pageHead('ЦЕНТР УПРАВЛЕНИЯ','Новости СМИ','Последние события в текущей карьере.') +
     '<section class="news-feed">' + renderNewsCards(items) + '</section>';
 }
+
+function showNewsDetail(index) {
+  const item = state.newsItems?.[Number(index)];
+  if (!item) return;
+  document.getElementById('news-detail-modal')?.remove();
+  const modal = document.createElement('div');
+  modal.id = 'news-detail-modal';
+  modal.className = 'match-modal-backdrop';
+  const category = item.category === 'club' ? 'НОВОСТИ КЛУБА' : item.category === 'tournament' ? 'ТУРНИРЫ' : item.category === 'transfer' ? 'ТРАНСФЕРЫ' : 'МИРОВОЙ ФУТБОЛ';
+  modal.innerHTML = '<section class="match-modal panel news-detail-modal">' +
+    '<button type="button" class="modal-close" id="close-news-detail" aria-label="Закрыть">×</button>' +
+    '<div class="eyebrow">' + category + ' · ' + dateLabel(item.news_date) + '</div>' +
+    '<h2>' + esc(item.headline || 'Новость') + '</h2>' +
+    (item.home_logo ? '<div class="news-detail-club">' + crest(item.home_name,item.home_logo) + '<b>' + esc(item.home_name || '') + '</b></div>' : '') +
+    '<p class="news-detail-body">' + esc(item.body || 'Дополнительная информация пока не опубликована.') + '</p>' +
+    (item.fixture_id ? '<button type="button" class="btn-primary" id="news-open-match">Открыть подробный отчёт матча</button>' : '') +
+    '</section>';
+  document.body.appendChild(modal);
+  const close = () => modal.remove();
+  document.getElementById('close-news-detail').addEventListener('click',close);
+  modal.addEventListener('click',event=>{if(event.target===modal)close();});
+  document.getElementById('news-open-match')?.addEventListener('click',()=>{
+    const fixtureId=item.fixture_id;
+    close();
+    showMatchDetails(fixtureId);
+  });
+}
+document.addEventListener('click',event=>{
+  const card=event.target.closest('.news-card[data-news-index]');
+  if(card) showNewsDetail(card.dataset.newsIndex);
+});
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Enter' && event.key!==' ') return;
+  const card=event.target.closest?.('.news-card[data-news-index]');
+  if(card){event.preventDefault();showNewsDetail(card.dataset.newsIndex);}
+});
 function renderMarketPlayerDetails(player) {
   const activeInjury = Number(player.injury_days_remaining || 0) > 0;
   const suspended = Number(player.suspension_matches || 0) > 0;
