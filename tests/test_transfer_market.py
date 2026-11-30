@@ -52,6 +52,10 @@ def test_contract_expiry_and_free_agent_filters_are_wired_front_to_back():
     assert "free_agents: bool = False" in main
     assert "extract(year FROM coalesce(cp.contract_end,b.baseline_contract_end))=%s" in main
     assert "coalesce(cp.contract_end,b.baseline_contract_end)<%s" in main
+    assert "LEFT JOIN clubs career_club" in main
+    assert "CASE WHEN cp.id IS NOT NULL THEN career_club.name ELSE c.club_name END AS club_name" in main
+    assert "cp.id IS NOT NULL AND cp.club_id IS NULL" in main
+    assert 'player["contract_end"] is not None and player["contract_end"] < game_date' in main
 
 
 def test_transfer_windows_ai_volume_squad_floor_and_realism_checks():
