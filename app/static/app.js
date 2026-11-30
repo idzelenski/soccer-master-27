@@ -1780,18 +1780,27 @@ function renderMarketPlayerDetails(player) {
         (report ? '<div class="market-attributes">' + (attributeRows || '<span class="market-muted">Дополнительные атрибуты не доступны в источнике отчёта.</span>') + '</div>' : '') +
       '</div>' +
       '<div class="market-actions">' +
-        '<button class="btn-secondary" id="market-watchlist-action">' + (player.watchlisted ? 'Убрать из списка отслеживания' : 'Добавить в список отслеживания') + '</button>' +
-        '<button class="btn-secondary" id="market-agent-action" ' + ((agentPending || Number(player.active_agent_count || 0) >= 5) ? 'disabled' : '') + '>' + (agentPending ? 'Агент уже отправлен' : 'Отправить агента') + '</button>' +
-        '<button class="btn-primary" id="market-negotiations-action" ' + (negotiationDisabled ? 'disabled' : '') + '>' + negotiationLabel + '</button>' +
-        '<button class="btn-quiet" id="market-interest-action" ' + (player.interest_declared_on ? 'disabled' : '') + '>' + (player.interest_declared_on ? 'Интерес выражен в СМИ' : 'Выразить заинтересованность') + '</button>' +
+        '<button type="button" class="btn-secondary" id="market-watchlist-action">' + (player.watchlisted ? 'Убрать из списка отслеживания' : 'Добавить в список отслеживания') + '</button>' +
+        '<button type="button" class="btn-secondary" id="market-agent-action" ' + ((agentPending || Number(player.active_agent_count || 0) >= 5) ? 'disabled' : '') + '>' + (agentPending ? 'Агент уже отправлен' : 'Отправить агента') + '</button>' +
+        '<button type="button" class="btn-primary" id="market-negotiations-action" ' + (negotiationDisabled ? 'disabled' : '') + '>' + negotiationLabel + '</button>' +
+        '<button type="button" class="btn-secondary" id="market-loan-action" ' + (noCareer || player.negotiation_stage === 'pending_arrival' ? 'disabled' : '') + '>Предложить аренду</button>' +
+        '<button type="button" class="btn-quiet" id="market-interest-action" ' + (player.interest_declared_on ? 'disabled' : '') + '>' + (player.interest_declared_on ? 'Интерес выражен в СМИ' : 'Выразить заинтересованность') + '</button>' +
       '</div>' +
-      '<div class="market-profile-note">Начало контакта с клубом фиксируется в карьере. Полный процесс переговоров и переход игрока будет добавлен следующим этапом.</div>' +
+      (player.negotiation_message ? '<div class="market-profile-note">' + esc(player.negotiation_message) + '</div>' :
+        player.negotiation_stage === 'pending_arrival' ? '<div class="market-profile-note">Переход согласован. Прибытие ожидается ' + dateLabel(player.pending_arrival_on) + '.</div>' :
+        '<div class="market-profile-note">Переговоры идут по этапам: согласование суммы с клубом, затем личный контракт с игроком.</div>') +
     '</section>';
   document.body.appendChild(modal);
-  const refresh = async function(){modal.remove();await showMarketPlayerDetails(player.source_id);};
+  const refresh = async function(){
+    const scrollLeft=window.scrollX,scrollTop=window.scrollY;
+    modal.remove();
+    await showMarketPlayerDetails(player.source_id);
+    window.scrollTo(scrollLeft,scrollTop);
+  };
   document.getElementById('close-market-player-modal').addEventListener('click',function(){modal.remove();});
   modal.addEventListener('click',function(event){if(event.target===modal)modal.remove();});
-  document.getElementById('market-watchlist-action').addEventListener('click',async function(){
+  document.getElementById('market-watchlist-action').addEventListener('click',async function(event){
+    event.preventDefault();
     try {
       const url='/api/market/players/'+encodeURIComponent(player.source_id)+'/watchlist';
       await api(url,{method:player.watchlisted?'DELETE':'POST'});
@@ -1799,21 +1808,80 @@ function renderMarketPlayerDetails(player) {
       await refresh();
     } catch(error){toast(error.message,true);}
   });
-  document.getElementById('market-agent-action').addEventListener('click',async function(){
+  document.getElementById('market-agent-action').addEventListener('click',async function(event){
+    event.preventDefault();
     try {
       const result=await api('/api/market/players/'+encodeURIComponent(player.source_id)+'/agent',{method:'POST'});
       toast('Агент отправлен. Вернётся через '+result.days+' игровых дней.');
       await refresh();
     } catch(error){toast(error.message,true);}
   });
-  document.getElementById('market-negotiations-action').addEventListener('click',async function(){
+  document.getElementById('market-negotiations-action').addEventListener('click',async function(event){
+    event.preventDefault();
     try {
-      const result=await api('/api/market/players/'+encodeURIComponent(player.source_id)+'/negotiations',{method:'POST'});
-      toast(result.message || 'Контакт с клубом зафиксирован.');
+      const url='/api/market/players/'+encodeURIComponent(player.source_id)+'/negotiations';
+      let payload;
+      if(player.negotiation_stage === 'player') {
+        const defaultWage=Math.max(500,Math.round(Number(player.weekly_wage||500)*1.12/100)*100);
+        const wageText=prompt('Предложи недельную зарплату (€):',String(defaultWage));
+        if(wageText===null)return;
+        const yearsText=prompt('Срок контракта (1–5 лет):','3');
+        if(yearsText===null)return;
+        const wage=Math.max(0,Number(String(wageText).replace(/[^\d]/g,''))||0);
+        const years=Math.max(1,Math.min(5,Number(yearsText)||3));
+        payload={action:'player_offer',weekly_wage_offer:wage,contract_years:years};
+      } else {
+        if(player.permanent_move_blocked) {
+          toast('Игрок только недавно перешёл в новый клуб. Сейчас возможна только аренда.',true);
+          return;
+        }
+        const clause=Number(player.release_clause||0);
+        const payRelease=clause>0 && confirm('Выплатить отступные €'+clause.toLocaleString('ru-RU')+' и пропустить переговоры с клубом?');
+        let amount=0;
+        if(!payRelease && !player.is_free_agent) {
+          const base=Math.max(10000,Math.round(Number(player.market_value||10000)*1.08/100000)*100000);
+          const amountText=prompt('Предложение клубу (€). Можно сделать встречное предложение:',String(base));
+          if(amountText===null)return;
+          amount=Math.max(0,Number(String(amountText).replace(/[^\d]/g,''))||0);
+        }
+        const bonusText=prompt('Подписной бонус игроку (€):','0');
+        if(bonusText===null)return;
+        const installmentsText=prompt('Количество платежей (1–6):','1');
+        if(installmentsText===null)return;
+        payload={
+          action:'club_offer',offer_amount:payRelease?clause:amount,
+          pay_release_clause:payRelease,
+          signing_bonus:Math.max(0,Number(String(bonusText).replace(/[^\d]/g,''))||0),
+          installments:Math.max(1,Math.min(6,Number(installmentsText)||1))
+        };
+      }
+      const result=await api(url,{method:'POST',body:JSON.stringify(payload)});
+      toast(result.message || 'Условия предложения отправлены.');
       await refresh();
     } catch(error){toast(error.message,true);}
   });
-  document.getElementById('market-interest-action').addEventListener('click',async function(){
+  document.getElementById('market-loan-action').addEventListener('click',async function(event){
+    event.preventDefault();
+    try {
+      const monthsText=prompt('Срок аренды в месяцах (1–24):','12');
+      if(monthsText===null)return;
+      const wageDefault=Math.max(0,Number(player.weekly_wage||0));
+      const wageText=prompt('Доля недельной зарплаты, которую ты предлагаешь (€):',String(wageDefault));
+      if(wageText===null)return;
+      const feeText=prompt('Плата за аренду (€):','0');
+      if(feeText===null)return;
+      const payload={
+        loan_months:Math.max(1,Math.min(24,Number(monthsText)||12)),
+        weekly_wage_offer:Math.max(0,Number(String(wageText).replace(/[^\d]/g,''))||0),
+        loan_fee:Math.max(0,Number(String(feeText).replace(/[^\d]/g,''))||0)
+      };
+      const result=await api('/api/market/players/'+encodeURIComponent(player.source_id)+'/loan',{method:'POST',body:JSON.stringify(payload)});
+      toast(result.message || 'Условия аренды согласованы.');
+      await refresh();
+    } catch(error){toast(error.message,true);}
+  });
+  document.getElementById('market-interest-action').addEventListener('click',async function(event){
+    event.preventDefault();
     try {
       await api('/api/market/players/'+encodeURIComponent(player.source_id)+'/interest',{method:'POST'});
       toast('Клуб выразил заинтересованность в СМИ.');
