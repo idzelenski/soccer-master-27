@@ -1333,6 +1333,8 @@ def market_players(
     overall_max: int = 99,
     potential_min: int = 40,
     potential_max: int = 99,
+    contract_year: int = 0,
+    free_agents: bool = False,
     manager: dict = Depends(manager_dep),
     conn: Connection = Depends(db_dep),
 ) -> dict:
@@ -1348,8 +1350,25 @@ def market_players(
         clauses.append("w.name ILIKE %s")
         params.append(f"%{q.strip()}%")
     if nationality.strip():
-        clauses.append("w.nationality ILIKE %s")
-        params.append(f"%{nationality.strip()}%")
+        selected_flag = flag_for_nationality(nationality.strip())
+        if selected_flag:
+            nationality_values = conn.execute(
+                """SELECT DISTINCT nationality FROM world_player_catalog
+                   WHERE nullif(trim(nationality),'') IS NOT NULL"""
+            ).fetchall()
+            matching_values = [
+                row["nationality"] for row in nationality_values
+                if flag_for_nationality(row["nationality"]) == selected_flag
+            ]
+            if matching_values:
+                clauses.append("w.nationality=ANY(%s)")
+                params.append(matching_values)
+            else:
+                clauses.append("w.nationality ILIKE %s")
+                params.append(f"%{nationality.strip()}%")
+        else:
+            clauses.append("w.nationality ILIKE %s")
+            params.append(f"%{nationality.strip()}%")
     if club.strip():
         clauses.append("(w.club_source_id=%s OR c.club_name ILIKE %s)")
         params.extend([club.strip(), f"%{club.strip()}%"])
@@ -1366,6 +1385,12 @@ def market_players(
             )"""
         )
         params.extend([position_code, position_code, position_code])
+    if contract_year:
+        clauses.append("extract(year FROM coalesce(cp.contract_end,b.baseline_contract_end))=%s")
+        params.append(max(2026, min(2040, int(contract_year))))
+    if free_agents:
+        clauses.append("(coalesce(cp.contract_end,b.baseline_contract_end) IS NULL OR coalesce(cp.contract_end,b.baseline_contract_end)<%s)")
+        params.append(save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"])
     clauses.extend([
         "coalesce(cp.age,b.baseline_age,24) BETWEEN %s AND %s",
         "coalesce(cp.market_value,b.baseline_market_value,w.market_value_eur,0) BETWEEN %s AND %s",
@@ -1455,6 +1480,7 @@ def market_player_details(
                   coalesce(cp.contract_end,b.baseline_contract_end) AS contract_end,
                   c.club_name,c.logo_url,c.country,c.league_name,c.league_code,t.logo_url AS league_logo_url,
                   cp.id AS career_player_id,cp.form,cp.morale,cp.sharpness,cp.fatigue,
+                  cp.release_clause,cp.last_transfer_date,cp.loan_until,
                   cp.injury_type,cp.injury_until,cp.suspension_matches,
                   cp.suspension_reason,cp.suspension_return_date,
                   fc.attributes AS ea_attributes,b.baseline_attributes
@@ -1492,14 +1518,36 @@ def market_player_details(
     result["has_career_data"] = result.get("career_player_id") is not None
     result["game_date"] = game_date
     action = conn.execute(
-        """SELECT interest_declared_on,negotiation_stage,negotiation_status
-           FROM sm27_market_actions WHERE game_state_id=%s AND player_source_id=%s""",
+        """SELECT interest_declared_on FROM sm27_market_actions
+           WHERE game_state_id=%s AND player_source_id=%s""",
         (save["id"], source_id),
     ).fetchone()
-    if action:
-        result.update(dict(action))
+    result["interest_declared_on"] = action["interest_declared_on"] if action else None
+    latest_deal = conn.execute(
+        """SELECT stage,deal_type,transfer_fee,arrival_on,last_message,loan_months
+           FROM sm27_transfer_deals
+           WHERE game_state_id=%s AND player_source_id=%s
+           ORDER BY created_at DESC LIMIT 1""",
+        (save["id"], source_id),
+    ).fetchone()
+    if latest_deal:
+        result.update({
+            "negotiation_stage": latest_deal["stage"],
+            "negotiation_status": latest_deal["stage"],
+            "negotiation_message": latest_deal["last_message"],
+            "pending_arrival_on": latest_deal["arrival_on"],
+            "pending_deal_type": latest_deal["deal_type"],
+        })
     else:
-        result.update({"interest_declared_on": None, "negotiation_stage": "none", "negotiation_status": "none"})
+        result.update({"negotiation_stage": "none", "negotiation_status": "none"})
+    last_transfer = result.get("last_transfer_date")
+    result["permanent_move_blocked"] = bool(
+        last_transfer and (game_date - last_transfer).days < 180
+    )
+    result["days_since_transfer"] = (game_date - last_transfer).days if last_transfer else None
+    result["is_free_agent"] = bool(
+        result.get("contract_end") is None or result.get("contract_end") < game_date
+    )
     result["watchlisted"] = bool(conn.execute(
         """SELECT 1 FROM sm27_transfer_watchlist
            WHERE game_state_id=%s AND player_source_id=%s""",
