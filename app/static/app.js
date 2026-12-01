@@ -1644,11 +1644,16 @@ function leagueZone(tournament, position, teamCount) {
     return 'zone-out';
   }
   if (tier > 1) {
-    const promotion = Math.min(2,Math.max(1,Math.floor(teamCount*.12)));
-    const playoff = Math.min(teamCount-promotion-3,Math.max(2,Math.ceil(teamCount*.18)));
+    const isEnglishChampionship = /championship/.test(name) || leagueCode === 'ENG-CH';
+    const promotion = isEnglishChampionship
+      ? 2
+      : Math.min(2,Math.max(1,Math.floor(teamCount*.12)));
+    const playoff = isEnglishChampionship
+      ? 4
+      : Math.min(teamCount-promotion-3,Math.max(2,Math.ceil(teamCount*.18)));
     if (position<=promotion) return 'zone-promotion';
     if (position<=promotion+playoff) return 'zone-promotion-playoff';
-    if (position>teamCount-3) return 'zone-relegation';
+    if (tournament?.has_lower_division && position>teamCount-3) return 'zone-relegation';
     return '';
   }
   const formats = {
