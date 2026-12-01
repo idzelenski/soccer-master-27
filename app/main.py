@@ -8757,9 +8757,12 @@ def finalize_season_awards(conn: Connection, game_state_id: str, season: str) ->
         +min(1.5,int(player_of_season["minutes_played"] or 0)/6000)
     )
     awards = [
-        ("ballon_dor","Золотой мяч",player_of_season,ballon_score),
         ("player_of_the_season","Игрок сезона",player_of_season,ballon_score),
     ]
+    # The 2026 Ballon d'Or ceremony has fixed real-world winners, published as news.
+    # Only seasons from 2027/28 onward use the save's simulated award calculation.
+    if str(season)!="2026/27":
+        awards.insert(0,("ballon_dor","Золотой мяч",player_of_season,ballon_score))
     if scorers:
         winner=max(scorers,key=lambda p:(int(p["goals"]),float(p.get("average_rating") or 0),int(p["minutes_played"])))
         awards.append(("golden_boot","Лучший бомбардир",winner,float(winner["goals"])))
@@ -8929,6 +8932,9 @@ def apply_promotion_relegation(
 def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     save = require_save(conn, str(manager["id"]))
     current_date = save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
+    publish_2026_ballondor_news(
+        conn,str(save["id"]),current_date,str(save.get("season") or "")
+    )
     cup_fixtures_created=ensure_domestic_cups(
         conn,str(save["id"]),str(save.get("season") or ""),current_date
     )
@@ -9075,6 +9081,9 @@ def advance_game_to_date(
 ) -> dict:
     save = require_save(conn, str(manager["id"]))
     current_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    publish_2026_ballondor_news(
+        conn,str(save["id"]),max(current_date,target_date),str(save.get("season") or "")
+    )
     if target_date < current_date:
         raise HTTPException(status_code=409, detail="Нельзя перемотать карьеру назад")
     cup_fixtures_created=ensure_domestic_cups(
