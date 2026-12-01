@@ -1398,6 +1398,85 @@ def create_domestic_cup_schedule(
     return len(rows)
 
 
+def ensure_secondary_league_from_catalog(
+    conn: Connection, game_state_id: str, season: str, start_date: date,
+    league_code: str, country: str, tournament_code: str, name: str,
+    expected_clubs: int,
+) -> list[dict]:
+    """Create a complete second-tier schedule, preserving season-specific promoted clubs."""
+    pool=conn.execute(
+        """SELECT source_id,club_name,country,country_iso,league_name,league_code,league_level,
+                  division,stadium,stadium_capacity,colors_hex,logo_url,continent,fifa_stars,
+                  team_strength,sort_rank,squad_count
+           FROM sm27_club_pool
+           WHERE league_code=%s AND country=%s AND has_squad=true AND squad_count>=16
+           ORDER BY sort_rank,club_name""",
+        (league_code,country),
+    ).fetchall()
+    if len(pool)!=expected_clubs:
+        LOGGER.info(
+            "Skipping %s second division: expected %s complete clubs, found %s",
+            league_code,expected_clubs,len(pool),
+        )
+        return []
+    tournament=conn.execute(
+        """INSERT INTO tournaments
+           (code,name,country,continent,tournament_type,tier,format,active,logo_url)
+           VALUES (%s,%s,%s,'UEFA','league',2,%s,true,%s)
+           ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,country=EXCLUDED.country,
+             continent='UEFA',tournament_type='league',tier=2,format=EXCLUDED.format,
+             active=true,logo_url=coalesce(tournaments.logo_url,EXCLUDED.logo_url)
+           RETURNING id""",
+        (
+            tournament_code,name,country,
+            Jsonb({"points_win":3,"points_draw":1,"season":season,"calendar_year":False}),
+            tournament_logo_url(name,country),
+        ),
+    ).fetchone()
+    existing=conn.execute(
+        """SELECT c.id,c.name,c.reputation
+           FROM club_tournaments ct JOIN clubs c
+             ON c.id=ct.club_id AND c.game_state_id=ct.game_state_id
+           WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+           ORDER BY c.name""",
+        (game_state_id,tournament["id"],season),
+    ).fetchall()
+    if existing:
+        teams=[dict(row) for row in existing]
+        if len(teams)!=expected_clubs:
+            # Do not replace promoted/relegated entrants with stale catalog memberships.
+            raise ValueError(
+                f"{tournament_code} membership is incomplete for {season}: "
+                f"expected {expected_clubs}, found {len(teams)}"
+            )
+    else:
+        club_ids,_=_ensure_career_world_rosters(
+            conn,game_state_id,[dict(row) for row in pool],start_date
+        )
+        teams=[
+            {"id":club_ids[str(row["source_id"])],"name":row["club_name"],
+             "reputation":int(row.get("team_strength") or 50)}
+            for row in pool
+        ]
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season)
+                   VALUES (%s,%s,%s,%s)
+                   ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
+                [(game_state_id,tournament["id"],team["id"],season) for team in teams],
+            )
+    fixture_count=conn.execute(
+        """SELECT count(*)::int AS n FROM fixtures
+           WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+        (game_state_id,tournament["id"],season),
+    ).fetchone()
+    if not int(fixture_count["n"] or 0):
+        create_schedule(
+            conn,game_state_id,str(tournament["id"]),teams,season=season,start_date=start_date
+        )
+    return teams
+
+
 def ensure_domestic_cups(
     conn: Connection, game_state_id: str, season: str, start_date: date,
 ) -> int:
@@ -1413,8 +1492,12 @@ def ensure_domestic_cups(
     if not league_rows:
         return 0
     created=0
-    english_top=any(str(row["code"]).removeprefix("SM27-")=="ENG-PL" for row in league_rows)
-    french_top=any(str(row["code"]).removeprefix("SM27-")=="FRA-L1" for row in league_rows)
+    active_league_codes={str(row["code"]).removeprefix("SM27-") for row in league_rows}
+    english_top="ENG-PL" in active_league_codes
+    french_top="FRA-L1" in active_league_codes
+    german_top="DEU-BL" in active_league_codes
+    italian_top="ITA-SA" in active_league_codes
+    secondary_cup_entrants: dict[str,list[dict]]={}
     required_codes=set()
     for raw in league_rows:
         league_code=str(raw["code"]).removeprefix("SM27-")
@@ -1428,6 +1511,32 @@ def ensure_domestic_cups(
         ).fetchone()
         if int(championship_count["n"] or 0)==24:
             required_codes.add("SM27-ENG-CH")
+    if german_top:
+        second_count=conn.execute(
+            """SELECT count(*)::int AS n FROM sm27_club_pool
+               WHERE league_code='DEU-B2' AND country='Germany'
+                 AND has_squad=true AND squad_count>=16"""
+        ).fetchone()
+        if int(second_count["n"] or 0)==18:
+            required_codes.add("SM27-DEU-B2")
+            secondary_cup_entrants["DEU-BL"]=ensure_secondary_league_from_catalog(
+                conn,game_state_id,season,start_date,"DEU-B2","Germany",
+                "SM27-DEU-B2","2. Bundesliga",18,
+            )
+            required_codes.add("SM27-DEU-DFB-POKAL")
+    if italian_top:
+        second_count=conn.execute(
+            """SELECT count(*)::int AS n FROM sm27_club_pool
+               WHERE league_code='ITA-SB' AND country='Italy'
+                 AND has_squad=true AND squad_count>=16"""
+        ).fetchone()
+        if int(second_count["n"] or 0)==19:
+            required_codes.add("SM27-ITA-SB")
+            secondary_cup_entrants["ITA-SA"]=ensure_secondary_league_from_catalog(
+                conn,game_state_id,season,start_date,"ITA-SB","Italy",
+                "SM27-ITA-SB","Serie B",19,
+            )
+            required_codes.add("SM27-ITA-COPPA-ITALIA")
     if french_top:
         ligue2_count=conn.execute(
             """SELECT count(*)::int AS n FROM sm27_club_pool
@@ -1584,6 +1693,8 @@ def ensure_domestic_cups(
                        ORDER BY c.reputation DESC,c.name""",
                     (game_state_id,season,secondary["id"]),
                 ).fetchall()
+        elif league_code in secondary_cup_entrants:
+            secondary_rows=secondary_cup_entrants[league_code]
         for cup_code,cup_name in definitions:
             existing_cup=conn.execute(
                 "SELECT id FROM tournaments WHERE code=%s",(cup_code,)
@@ -1599,7 +1710,7 @@ def ensure_domestic_cups(
             current_clubs=dict(club_by_id)
             # Include the available professional second tier before a cup draw begins.
             # Never change entrants after the first cup fixture has been played/scheduled.
-            if league_code in {"ENG-PL","FRA-L1"} and not has_existing_fixtures:
+            if league_code in {"ENG-PL","FRA-L1","DEU-BL","ITA-SA"} and not has_existing_fixtures:
                 current_clubs.update({str(item["id"]):dict(item) for item in secondary_rows})
             club_list=sorted(
                 current_clubs.values(),
@@ -8878,6 +8989,8 @@ def apply_promotion_relegation(
     division_pairs=(
         ("ENG-PL","ENG-CH",3,20,24),
         ("FRA-L1","FRA-L2",2,18,18),
+        ("DEU-BL","DEU-B2",2,18,18),
+        ("ITA-SA","ITA-SB",3,20,19),
     )
     for top_code,lower_code,move_count,expected_top,expected_lower in division_pairs:
         rows=conn.execute(
