@@ -1423,7 +1423,18 @@ def catalog_clubs(
         (*params, limit, offset),
     ).fetchall()
     total = conn.execute(f"SELECT count(*) AS n FROM sm27_club_pool WHERE {where}", params).fetchone()["n"]
-    return {"items": serialise([dict(row) for row in rows]), "total": total, "limit": limit, "offset": offset}
+    items = [dict(row) for row in rows]
+    russian_stars = {
+        "krasnodar": 4.0, "zenit": 4.0,
+        "spartak": 3.5, "dynamo moscow": 3.5, "dinamo moscow": 3.5,
+        "cska": 3.5, "baltika": 3.5, "lokomotiv": 3.5,
+        "rostov": 3.0, "rubin": 3.0, "krylia sovetov": 3.0,
+    }
+    for item in items:
+        if str(item.get("country") or "").casefold() in {"russia","россия","russian federation"}:
+            club_key = normalise_market_search(str(item.get("club_name") or "")).casefold()
+            item["fifa_stars"] = next((rating for key,rating in russian_stars.items() if key in club_key),2.5)
+    return {"items": serialise(items), "total": total, "limit": limit, "offset": offset}
 
 
 
