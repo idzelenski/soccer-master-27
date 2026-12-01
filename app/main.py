@@ -1688,9 +1688,6 @@ def advance_domestic_cup_bracket(
                DO NOTHING""",
             rows,
         )
-    reschedule_fixtures_with_rest(
-        conn,game_state_id,last["last_date"] or date(int(str(season)[:4]),7,1),season
-    )
     return {"created":True,"round":int(last["matchday"])+1,"fixtures_created":len(rows)}
 
 
@@ -9025,8 +9022,12 @@ def advance_game_to_date(
     cup_fixtures_created=ensure_domestic_cups(
         conn,str(save["id"]),str(save.get("season") or ""),current_date
     )
-    if cup_fixtures_created:
-        reschedule_fixtures_with_rest(conn,str(save["id"]),current_date,str(save.get("season") or ""))
+    if cup_fixtures_created or has_scheduled_fixture_rest_violations(
+        conn,str(save["id"]),str(save.get("season") or "")
+    ):
+        reschedule_fixtures_with_rest(
+            conn,str(save["id"]),current_date,str(save.get("season") or "")
+        )
     calendar_year_season = bool((save.get("game_settings") or {}).get("calendar_year_season"))
     season_start_year = int(str(save.get("season") or "2026/27")[:4])
     season_end = date(season_start_year, 12, 31) if calendar_year_season else date(season_start_year + 1, 6, 30)
