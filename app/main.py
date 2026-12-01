@@ -1001,7 +1001,8 @@ def position_penalty(primary: str, secondary: list[str], target: str) -> int:
         "RWB": {"RB": 0, "RM": -3, "LB": -5, "CB": -5},
         "LWB": {"LB": 0, "LM": -3, "RB": -5, "CB": -5},
     }
-    return close.get(primary, {}).get(target, -7)
+    # Unlisted/distant positional conversions are deliberately severe.
+    return close.get(primary, {}).get(target, -14)
 
 
 FORMATION_ROLE_MAP = {
