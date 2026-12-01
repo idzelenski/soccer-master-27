@@ -41,7 +41,10 @@ class ContractRenewalIn(BaseModel):
     signing_bonus: int = Field(default=0, ge=0, le=100_000_000)
     appearance_bonus: int = Field(default=0, ge=0, le=5_000_000)
     goal_bonus: int = Field(default=0, ge=0, le=10_000_000)
+    clean_sheet_bonus: int = Field(default=0, ge=0, le=10_000_000)
+    release_clause: int = Field(default=0, ge=0, le=500_000_000)
     contract_years: int = Field(ge=1, le=5)
+    accept_counter: bool = False
 
 
 class TransferListingIn(BaseModel):
