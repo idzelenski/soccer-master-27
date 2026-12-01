@@ -1380,21 +1380,13 @@ def _future_uefa_participant_ids(
             ("SM27-UCL",ucl),("SM27-UEL",uel),("SM27-UECL",uecl)
         ):
             for source_id in source_ids:
-                if len(participants[competition_code])>=sum(
-                    item[0] for item in []
-                )+0:
-                    pass
+                if count <= 0:
+                    break
                 if source_id in already_selected:
                     continue
-                if len([item for item in source_ids[:source_ids.index(source_id)] if item not in already_selected])<0:
-                    continue
-                if count<=0:
-                    break
                 participants[competition_code].append(source_id)
                 already_selected.add(source_id)
-                count-=1
-                if count<=0:
-                    break
+                count -= 1
 
     wildcard_rows=conn.execute(
         """SELECT source_id,country,coalesce(team_strength,0)::int AS team_strength,
