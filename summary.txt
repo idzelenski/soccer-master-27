@@ -492,3 +492,11 @@
 - The GitHub combined-status endpoint returned no check statuses for commit `c95f27e`; the two new regression tests are committed, but a passing pytest/CI run is not claimed.
 - Render deploy `dep-dc7aaf67bikc73btcd1g` for commit `63fe45c84ffdeeb4e242c9235086701b1d08c789` became `live` at 2026-12-01 10:46:24 UTC. Build succeeded, Uvicorn startup completed, the public root returned HTTP 200, and no error-level logs appeared from 10:46:24 through 10:47:02 UTC.
 - The match-advance endpoint was not called during deployment smoke verification, so no user's career date, fixtures, or player state were changed. End-to-end match simulation still requires a user-triggered in-game test; do not claim it was simulated in production.
+
+ 
+## 113. World competitions/training implementation in progress (2026-12-01)
+- Commit 6252d323 introduced attempted career-wide league/UEFA competition generation, season rollover integration, and weekly training changes; follow-up commit c1e20208 fixed a missing OVR training calculation reference by deriving positional weighted rating change from attributes.
+- This work is NOT verified, NOT deployed, and should not be described as complete. It requires Python compile/tests and schema review first.
+- Risks requiring review: UEFA Swiss opponent schedule/orientation and stage progression, qualifying club selection/placement, competition fixture uniqueness constraints, domestic-world league simulation/club/player season development, player baseline imports and contract simulation, training date progression, rollover promotion/relegation/qualification and awards.
+- User specifically requires players at non-managed clubs to evolve/regress, attributes/OVR/value to change and contracts to be renewed or not during season simulation. This has NOT yet been validated or implemented as a complete autonomous world simulation.
+- Do not deploy these commits until verified. Preserve existing career saves.
