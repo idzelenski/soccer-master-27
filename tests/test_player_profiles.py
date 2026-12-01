@@ -49,7 +49,7 @@ def test_position_penalties_follow_requested_distance_rules():
     assert position_penalty("RB", [], "RB") == 0
     assert position_penalty("RB", ["RWB"], "RWB") == 0
     assert position_penalty("RB", [], "LB") == -2
-    assert position_penalty("CB", [], "ST") == -7
+    assert position_penalty("CB", [], "ST") == -14
     assert position_penalty("GK", [], "ST") == -40
     assert position_penalty("ST", [], "GK") == -40
 
