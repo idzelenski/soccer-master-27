@@ -1546,6 +1546,14 @@ def ensure_domestic_cups(
                     tournament_logo_url(cup_name,league["country"]),
                 ),
             ).fetchone()
+            if not has_existing_fixtures:
+                eligible_ids=[item["id"] for item in club_list]
+                conn.execute(
+                    """DELETE FROM club_tournaments
+                       WHERE game_state_id=%s AND tournament_id=%s AND season=%s
+                         AND NOT (club_id=ANY(%s))""",
+                    (game_state_id,cup["id"],season,eligible_ids),
+                )
             with conn.cursor() as cursor:
                 cursor.executemany(
                     """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season,group_name)
@@ -2232,17 +2240,29 @@ def ensure_world_career_competitions(
         tranche=[pool_by_id[source_id] for source_id in participant_source_ids[code]]
         if len(tranche)!=36 or len(set(participant_source_ids[code]))!=36:
             raise ValueError(f"{code} must contain 36 unique real clubs for {season}")
-        with conn.cursor() as cursor:
-            cursor.executemany(
-                """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season,group_name)
-                   VALUES (%s,%s,%s,%s,%s)
-                   ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
-                [
-                    (game_state_id,tournament["id"],club_ids[str(row["source_id"])],season,
-                     "Seed "+str(seed+1))
-                    for seed,row in enumerate(tranche)
-                ],
+        existing_uefa_fixtures=conn.execute(
+            """SELECT count(*)::int AS n FROM fixtures
+               WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+            (game_state_id,tournament["id"],season),
+        ).fetchone()
+        if not int(existing_uefa_fixtures["n"] or 0):
+            # The previous season's UEFA entries must not leak into the new access list.
+            conn.execute(
+                """DELETE FROM club_tournaments
+                   WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+                (game_state_id,tournament["id"],season),
             )
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season,group_name)
+                       VALUES (%s,%s,%s,%s,%s)
+                       ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
+                    [
+                        (game_state_id,tournament["id"],club_ids[str(row["source_id"])],season,
+                         "Seed "+str(seed+1))
+                        for seed,row in enumerate(tranche)
+                    ],
+                )
         if create_schedules:
             create_uefa_league_phase_schedule(
                 conn,game_state_id,str(tournament["id"]),season,start_date,matches_per_team
@@ -8723,8 +8743,8 @@ def apply_promotion_relegation(
     """Move clubs between divisions only when a real lower division exists in this save."""
     promoted_total=0
     relegated_total=0
-    division_pairs=(("ENG-PL","ENG-CH",3),)
-    for top_code,lower_code,move_count in division_pairs:
+    division_pairs=(("ENG-PL","ENG-CH",3,20,24),)
+    for top_code,lower_code,move_count,expected_top,expected_lower in division_pairs:
         rows=conn.execute(
             """SELECT code,id FROM tournaments
                WHERE code=ANY(%s) AND tournament_type='league'""",
@@ -8755,7 +8775,7 @@ def apply_promotion_relegation(
             (game_state_id,lower_id,previous_season),
         ).fetchall()
         # Do not invent relegation/promotion where the second division is absent or incomplete.
-        if len(top_rows)<move_count+2 or len(lower_rows)<move_count*2:
+        if len(top_rows)!=expected_top or len(lower_rows)!=expected_lower:
             continue
         relegated=[str(row["club_id"]) for row in top_rows[-move_count:]]
         promoted=[str(row["club_id"]) for row in lower_rows[:move_count]]
