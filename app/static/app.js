@@ -2127,7 +2127,7 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
     <div class="negotiation-step"><span>ЭТАП 2 ИЗ 2</span><b>Личные условия контракта</b></div>
     <div class="negotiation-player-summary"><b>${esc(player.name)}</b><span>${esc(player.club_name || '')} · OVR ${Number(player.overall || 0)}</span></div>
     <div class="negotiation-fields-grid">
-      <label class="negotiation-field">Зарплата в неделю (€)<input id="negotiation-weekly-wage" class="search-input" type="number" min="0" step="100" value="${Math.max(500,Math.round(Number(player.weekly_wage || 500)*1.12/100)*100)}"></label>
+      <label class="negotiation-field">Зарплата в неделю (€)<input id="negotiation-weekly-wage" class="search-input" type="number" min="0" step="100" value="${Math.max(500,Math.round(Number(player.negotiation_counter_wage || Number(player.weekly_wage || 500)*1.12)/100)*100)}"></label>
       <label class="negotiation-field">Срок контракта<select id="negotiation-years" class="select-input"><option value="1">1 год</option><option value="2">2 года</option><option value="3" selected>3 года</option><option value="4">4 года</option><option value="5">5 лет</option></select></label>
       <label class="negotiation-field">Подписной бонус (€)<input id="negotiation-signing-bonus" class="search-input" type="number" min="0" step="1000" value="0"></label>
       <label class="negotiation-field">Бонус за матч (€)<input id="negotiation-appearance-bonus" class="search-input" type="number" min="0" step="100" value="0"></label>
@@ -2185,6 +2185,7 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
       if(typeof refreshProfile==='function') await refreshProfile();
       if(result.stage==='player'){
         const updated=await api('/api/market/players/'+encodeURIComponent(player.source_id));
+        if(result.counter_wage) updated.negotiation_counter_wage=result.counter_wage;
         openMarketNegotiationScreen(updated,refreshProfile);
       }
     }catch(error){
