@@ -409,8 +409,8 @@ def test_all_twelve_requested_leagues_are_simulated_and_complete_lower_tiers_are
     assert "WHERE league_code='FRA-L2' AND country='France'" in main
     assert "if len(ligue2_pool)==18" in main
     assert "SM27-FRA-L2" in main
-    for lower_code,expected_count in (("DEU-B2",18),("ITA-SB",19)):
-        assert f'league_code="{lower_code}"' in main
+    for lower_code,expected_count,country in (("DEU-B2",18,"Germany"),("ITA-SB",19,"Italy")):
+        assert f"league_code='{lower_code}' AND country='{country}'" in main
         assert f'"{lower_code}"' in main
         assert str(expected_count) in main
     assert '("FRA-L1","FRA-L2",2,18,18)' in main
