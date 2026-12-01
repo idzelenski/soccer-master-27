@@ -4788,6 +4788,125 @@ def update_table(conn: Connection, fixture: dict) -> None:
 
 
 
+def update_matchday_tables(conn: Connection, fixtures: list[dict]) -> None:
+    """Update every affected table row with one SQL statement for the full date batch."""
+    values: list[tuple] = []
+    for fixture in fixtures:
+        tournament_format = dict(fixture.get("tournament_format") or {})
+        if tournament_format.get("competition_format") == "uefa_swiss" and str(fixture.get("stage") or "") != "League phase":
+            continue
+        if not fixture.get("tournament_id"):
+            continue
+        home_score = int(fixture.get("home_score") or 0)
+        away_score = int(fixture.get("away_score") or 0)
+        for club_id,scored,conceded in (
+            (fixture["home_club_id"],home_score,away_score),
+            (fixture["away_club_id"],away_score,home_score),
+        ):
+            won=int(scored>conceded)
+            drawn=int(scored==conceded)
+            lost=int(scored<conceded)
+            values.append((
+                str(fixture["game_state_id"]),str(fixture["tournament_id"]),
+                str(fixture["season"]),str(club_id),1,won,drawn,lost,
+                scored,conceded,won*3+drawn,
+            ))
+    if not values:
+        return
+    placeholders=", ".join(["(%s::uuid,%s::uuid,%s,%s::uuid,%s,%s,%s,%s,%s,%s,%s)"]*len(values))
+    params=[item for row in values for item in row]
+    conn.execute(
+        """UPDATE club_tournaments ct
+           SET played=ct.played+v.played,won=ct.won+v.won,drawn=ct.drawn+v.drawn,
+               lost=ct.lost+v.lost,goals_for=ct.goals_for+v.goals_for,
+               goals_against=ct.goals_against+v.goals_against,
+               points=ct.points+v.points,goal_difference=
+                 ct.goals_for+v.goals_for-(ct.goals_against+v.goals_against)
+           FROM (VALUES """+placeholders+""") AS v(
+             game_state_id,tournament_id,season,club_id,played,won,drawn,lost,
+             goals_for,goals_against,points
+           )
+           WHERE ct.game_state_id=v.game_state_id AND ct.tournament_id=v.tournament_id
+             AND ct.season=v.season AND ct.club_id=v.club_id""",
+        params,
+    )
+
+
+def update_player_conditions_for_matchday(
+    conn: Connection, game_state_id: str, fixture_ids: list[uuid.UUID], club_ids: list[str],
+) -> None:
+    """Apply form, morale, fatigue and sharpness in one set-based update."""
+    if not fixture_ids or not club_ids:
+        return
+    conn.execute(
+        """WITH club_games AS (
+               SELECT club_id,count(*)::int AS games
+               FROM (
+                   SELECT home_club_id AS club_id,id AS fixture_id FROM fixtures
+                   WHERE game_state_id=%s AND id=ANY(%s)
+                   UNION ALL
+                   SELECT away_club_id AS club_id,id AS fixture_id FROM fixtures
+                   WHERE game_state_id=%s AND id=ANY(%s)
+               ) games_by_club
+               GROUP BY club_id
+           ),
+           player_matches AS (
+               SELECT s.player_id,s.club_id,
+                      count(*) FILTER (WHERE s.minutes_played>0)::int AS appearances,
+                      count(*) FILTER (WHERE s.minutes_played>=60)::int AS long_apps,
+                      count(*) FILTER (WHERE s.minutes_played>=30 AND s.minutes_played<60)::int AS medium_apps,
+                      count(*) FILTER (WHERE s.minutes_played>0 AND s.minutes_played<30)::int AS short_apps,
+                      sum(CASE WHEN s.minutes_played>=60 THEN CASE
+                           WHEN s.rating>=8.0 THEN 4 WHEN s.rating>=7.4 THEN 3
+                           WHEN s.rating>=6.8 THEN 1 WHEN s.rating<6.0 THEN -2 ELSE 0 END
+                           WHEN s.minutes_played>=30 THEN CASE
+                           WHEN s.rating>=7.4 THEN 1 WHEN s.rating>=6.8 THEN 1
+                           WHEN s.rating<6.0 THEN -1 ELSE 0 END
+                           ELSE -1 END)::int AS form_delta,
+                      sum(CASE WHEN s.minutes_played>=60 THEN CASE
+                           WHEN s.rating>=8.0 THEN 2 WHEN s.rating>=7.2 THEN 1
+                           WHEN s.rating<=5.8 THEN -2 WHEN s.rating<=6.3 THEN -1 ELSE 0 END
+                           WHEN s.minutes_played>=30 THEN CASE
+                           WHEN s.rating>=7.2 THEN 1 WHEN s.rating<=6.3 THEN -1 ELSE 0 END
+                           WHEN s.minutes_played>0 THEN -1 ELSE -2 END)::int AS morale_delta
+               FROM fixture_player_stats s
+               WHERE s.game_state_id=%s AND s.fixture_id=ANY(%s)
+               GROUP BY s.player_id,s.club_id
+           ),
+           participation AS (
+               SELECT p.id,coalesce(cg.games,0)::int AS games,
+                      coalesce(pm.appearances,0)::int AS appearances,
+                      coalesce(pm.long_apps,0)::int AS long_apps,
+                      coalesce(pm.medium_apps,0)::int AS medium_apps,
+                      coalesce(pm.short_apps,0)::int AS short_apps,
+                      coalesce(pm.form_delta,0)::int AS form_delta,
+                      coalesce(pm.morale_delta,0)::int AS morale_delta
+               FROM players p
+               JOIN club_games cg ON cg.club_id=p.club_id
+               LEFT JOIN player_matches pm ON pm.player_id=p.id AND pm.club_id=p.club_id
+               WHERE p.game_state_id=%s
+                 AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
+           )
+           UPDATE players p SET
+             fatigue=GREATEST(0,LEAST(100,p.fatigue
+                + participation.long_apps*2-participation.medium_apps*2
+                - participation.short_apps*5
+                -(participation.games-participation.appearances)*8)),
+             sharpness=GREATEST(0,LEAST(100,p.sharpness
+                + participation.long_apps-(participation.games-participation.appearances))),
+             form=GREATEST(0,LEAST(100,p.form+participation.form_delta)),
+             morale=GREATEST(0,LEAST(100,p.morale+participation.morale_delta)),
+             updated_at=now()
+           FROM participation
+           WHERE p.id=participation.id""",
+        (
+            game_state_id,fixture_ids,game_state_id,fixture_ids,
+            game_state_id,fixture_ids,game_state_id,
+        ),
+    )
+
+
+
 def update_player_condition(
     conn: Connection, game_state_id: str, club_id: str, fixture_id: str, _result: str
 ) -> None:
