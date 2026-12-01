@@ -49,7 +49,7 @@ from app.engine import (
     round_robin,
     simulate_score,
 )
-from app.schemas import ContractRenewalIn, CreateSaveIn, LoginIn, PositionTrainingIn, RegisterIn, TacticIn, TransferListingIn
+from app.schemas import ContractRenewalIn, CreateSaveIn, IndividualTrainingIn, LoginIn, PositionTrainingIn, RegisterIn, TacticIn, TransferListingIn
 from app.researched_profiles import get_researched_profile
 from app.player_baselines import backfill_player_baseline_catalog
 
@@ -3602,7 +3602,8 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
                   p.contract_signing_bonus,p.appearance_bonus,p.goal_bonus,p.clean_sheet_bonus,p.release_clause,
                   p.transfer_listed,p.transfer_list_min_fee,p.transfer_listed_at,p.loan_parent_club_id,
                   p.fatigue,p.form,p.morale,p.sharpness,p.position_training_target,
-                  p.position_training_progress,p.fc27_player_id,p.injury_type,p.injury_until,
+                  p.position_training_progress,p.training_focus,p.training_progress,
+                  p.fc27_player_id,p.injury_type,p.injury_until,
                   p.suspension_matches,p.suspension_reason,
                   coalesce(season_stats.appearances,0)::int AS appearances,
                   coalesce(season_stats.goals,0)::int AS season_goals,
@@ -3911,6 +3912,47 @@ def terminate_player_contract(player_id: str, manager: dict = Depends(manager_de
             "message":"Контракт расторгнут. Выплачено €"+f"{payout:,}".replace(","," ")+". Игрок стал свободным агентом."}
 
 
+@app.put("/api/players/{player_id}/individual-training")
+def set_individual_training(
+    player_id: str,
+    body: IndividualTrainingIn,
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    save = require_save(conn, str(manager["id"]))
+    player = conn.execute(
+        """SELECT id,position,training_focus,training_progress
+           FROM players WHERE id=%s AND game_state_id=%s AND club_id=%s
+             AND coalesce(original_data->>'roster_excluded','false')<>'true'
+           FOR UPDATE""",
+        (player_id, save["id"], save["managed_club_id"]),
+    ).fetchone()
+    if not player:
+        raise HTTPException(status_code=404, detail="Игрок не найден в твоём составе")
+    focus = body.focus
+    if focus == "none":
+        conn.execute(
+            """UPDATE players SET training_focus=NULL,training_progress=0,training_last_date=NULL,updated_at=now()
+               WHERE id=%s AND game_state_id=%s""",
+            (player_id, save["id"]),
+        )
+        return {"ok": True, "focus": None, "progress": 0, "message": "Индивидуальная тренировка остановлена"}
+    is_keeper = str(player["position"] or "").upper() == "GK"
+    valid_focus = (
+        {"diving", "handling", "kicking", "reflexes", "positioning"}
+        if is_keeper else {"pace", "shooting", "passing", "dribbling", "defending", "physical"}
+    )
+    if focus not in valid_focus:
+        raise HTTPException(status_code=422, detail="Эта характеристика не подходит для тренировки выбранной позиции")
+    progress = int(player.get("training_progress") or 0) if player.get("training_focus") == focus else 0
+    conn.execute(
+        """UPDATE players SET training_focus=%s,training_progress=%s,training_last_date=NULL,updated_at=now()
+           WHERE id=%s AND game_state_id=%s AND club_id=%s""",
+        (focus, progress, player_id, save["id"], save["managed_club_id"]),
+    )
+    return {"ok": True, "focus": focus, "progress": progress, "message": "Индивидуальная тренировка назначена"}
+
+
 @app.post("/api/players/{player_id}/position-training")
 def start_position_training(
     player_id: str,
@@ -4131,6 +4173,87 @@ def update_player_condition(
     )
 
 
+def advance_individual_training(
+    conn: Connection, game_state_id: str, club_id: str, training_date: date
+) -> int:
+    """Apply one individual training session no more often than once per seven days."""
+    rows = conn.execute(
+        """SELECT id,position,overall,potential,age,attributes,market_value,market_value_source,
+                  original_data,training_focus,training_progress,training_last_date
+           FROM players
+           WHERE game_state_id=%s AND club_id=%s AND training_focus IS NOT NULL
+             AND coalesce(original_data->>'roster_excluded','false')<>'true'
+           ORDER BY id""",
+        (game_state_id, club_id),
+    ).fetchall()
+    changed = 0
+    field_codes = {
+        "pace": "PAC", "shooting": "SHO", "passing": "PAS",
+        "dribbling": "DRI", "defending": "DEF", "physical": "PHY",
+    }
+    keeper_codes = {
+        "diving": "DIV", "handling": "HAN", "kicking": "KIC",
+        "reflexes": "REF", "positioning": "POS",
+    }
+    for raw in rows:
+        player = dict(raw)
+        last_date = player.get("training_last_date")
+        if isinstance(last_date, datetime):
+            last_date = last_date.date()
+        if last_date and (training_date - last_date).days < 7:
+            continue
+        position = str(player.get("position") or "CM").upper()
+        focus = str(player.get("training_focus") or "")
+        code = keeper_codes.get(focus) if position == "GK" else field_codes.get(focus)
+        if not code:
+            continue
+        attributes = dict(player.get("attributes") or {})
+        current_value = max(1, min(99, int(attributes.get(code) or player.get("overall") or 50)))
+        progress = max(0, int(player.get("training_progress") or 0)) + 12
+        if progress >= 100:
+            attributes[code] = min(99, current_value + 1)
+            progress -= 100
+        overall = max(40, min(99, int(player.get("overall") or 50)))
+        new_overall = overall
+        original_data = dict(player.get("original_data") or {})
+        baseline = dict(original_data.get("sm27_baseline") or {})
+        baseline_overall = max(40, min(99, int(baseline.get("overall") or overall)))
+        baseline_attributes = dict(baseline.get("attributes") or attributes)
+        baseline.setdefault("overall", baseline_overall)
+        baseline.setdefault("attributes", baseline_attributes)
+        original_data["sm27_baseline"] = baseline
+        if attributes.get(code) != current_value:
+            new_overall = max(
+                overall,
+                int(overall_from_attribute_delta(position, baseline_overall, baseline_attributes, attributes)),
+            )
+        market_value = int(player.get("market_value") or 0)
+        if new_overall > overall and market_value > 0:
+            old_estimate = estimated_market_value(
+                overall, int(player.get("potential") or overall), int(player.get("age") or 24),
+                "", "", dict(player.get("attributes") or {}),
+            )
+            new_estimate = estimated_market_value(
+                new_overall, int(player.get("potential") or overall), int(player.get("age") or 24),
+                "", "", attributes,
+            )
+            market_value = int(max(10_000, min(200_000_000,
+                round(market_value * new_estimate / max(1, old_estimate)))))
+        original_data["sm27_individual_training"] = {
+            "focus": focus, "attribute": code, "last_session": training_date.isoformat(),
+            "progress": progress, "attribute_value": int(attributes.get(code) or current_value),
+        }
+        conn.execute(
+            """UPDATE players SET attributes=%s,overall=%s,market_value=%s,
+                      training_progress=%s,training_last_date=%s,original_data=%s,updated_at=now()
+               WHERE id=%s AND game_state_id=%s AND club_id=%s""",
+            (Jsonb(attributes), new_overall, market_value, progress, training_date,
+             Jsonb(original_data), player["id"], game_state_id, club_id),
+        )
+        changed += 1
+    return changed
+
+
 def advance_position_training(conn: Connection, game_state_id: str, club_id: str) -> None:
     conn.execute(
         """UPDATE players
@@ -4154,6 +4277,75 @@ def advance_position_training(conn: Connection, game_state_id: str, club_id: str
               AND COALESCE(original_data->>'roster_excluded','false') <> 'true'""",
         (game_state_id,club_id),
     )
+
+
+def generate_season_awards(
+    conn: Connection, game_state_id: str, season: str, award_date: date
+) -> list[dict]:
+    """Choose and record the individual winners for a completed season."""
+    rows = conn.execute(
+        """SELECT p.id,p.name,p.position,p.age,p.club_id,c.name AS club_name,
+                  coalesce(sum(s.goals),0)::int AS goals,
+                  coalesce(sum(s.assists),0)::int AS assists,
+                  coalesce(sum(s.saves),0)::int AS saves,
+                  count(*) FILTER (WHERE coalesce(s.clean_sheet,false))::int AS clean_sheets,
+                  coalesce(sum(s.minutes_played),0)::int AS minutes_played,
+                  avg(s.rating)::float AS average_rating
+           FROM fixture_player_stats s
+           JOIN fixtures f ON f.id=s.fixture_id AND f.game_state_id=s.game_state_id
+           JOIN players p ON p.id=s.player_id AND p.game_state_id=s.game_state_id
+           LEFT JOIN clubs c ON c.id=p.club_id AND c.game_state_id=p.game_state_id
+           WHERE s.game_state_id=%s AND f.season=%s AND f.status='completed'
+           GROUP BY p.id,p.name,p.position,p.age,p.club_id,c.name
+           HAVING coalesce(sum(s.minutes_played),0)>=450
+           ORDER BY p.id""",
+        (game_state_id, season),
+    ).fetchall()
+    players = [dict(row) for row in rows]
+    if not players:
+        return []
+    candidates = [
+        ("player_of_season", "Игрок сезона", [p for p in players if int(p["minutes_played"]) >= 900],
+         lambda p: float(p.get("average_rating") or 0) + min(0.6, int(p["goals"]) * 0.015 + int(p["assists"]) * 0.01)),
+        ("golden_boot", "Лучший бомбардир", players, lambda p: float(p["goals"])),
+        ("top_assists", "Лучший ассистент", players, lambda p: float(p["assists"])),
+        ("goalkeeper_of_season", "Лучший вратарь", [p for p in players if str(p.get("position") or "").upper() == "GK"],
+         lambda p: int(p["clean_sheets"]) * 1.4 + int(p["saves"]) * 0.012 + float(p.get("average_rating") or 0)),
+        ("young_player", "Лучший молодой игрок", [p for p in players if int(p.get("age") or 99) <= 21 and int(p["minutes_played"]) >= 900],
+         lambda p: float(p.get("average_rating") or 0) + min(0.4, int(p["goals"]) * 0.01 + int(p["assists"]) * 0.008)),
+    ]
+    winners = []
+    for code, title, pool, scorer in candidates:
+        if not pool:
+            continue
+        winner = max(pool, key=lambda p: (scorer(p), int(p["minutes_played"]), str(p["name"])))
+        score = float(scorer(winner))
+        details = {
+            "award_title": title, "name": winner["name"], "club_name": winner.get("club_name"),
+            "position": winner["position"], "goals": int(winner["goals"]),
+            "assists": int(winner["assists"]), "clean_sheets": int(winner["clean_sheets"]),
+            "saves": int(winner["saves"]), "minutes_played": int(winner["minutes_played"]),
+            "average_rating": round(float(winner.get("average_rating") or 0), 3),
+        }
+        conn.execute(
+            """INSERT INTO sm27_season_awards
+               (game_state_id,season,player_id,club_id,award_code,score,details)
+               VALUES (%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (game_state_id,season,award_code) DO NOTHING""",
+            (game_state_id, season, winner["id"], winner.get("club_id"), code, score, Jsonb(details)),
+        )
+        conn.execute(
+            """INSERT INTO sm27_news_items(game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+               VALUES (%s,%s,'club',%s,%s,%s,
+                       (SELECT external_id FROM players WHERE id=%s))
+               ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+            (game_state_id, f"season-award:{season}:{code}",
+             f"Награда «{title}» — {winner['name']}",
+             f"{winner['name']} ({winner.get('club_name') or 'Без клуба'}) получил награду «{title}» сезона {season}.",
+             award_date, winner["id"]),
+        )
+        winners.append({"award_code": code, **details, "score": round(score, 4)})
+    return winners
 
 
 def update_player_season_development(
@@ -6122,6 +6314,8 @@ def simulate_matchday(
         update_player_condition(conn, str(save["id"]), str(fixture["away_club_id"]), str(fixture["id"]), away_condition)
         advance_position_training(conn, str(save["id"]), str(fixture["home_club_id"]))
         advance_position_training(conn, str(save["id"]), str(fixture["away_club_id"]))
+        advance_individual_training(conn, str(save["id"]), str(fixture["home_club_id"]), fixture_date)
+        advance_individual_training(conn, str(save["id"]), str(fixture["away_club_id"]), fixture_date)
         match_result = {
             "fixture_id": str(fixture["id"]),
             "home": fixture["home_name"],
@@ -6356,6 +6550,25 @@ def advance_game_to_date(
         "results": manager_results,
         "manager_result": manager_results[-1] if manager_results else None,
     }
+
+@app.get("/api/season/awards")
+def season_awards(
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    save = require_save(conn, str(manager["id"]))
+    rows = conn.execute(
+        """SELECT a.season,a.award_code,a.score,a.details,p.id AS player_id,p.name,
+                  p.position,p.overall,c.name AS club_name
+           FROM sm27_season_awards a
+           JOIN players p ON p.id=a.player_id
+           LEFT JOIN clubs c ON c.id=a.club_id
+           WHERE a.game_state_id=%s
+           ORDER BY a.season DESC,a.award_code""",
+        (save["id"],),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
 
 @app.get("/api/matches/{fixture_id}")
 def match_details(
