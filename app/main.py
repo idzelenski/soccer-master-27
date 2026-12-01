@@ -5654,7 +5654,7 @@ def process_career_transfer_market(
     if offers_needed:
         managed_players = conn.execute(
             """SELECT p.id,p.external_id,p.name,p.overall,p.potential,p.age,p.position,
-                      p.market_value,p.weekly_wage,c.reputation,c.name AS seller_name,
+                      p.market_value,p.weekly_wage,p.transfer_listed,p.transfer_list_min_fee,c.reputation,c.name AS seller_name,
                       c.external_id AS seller_source_id,
                       coalesce(pool.continent,'UEFA') AS seller_continent,
                        coalesce(pool.league_level,1)::int AS seller_league_level
