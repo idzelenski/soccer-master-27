@@ -582,6 +582,8 @@ def test_fixture_rest_is_checked_without_rescheduling_every_advance():
     )[0]
     assert "lag(match_date::date)" in check
     assert "match_day-previous_day<3" in check
+    assert "match_day<%s::date" in check
+    assert "current_date: date | None = None" in check
     assert check.count("FROM fixtures") == 2
     advance=main.split('@app.post("/api/game/advance")',1)[1].split(
         '@app.post("/api/game/advance-to-date")',1
@@ -591,6 +593,8 @@ def test_fixture_rest_is_checked_without_rescheduling_every_advance():
     )[0]
     assert "has_scheduled_fixture_rest_violations(" in advance
     assert "has_scheduled_fixture_rest_violations(" in date_advance
+    assert 'str(save.get("season") or ""),current_date' in advance
+    assert 'str(save.get("season") or ""),current_date' in date_advance
 
 
 def test_real_championship_is_created_and_promotion_relegation_requires_both_complete_divisions():
