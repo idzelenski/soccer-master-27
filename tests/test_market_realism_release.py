@@ -104,7 +104,7 @@ def test_fixture_details_liverpool_and_premier_league_marks_and_favicon_are_wire
     assert "LIVERPOOL_BIRD_LOGO" in js
     assert "liverpool" in js and "crestLogoOverride" in js
     assert 'return "/static/premier-league-lion.svg"' in main
-    assert "LIVERPOOL_BIRD_LOGO = '/static/liverpool-liverbird.svg'" in js
+    assert "LIVERPOOL_BIRD_LOGO = 'https://media.api-sports.io/football/teams/40.png'" in js
     assert "/static/favicon.svg" in html
     assert (ROOT / "app" / "static" / "favicon.svg").exists()
 
@@ -156,3 +156,34 @@ def test_individual_training_has_weekly_progress_and_role_specific_attributes():
     assert "progress = max(0, int(player.get(\"training_progress\") or 0)) + 12" in main
     assert "advance_individual_training(conn" in main
     assert "save-individual-training" in js
+
+
+
+def test_termination_guard_and_ui_cover_squad_size_goalkeeper_and_budget():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    css = (ROOT / "app" / "static" / "app.css").read_text(encoding="utf-8")
+    guard = main.split("def ensure_player_can_leave_club(",1)[1].split('@app.post("/api/players/{player_id}/terminate-contract")',1)[0]
+    assert "pending_departures" in guard
+    assert "pending_goalkeeper_departures" in guard
+    assert "remaining < 16" in guard
+    assert "remaining_gk < 1" in guard
+    assert "club_budget" in js
+    assert "Недостаточно средств" in js
+    assert "contract-action-warning" in js and ".contract-action-warning" in css
+
+
+def test_liverpool_crest_uses_verified_api_football_logo():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "media.api-sports.io/football/teams/40.png" in main
+    assert "media.api-sports.io/football/teams/40.png" in js
+
+
+def test_young_regular_good_performers_can_gain_ovr_even_with_low_condition():
+    from app.engine import calculate_season_development
+    delta, _ = calculate_season_development(
+        overall=70, potential=82, age=28, minutes_played=900, team_matches=20,
+        average_rating=6.7, form=0, morale=0, growth_progress=0,
+    )
+    assert delta >= 1
