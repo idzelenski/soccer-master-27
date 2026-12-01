@@ -1317,6 +1317,8 @@ NATIONAL_CUP_DEFINITIONS = {
 
 
 def _cup_round_name(team_count: int) -> str:
+    if team_count >= 32:
+        return "Round of 32"
     if team_count >= 16:
         return "Round of 16"
     if team_count == 8:
@@ -1669,6 +1671,9 @@ def advance_domestic_cup_bracket(
                DO NOTHING""",
             rows,
         )
+    reschedule_fixtures_with_rest(
+        conn,game_state_id,last["last_date"] or date(int(str(season)[:4]),7,1),season
+    )
     return {"created":True,"round":int(last["matchday"])+1,"fixtures_created":len(rows)}
 
 
