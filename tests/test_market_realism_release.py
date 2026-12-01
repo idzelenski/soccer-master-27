@@ -365,7 +365,7 @@ def test_2026_ballon_dor_fixed_winners_and_future_seasons_simulated():
     fixed=main.split("def publish_2026_ballondor_news(",1)[1].split(
         "def finalize_season_awards(",1
     )[0]
-    assert "date(2026,10,30)" in fixed
+    assert "date(2026,10,26)" in fixed
     assert '"Harry Kane"' in fixed
     assert '"Alexia Putellas"' in fixed
     assert '"Lamine Yamal"' in fixed
@@ -446,3 +446,27 @@ def test_fixture_rest_scheduler_is_not_repeated_on_every_matchday():
     )[0]
     assert "if cup_fixtures_created:" in advance
     assert "if cup_fixtures_created:" in date_advance
+
+
+def test_exchange_finalization_updates_all_four_tactical_set_piece_roles():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    exchange=main.split(
+        'if deal.get("exchange_player_id") and deal.get("selling_club_id"):',1
+    )[1].split('"""UPDATE sm27_transfer_deals SET stage=',1)[0]
+    assert "starting_xi=CASE WHEN club_id=%s" in exchange
+    assert "bench=CASE WHEN club_id=%s" in exchange
+    assert exchange.count("exchange_id,received_player_id,received_player_id,exchange_id")==4
+    assert "corner_taker_id=CASE" in exchange
+    assert "WHERE game_state_id=%s AND club_id IN (%s,%s)" in exchange
+
+
+def test_knockout_bracket_creation_rechecks_cross_competition_rest():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    simulation=main.split("def simulate_matchday(",1)[1].split(
+        "def publish_2026_ballondor_news(",1
+    )[0]
+    assert "bracket_schedule_changed = False" in simulation
+    assert simulation.count("bracket_schedule_changed = True")==2
+    assert "if bracket_schedule_changed:" in simulation
+    assert "last_match_date+timedelta(days=1)" in simulation
+    assert "reschedule_fixtures_with_rest(" in simulation
