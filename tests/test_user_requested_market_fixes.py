@@ -24,7 +24,8 @@ def test_monthly_incoming_offer_floor_is_five():
     assert "terms->>'game_date'" in market
     assert "END >= %s" in market
     assert "END < %s" in market
-    assert "if offers_generated>=offers_needed" in market
+    assert "daily_offer_target = min(1,offers_needed)" in market
+    assert "if bidder_created and offers_generated>=daily_offer_target" in market
     assert "random.random() < 0.10" not in market
 
 
@@ -44,7 +45,8 @@ def test_match_report_and_player_profile_use_position_specific_stats():
     match = js.split("const playerRows = players.map(player => {",1)[1].split("const keyMoments",1)[0]
     assert "const specialStats = isGoalkeeper" in match
     assert "Сухие матчи:" not in match
-    assert "keeper ? 'Сейвы:" in js
+    assert "const isGoalkeeper = String(player.position || '').toUpperCase() === 'GK';" in match
+    assert "? 'Сейвы: ' + Number(player.saves || 0)" in match
     assert "season_clean_sheets" in js
     assert "season_shots" in js
 
