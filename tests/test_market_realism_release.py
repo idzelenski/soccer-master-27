@@ -525,3 +525,41 @@ def test_fixture_rest_is_checked_without_rescheduling_every_advance():
     )[0]
     assert "has_scheduled_fixture_rest_violations(" in advance
     assert "has_scheduled_fixture_rest_violations(" in date_advance
+
+
+def test_real_championship_is_created_and_promotion_relegation_requires_both_complete_divisions():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    ensure=main.split("def ensure_domestic_cups(",1)[1].split(
+        "def advance_domestic_cup_bracket(",1
+    )[0]
+    movement=main.split("def apply_promotion_relegation(",1)[1].split(
+        '@app.post("/api/game/advance")',1
+    )[0]
+    advance=main.split('@app.post("/api/game/advance")',1)[1].split(
+        '@app.post("/api/game/advance-to-date")',1
+    )[0]
+    assert "league_code='ENG-CH'" in ensure
+    assert "if len(championship_pool)==24:" in ensure
+    assert "championship_fixtures" in ensure
+    assert 'division_pairs=(("ENG-PL","ENG-CH",3,20,24),)' in movement
+    assert "if len(top_rows)!=expected_top or len(lower_rows)!=expected_lower:" in movement
+    assert "DELETE FROM club_tournaments" in movement
+    assert "movement=apply_promotion_relegation(" in advance
+    assert '"promoted":movement["promoted"]' in advance
+
+
+def test_next_season_keeps_save_specific_league_entrants_and_rebuilds_cup_and_uefa_entries():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    world=main.split("def ensure_world_career_competitions(",1)[1].split(
+        "def _resolve_uefa_tie(",1
+    )[0]
+    cups=main.split("def ensure_domestic_cups(",1)[1].split(
+        "def advance_domestic_cup_bracket(",1
+    )[0]
+    assert "active_memberships=conn.execute(" in world
+    assert "if active_memberships:" in world
+    assert "DELETE FROM club_tournaments" in world
+    assert "existing_uefa_fixtures=conn.execute(" in world
+    assert "The previous season's UEFA entries must not leak" in world
+    assert "if not has_existing_fixtures:" in cups
+    assert "AND NOT (club_id=ANY(%s))" in cups
