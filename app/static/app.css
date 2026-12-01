@@ -1776,6 +1776,8 @@ body {
 .contract-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .contract-form-grid input,.contract-form-grid select{width:100%;min-width:0}
 .contract-buyout-note{display:block;margin-top:12px;color:var(--muted);line-height:1.55}
+.contract-action-warning{display:block;margin-top:10px;padding:10px 12px;border:1px solid rgba(255,105,105,.32);border-radius:10px;background:rgba(255,85,85,.08);color:#ffb8b8;font-size:12px;line-height:1.5}
+.contract-action-buttons button:disabled{opacity:.45;cursor:not-allowed;filter:saturate(.45)}
 .transfer-listed-status{color:#ffc56f;border-color:rgba(255,197,111,.35);background:rgba(255,197,111,.08)}
 @media(max-width:600px){
  .contract-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
