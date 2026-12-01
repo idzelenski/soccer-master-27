@@ -609,10 +609,63 @@ def test_real_championship_is_created_and_promotion_relegation_requires_both_com
     assert "championship_fixtures" in ensure
     assert '("ENG-PL","ENG-CH",3,20,24)' in movement
     assert '("FRA-L1","FRA-L2",2,18,18)' in movement
+    assert '("DEU-BL","DEU-B2",2,18,18)' in movement
+    assert '("ITA-SA","ITA-SB",3,20,19)' in movement
     assert "if len(top_rows)!=expected_top or len(lower_rows)!=expected_lower:" in movement
     assert "DELETE FROM club_tournaments" in movement
     assert "movement=apply_promotion_relegation(" in advance
     assert '"promoted":movement["promoted"]' in advance
+
+
+def test_two_leg_french_and_german_promotion_playoffs_are_scheduled_and_resolved():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    creation=main.split("def ensure_domestic_promotion_playoffs(",1)[1].split(
+        "def resolve_domestic_promotion_playoff(",1
+    )[0]
+    resolver=main.split("def resolve_domestic_promotion_playoff(",1)[1].split(
+        "def apply_promotion_relegation(",1
+    )[0]
+    movement=main.split("def apply_promotion_relegation(",1)[1].split(
+        '@app.post("/api/game/advance")',1
+    )[0]
+    simulation=main.split("def simulate_matchday(",1)[1].split(
+        "def publish_2026_ballondor_news(",1
+    )[0]
+    assert '("DEU-BL","DEU-B2",18,18,"SM27-DEU-PROMOTION-PLAYOFF"' in main
+    assert '("FRA-L1","FRA-L2",18,18,"SM27-FRA-PROMOTION-PLAYOFF"' in main
+    assert "top_rows[-3]" in creation and "lower_rows[2]" in creation
+    assert "timedelta(days=3)" in creation and "timedelta(days=7)" in creation
+    assert "Promotion/relegation play-off" in creation
+    assert "home_penalties" in resolver and "away_penalties" in resolver
+    assert "ranked[0][1]!=ranked[1][1]" in resolver
+    assert 'competition_format") == "promotion_playoff"' in simulation
+    assert "ensure_domestic_promotion_playoffs(" in simulation
+    assert 'if str(playoff_winner["id"])==lower_candidate:' in movement
+    assert 'top_rows[top_position-1]' in movement
+    assert 'lower_rows[lower_position-1]' in movement
+
+
+def test_second_division_setup_is_not_backfilled_into_a_played_legacy_season():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    setup=main.split("def ensure_domestic_cups(",1)[1].split(
+        "def advance_domestic_cup_bracket(",1
+    )[0]
+    assert "has_played_matches" in setup
+    assert "english_lower_ready=english_top and (" in setup
+    assert "french_lower_ready=french_top and (" in setup
+    assert "german_lower_ready=german_top and (" in setup
+    assert "italian_lower_ready=italian_top and (" in setup
+    assert "not top_played.get(" in setup
+
+
+def test_rollover_does_not_duplicate_lower_division_schedules():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    advance=main.split('@app.post("/api/game/advance")',1)[1].split(
+        '@app.post("/api/game/advance-to-date")',1
+    )[0]
+    assert "existing_fixtures=conn.execute(" in advance
+    assert 'if int(existing_fixtures["n"] or 0)>0:' in advance
+    assert "apply_promotion_relegation(" in advance
 
 
 def test_next_season_keeps_save_specific_league_entrants_and_rebuilds_cup_and_uefa_entries():
