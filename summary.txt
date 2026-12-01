@@ -439,3 +439,15 @@
 - Distant/unspecified positional conversions now receive a larger lineup OVR penalty (-14 rather than -7), while documented adjacent roles keep their existing penalties and goalkeeper mismatches remain severe.
 - Match expected-goals strength now weights selected lineup OVR 65% and club reputation 35% (previously 42%/58%), so a deliberately poor lineup or out-of-position XI has a greater impact on results.
 - This is a targeted simulation tuning pass; no save data, fixtures or player baselines were changed. Syntax and live match behavior are not yet independently verified.
+
+
+
+## 109. SM27 — ROSTER SAFETY, PLAYER TRAINING, MATCH SIMULATION AND SEASON AWARDS — 2026-12-01
+- All managed-club departures (contract termination, accepted incoming offers and accepted counter-offers) now share a roster safety rule: after existing agreed departures and the new departure, at least 16 players and one goalkeeper must remain.
+- The player modal shows the termination salary shortfall against the current club budget and disables the action when the player is unavailable, the roster would be too small, there is no reserve goalkeeper, or the club cannot pay.
+- Liverpool's catalog logo and existing career club logos were corrected to the proper API-Football Liverpool badge; new career imports also force the same crest.
+- Match selection now uses the saved formation/slot roles, picks replacements for unavailable players by role fit, guarantees a goalkeeper when an eligible one exists, and scores each role using the real position-weighted player attributes plus form, morale, sharpness, fatigue and positional mismatch. The selected XI now represents 80% of expected-goal strength; reputation is a 20% background factor.
+- Individual training already has a player UI and weekly progression: one session no more than every seven in-game days, +12% progress per session, and +1 to the selected role-relevant attribute per 100%.
+- Neon migration 024 has been applied and verified: goalkeeper clean-sheet bonus, individual training columns, fixture tie key and sm27_season_awards ledger.
+- End-of-season processing now writes Player of the Season, Golden Boot, Playmaker and Goalkeeper of the Season awards, copies all competition memberships, and creates schedules for every league tournament in the next season instead of the first tournament only.
+- Full UEFA 2026/27 qualification, league-phase table, knockout playoffs, cup-bracket generation and non-league competition rollover still require further work; current Neon catalog contains eight UEFA league competitions and no Champions League/Europa/Conference tournament records. No deployment has been claimed.
