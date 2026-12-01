@@ -425,7 +425,7 @@ def test_cup_setup_is_cached_after_all_current_season_competitions_exist():
     assert "required_codes.issubset(existing_codes)" in setup
     assert "if english_top:" in setup and 'required_codes.add("SM27-ENG-CH")' in setup
     assert "if french_top:" in setup and 'required_codes.add("SM27-FRA-L2")' in setup
-    assert "current_clubs.update({str(item['id']):dict(item) for item in secondary_rows})" in setup
+    assert 'current_clubs.update({str(item["id"]):dict(item) for item in secondary_rows})' in setup
 
 
 def test_match_simulation_records_runtime_for_actual_latency_verification():
