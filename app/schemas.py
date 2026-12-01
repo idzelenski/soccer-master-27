@@ -47,6 +47,12 @@ class ContractRenewalIn(BaseModel):
     accept_counter: bool = False
 
 
+class IndividualTrainingIn(BaseModel):
+    focus: str = Field(
+        pattern=r"^(?:none|pace|shooting|passing|dribbling|defending|physical|diving|handling|kicking|reflexes|positioning)$"
+    )
+
+
 class TransferListingIn(BaseModel):
     listed: bool = True
     minimum_fee: int = Field(default=0, ge=0, le=500_000_000)
