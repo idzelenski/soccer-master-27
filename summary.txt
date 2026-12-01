@@ -433,3 +433,9 @@
 - Catalog stars for Russian league clubs: Krasnodar/Zenit 4.0; Spartak, Dynamo Moscow, CSKA, Baltika, Lokomotiv 3.5; Rostov, Rubin, Krylia Sovetov 3.0; others 2.5.
 - Further work still pending: complete European competitions/playoffs, individual training UI, annual awards, season rollover, realistic positional/team strength and form/fatigue match simulation, Liverpool logo and EPL logo repairs, calendar round/season-length bug audit, 2026/27 transfer/news timing, and robust test/deployment verification.
 - No secrets or credentials are recorded.
+
+
+## 73. MATCH ENGINE POSITIONAL IMPACT TUNING — 2026-12-01
+- Distant/unspecified positional conversions now receive a larger lineup OVR penalty (-14 rather than -7), while documented adjacent roles keep their existing penalties and goalkeeper mismatches remain severe.
+- Match expected-goals strength now weights selected lineup OVR 65% and club reputation 35% (previously 42%/58%), so a deliberately poor lineup or out-of-position XI has a greater impact on results.
+- This is a targeted simulation tuning pass; no save data, fixtures or player baselines were changed. Syntax and live match behavior are not yet independently verified.
