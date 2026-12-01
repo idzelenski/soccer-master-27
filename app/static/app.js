@@ -1637,83 +1637,95 @@ function leagueZone(tournament, position, teamCount) {
   const country = String(tournament?.country || '').toLowerCase();
   const tier = Number(tournament?.tier || 1);
   const leagueCode = String(tournament?.code || '').replace(/^SM27-/, '');
-  // TFF 2026/27: 18 clubs, 3 relegated; 1st UCL league phase, 2nd UCL Q2,
-  // cup winner UEL play-offs, 3rd UEL Q2, 4th UECL Q2 (5th can inherit UECL).
-  if (leagueCode === 'TUR-SL') {
-    if (position === 1) return 'zone-ucl';
-    if (position === 2) return 'zone-ucl-playoff';
-    if (position === 3) return 'zone-uel';
-    if (position === 4) return 'zone-uecl';
-    if (position === 5) return 'zone-europe-playoff';
-    if (position > teamCount - 3) return 'zone-relegation';
-    return '';
-  }
-  if (tournament?.tournament_type === 'continental' || /champions league|europa league|conference league|лига чемпионов|лига европы|лига конференций/.test(name)) {
+  if (tournament?.tournament_type === 'continental' ||
+      /champions league|europa league|conference league|лига чемпионов|лига европы|лига конференций/.test(name)) {
     if (position <= 8) return 'zone-ucl';
     if (position <= 24) return 'zone-europe-playoff';
     return 'zone-out';
   }
   if (tier > 1) {
-    const promotion = Math.min(2, Math.max(1, Math.floor(teamCount * .12)));
-    const playoff = Math.min(teamCount - promotion - 3, Math.max(2, Math.ceil(teamCount * .18)));
-    if (position <= promotion) return 'zone-promotion';
-    if (position <= promotion + playoff) return 'zone-promotion-playoff';
-    if (position > teamCount - 3) return 'zone-relegation';
+    const promotion = Math.min(2,Math.max(1,Math.floor(teamCount*.12)));
+    const playoff = Math.min(teamCount-promotion-3,Math.max(2,Math.ceil(teamCount*.18)));
+    if (position<=promotion) return 'zone-promotion';
+    if (position<=promotion+playoff) return 'zone-promotion-playoff';
+    if (position>teamCount-3) return 'zone-relegation';
     return '';
   }
-  const isEngland = /england|англи/.test(country) || /premier league/.test(name);
-  const isGermany = /germany|герман/.test(country) || /bundesliga/.test(name);
-  const isFrance = /france|франц/.test(country) || /ligue 1/.test(name);
-  const isNetherlands = /netherlands|нидерланд/.test(country) || /eredivisie/.test(name);
-  const isPortugal = /portugal|португал/.test(country) || /primeira liga/.test(name);
-  const isScotland = /scotland|шотланд/.test(country) || /premiership/.test(name);
-  const isSpain = /spain|испан/.test(country) || /la liga/.test(name);
-  const isItaly = /italy|итал/.test(country) || /serie a/.test(name);
-  const isRussia = /russia|росси/.test(country) || /рпл|premier liga/.test(name);
-  const bottom = isGermany || isFrance || isPortugal ? 2 : 3;
-  if (position > teamCount - bottom) return 'zone-relegation';
-  if ((isGermany || isFrance || isPortugal) && position === teamCount - bottom) return 'zone-relegation-playoff';
+  const formats = {
+    'ENG-PL':{ucl:4,uel:2,uecl:1,playoff:0,relegation:3},
+    'ESP-LL':{ucl:4,uel:2,uecl:1,playoff:0,relegation:3},
+    'ITA-SA':{ucl:4,uel:2,uecl:1,playoff:0,relegation:3},
+    'DEU-BL':{ucl:4,uel:2,uecl:1,playoff:1,relegation:2},
+    'FRA-L1':{ucl:3,uel:2,uecl:1,playoff:1,relegation:2},
+    'PRT-PL':{ucl:2,uel:2,uecl:1,playoff:1,relegation:2},
+    'NLD-ED':{ucl:1,uel:2,uecl:1,playoff:1,relegation:2},
+    'RUS-L1':{ucl:2,uel:2,uecl:2,playoff:1,relegation:2},
+    'TUR-SL':{ucl:1,uel:1,uecl:2,playoff:0,relegation:3},
+    'UKR-L1':{ucl:1,uel:1,uecl:1,playoff:2,relegation:2},
+    'BEL-PL':{ucl:1,uel:1,uecl:2,playoff:0,relegation:2},
+    'GRC-L1':{ucl:1,uel:1,uecl:2,playoff:0,relegation:0}
+  };
+  const format = formats[leagueCode];
+  if (format) {
+    const uclEnd=format.ucl;
+    const uelEnd=uclEnd+format.uel;
+    const ueclEnd=uelEnd+format.uecl;
+    if (format.ucl>0 && position<=uclEnd) return 'zone-ucl';
+    if (format.uel>0 && position<=uelEnd) return 'zone-uel';
+    if (format.uecl>0 && position<=ueclEnd) return 'zone-uecl';
+    if (tournament?.has_lower_division && format.relegation>0) {
+      const playoffStart=teamCount-format.relegation-format.playoff;
+      const relegationStart=teamCount-format.relegation;
+      if (format.playoff>0 && position>playoffStart && position<=relegationStart) return 'zone-relegation-playoff';
+      if (position>relegationStart) return 'zone-relegation';
+    }
+    return '';
+  }
+  const isEngland=/england|англи/.test(country) || /premier league/.test(name);
+  const isGermany=/germany|герман/.test(country) || /bundesliga/.test(name);
+  const isFrance=/france|франц/.test(country) || /ligue 1/.test(name);
+  const isNetherlands=/netherlands|нидерланд/.test(country) || /eredivisie/.test(name);
+  const isPortugal=/portugal|португал/.test(country) || /primeira liga/.test(name);
+  const isScotland=/scotland|шотланд/.test(country) || /premiership/.test(name);
+  const isSpain=/spain|испан/.test(country) || /la liga/.test(name);
+  const isItaly=/italy|итал/.test(country) || /serie a/.test(name);
+  const isRussia=/russia|росси/.test(country) || /рпл|premier liga/.test(name);
+  if (tournament?.has_lower_division && position>teamCount-(isGermany||isFrance||isPortugal?2:3)) return 'zone-relegation';
+  if (isEngland || isSpain || isItaly || isGermany || isFrance) {
+    if(position<=4)return 'zone-ucl';
+    if(position===5)return 'zone-uel';
+    if(position===6)return 'zone-uecl';
+    return '';
+  }
   if (isNetherlands) {
-    if (position <= 2) return 'zone-ucl';
-    if (position === 3) return 'zone-ucl-playoff';
-    if (position === 4) return 'zone-uel';
-    if (position >= 5 && position <= 8) return 'zone-europe-playoff';
+    if(position<=2)return 'zone-ucl';
+    if(position===3)return 'zone-ucl-playoff';
+    if(position===4)return 'zone-uel';
+    if(position<=8)return 'zone-europe-playoff';
     return '';
   }
   if (isPortugal) {
-    if (position <= 2) return 'zone-ucl';
-    if (position === 3) return 'zone-ucl-playoff';
-    if (position === 4) return 'zone-uel';
-    if (position === 5) return 'zone-uecl';
+    if(position<=2)return 'zone-ucl';
+    if(position===3)return 'zone-ucl-playoff';
+    if(position===4)return 'zone-uel';
+    if(position===5)return 'zone-uecl';
     return '';
   }
   if (isScotland) {
-    if (position <= 2) return 'zone-ucl';
-    if (position === 3) return 'zone-uel';
-    if (position === 4) return 'zone-uecl';
+    if(position<=2)return 'zone-ucl';
+    if(position===3)return 'zone-uel';
+    if(position===4)return 'zone-uecl';
     return '';
   }
   if (isRussia) {
-    if (position <= 2) return 'zone-ucl';
-    if (position <= 4) return 'zone-uel';
-    if (position <= 6) return 'zone-uecl';
+    if(position<=2)return 'zone-ucl';
+    if(position<=4)return 'zone-uel';
+    if(position<=6)return 'zone-uecl';
     return '';
   }
-  if (isEngland) {
-    if (position <= 4) return 'zone-ucl';
-    if (position === 5) return 'zone-uel';
-    if (position === 6) return 'zone-uecl';
-    return '';
-  }
-  if (isSpain || isItaly || isGermany || isFrance) {
-    if (position <= 4) return 'zone-ucl';
-    if (position === 5) return 'zone-uel';
-    if (position === 6) return 'zone-uecl';
-    return '';
-  }
-  if (position <= 4) return 'zone-ucl';
-  if (position === 5) return 'zone-uel';
-  if (position === 6) return 'zone-uecl';
+  if(position<=4)return 'zone-ucl';
+  if(position===5)return 'zone-uel';
+  if(position===6)return 'zone-uecl';
   return '';
 }
 function renderZoneLegend(tournament, standings = []) {
