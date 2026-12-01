@@ -897,13 +897,18 @@ def make_club(conn: Connection, game_state_id: str, pool_row: dict) -> str:
     reputation = max(10, min(100, int(pool_row.get("team_strength") or round(stars * 20))))
     capacity = pool_row.get("stadium_capacity") or 20000
     budget = estimate_club_budget(pool_row)
+    logo_url = pool_row.get("logo_url")
+    club_token = re.sub(r"[^a-z0-9]+", "", normalise_market_search(str(pool_row.get("club_name") or "")).casefold())
+    if club_token in {"liverpool", "liverpoolfc", "liverpoolfootballclub"}:
+        logo_url = "https://media.api-sports.io/football/teams/40.png"
     row = conn.execute(
         """INSERT INTO clubs (
              game_state_id, external_id, name, short_name, country, league, original_league,
              continent, star_rating, budget, stadium_name, stadium_capacity, logo_url,
              primary_color, secondary_color, reputation
            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-           ON CONFLICT (game_state_id, external_id) DO UPDATE SET name = EXCLUDED.name
+           ON CONFLICT (game_state_id, external_id) DO UPDATE SET
+             name = EXCLUDED.name, logo_url = EXCLUDED.logo_url
            RETURNING id""",
         (
             game_state_id,
@@ -918,7 +923,7 @@ def make_club(conn: Connection, game_state_id: str, pool_row: dict) -> str:
             budget,
             pool_row.get("stadium"),
             capacity,
-            pool_row.get("logo_url"),
+            logo_url,
             (pool_row.get("colors_hex") or "").split(" | ")[0] or "#16A36A",
             (pool_row.get("colors_hex") or "").split(" | ")[1] if " | " in (pool_row.get("colors_hex") or "") else "#102B22",
             reputation,
