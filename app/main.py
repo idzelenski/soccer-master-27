@@ -7917,14 +7917,21 @@ def finalize_season_awards(conn: Connection, game_state_id: str, season: str) ->
 @app.post("/api/game/advance")
 def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     save = require_save(conn, str(manager["id"]))
+    current_date = save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
     next_round = conn.execute(
-        """SELECT tournament_id,matchday,max(match_date::date) AS match_date
-           FROM fixtures
-           WHERE game_state_id=%s AND status='scheduled'
-           GROUP BY tournament_id,matchday
-           ORDER BY min(match_date),matchday
-           LIMIT 1""",
-        (save["id"],),
+        """SELECT coalesce(
+                 (SELECT min(f.match_date::date) FROM fixtures f
+                  WHERE f.game_state_id=%s AND f.season=%s AND f.status='scheduled'
+                    AND f.match_date>=%s::date
+                    AND (f.home_club_id=%s OR f.away_club_id=%s)),
+                 (SELECT min(f.match_date::date) FROM fixtures f
+                  WHERE f.game_state_id=%s AND f.season=%s AND f.status='scheduled'
+                    AND f.match_date>=%s::date)
+               ) AS match_date""",
+        (
+            save["id"],save.get("season"),current_date,save["managed_club_id"],save["managed_club_id"],
+            save["id"],save.get("season"),current_date,
+        ),
     ).fetchone()
     if not next_round:
         calendar_year_season=bool((save.get("game_settings") or {}).get("calendar_year_season"))
@@ -8017,20 +8024,18 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
 
     match_date = next_round["match_date"]
     completed, manager_results = simulate_matchday(
-        conn, save, match_date, int(next_round["matchday"]), str(next_round["tournament_id"]),
-        through_date=match_date,
+        conn,save,current_date,through_date=match_date
     )
     training_changes = advance_individual_training(
         conn,str(save["id"]),None,match_date,str(save["managed_club_id"])
     )
     return {
-        "ok": True,
-        "matchday": int(next_round["matchday"]),
-        "matchday_date": match_date.isoformat(),
-        "matches_simulated": len(completed),
-        "players_trained": training_changes,
-        "results": manager_results,
-        "manager_result": manager_results[0] if manager_results else None,
+        "ok":True,
+        "matchday_date":match_date.isoformat(),
+        "matches_simulated":len(completed),
+        "players_trained":training_changes,
+        "results":manager_results,
+        "manager_result":manager_results[0] if manager_results else None,
     }
 
 
@@ -8049,25 +8054,9 @@ def advance_game_to_date(
     season_end = date(season_start_year, 12, 31) if calendar_year_season else date(season_start_year + 1, 6, 30)
     if target_date > season_end:
         raise HTTPException(status_code=422, detail="Выбери дату внутри текущего игрового сезона")
-    rounds = conn.execute(
-        """SELECT tournament_id,matchday,max(match_date::date) AS match_date,
-                  min(match_date::date) AS first_match_date
-           FROM fixtures
-           WHERE game_state_id=%s AND status='scheduled'
-           GROUP BY tournament_id,matchday
-           HAVING min(match_date::date)<=%s
-           ORDER BY min(match_date),matchday""",
-        (save["id"], target_date),
-    ).fetchall()
-    matches_simulated = 0
-    manager_results: list[dict] = []
-    for row in rounds:
-        completed, own_results = simulate_matchday(
-            conn, save, row["match_date"], int(row["matchday"]), str(row["tournament_id"]),
-            through_date=target_date
-        )
-        matches_simulated += len(completed)
-        manager_results.extend(own_results)
+    completed,manager_results = simulate_matchday(
+        conn,save,current_date,through_date=target_date
+    )
     training_changes=advance_individual_training(
         conn,str(save["id"]),None,target_date,str(save["managed_club_id"])
     )
@@ -8082,8 +8071,8 @@ def advance_game_to_date(
     return {
         "ok": True,
         "game_date": target_date.isoformat(),
-        "matchdays_simulated": len(rounds),
-        "matches_simulated": matches_simulated,
+        "matchdays_simulated": len({item["match_date"] for item in completed}),
+        "matches_simulated": len(completed),
         "players_trained": training_changes,
         "results": manager_results,
         "manager_result": manager_results[-1] if manager_results else None,
