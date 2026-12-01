@@ -765,7 +765,7 @@ def tournament_logo_url(name: str | None, country: str | None = None) -> str | N
     if "russian premier" in title or "российская премьер" in title or "рпл" in title:
         return "https://dezigma.com/files/logos/rpl/icon.svg"
     if "premier league" in title and ("royaume" in nation or "kingdom" in nation or "england" in nation):
-        return "/static/premier-league-lion.svg"
+        return "https://commons.wikimedia.org/wiki/Special:FilePath/Pl-logo-light.svg"
     if "champions league" in title:
         return "https://commons.wikimedia.org/wiki/Special:FilePath/UEFA%20Champions%20League%20logo.svg"
     if "conference league" in title:
@@ -6606,40 +6606,7 @@ def lineup_match_strength(players: list[dict]) -> float:
     return max(40.0,min(100.0,strength))
 
 
-def _match_lineups(
-    conn: Connection,
-    game_state_id: str,
-    home_club_id: str,
-    away_club_id: str,
-    match_date: date,
-    tournament_id: str | None = None,
-    season: str | None = None,
-) -> tuple[dict[str, list[dict]], list[str]]:
-    rows = conn.execute(
-        """SELECT p.id,p.club_id,p.name,p.position,p.secondary_positions,p.overall,p.attributes,
-                  p.injury_until,p.injury_type,
-                  GREATEST(coalesce(d.suspension_matches,0),coalesce(p.suspension_matches,0)) AS suspension_matches,
-                  p.form,p.morale,p.sharpness,p.fatigue,
-                  coalesce(t.starting_xi,ARRAY[]::uuid[]) AS starting_xi,
-                  coalesce(t.formation,'4-3-3') AS formation,
-                  coalesce(t.style->'set_piece_roles','{}'::jsonb) AS set_piece_roles,
-                  role.target_position AS manual_target_position
-           FROM players p
-           LEFT JOIN tactics t ON t.game_state_id=p.game_state_id AND t.club_id=p.club_id
-           LEFT JOIN player_competition_discipline d
-             ON d.game_state_id=p.game_state_id AND d.player_id=p.id
-            AND d.tournament_id=%s AND d.season=%s
-           LEFT JOIN LATERAL (
-             SELECT item->>'role' AS target_position
-             FROM jsonb_array_elements(coalesce(t.style->'slot_roles','[]'::jsonb)) item
-             WHERE item->>'player_id'=p.id::text
-             LIMIT 1
-           ) role ON true
-           WHERE p.game_state_id=%s AND p.club_id IN (%s,%s)
-             AND COALESCE(p.original_data->>'roster_excluded','false') <> 'true'
-           ORDER BY p.club_id,p.overall DESC,p.name""",
-        (tournament_id, season, game_state_id, home_club_id, away_club_id),
-    ).fetchall()
+def _select_match_lineups(rows: list[dict],home_club_id: str,away_club_id: str,match_date: date) -> tuple[dict[str,list[dict]],list[str]]:
     by_club: dict[str, list[dict]] = {str(home_club_id): [], str(away_club_id): []}
     suspended_ids: list[str] = []
     for row in rows:
@@ -6722,6 +6689,71 @@ def _match_lineups(
             player["effective_overall"]=max(35,min(100,int(player.get("overall") or 40)+condition_delta+role_delta))
         selected[club_id]=starters[:11]
     return selected, suspended_ids
+
+
+
+def _match_lineups(conn: Connection,game_state_id: str,home_club_id: str,away_club_id: str,match_date: date,tournament_id: str | None=None,season: str | None=None) -> tuple[dict[str,list[dict]],list[str]]:
+    rows = conn.execute(
+        """SELECT p.id,p.club_id,p.name,p.position,p.secondary_positions,p.overall,p.attributes,
+                  p.injury_until,p.injury_type,
+                  GREATEST(coalesce(d.suspension_matches,0),coalesce(p.suspension_matches,0)) AS suspension_matches,
+                  p.form,p.morale,p.sharpness,p.fatigue,
+                  coalesce(t.starting_xi,ARRAY[]::uuid[]) AS starting_xi,
+                  coalesce(t.formation,'4-3-3') AS formation,
+                  coalesce(t.style->'set_piece_roles','{}'::jsonb) AS set_piece_roles,
+                  role.target_position AS manual_target_position
+           FROM players p
+           LEFT JOIN tactics t ON t.game_state_id=p.game_state_id AND t.club_id=p.club_id
+           LEFT JOIN player_competition_discipline d
+             ON d.game_state_id=p.game_state_id AND d.player_id=p.id
+            AND d.tournament_id=%s AND d.season=%s
+           LEFT JOIN LATERAL (
+             SELECT item->>'role' AS target_position
+             FROM jsonb_array_elements(coalesce(t.style->'slot_roles','[]'::jsonb)) item
+             WHERE item->>'player_id'=p.id::text
+             LIMIT 1
+           ) role ON true
+           WHERE p.game_state_id=%s AND p.club_id IN (%s,%s)
+             AND COALESCE(p.original_data->>'roster_excluded','false') <> 'true'
+           ORDER BY p.club_id,p.overall DESC,p.name""",
+        (tournament_id, season, game_state_id, home_club_id, away_club_id),
+    ).fetchall()
+    return _select_match_lineups(rows,home_club_id,away_club_id,match_date)
+
+
+def _match_lineups_for_fixtures(conn: Connection,game_state_id: str,fixtures: list[dict]) -> dict[str,tuple[dict[str,list[dict]],list[str]]]:
+    if not fixtures:return {}
+    fixture_ids=[f["id"] for f in fixtures]
+    rows=conn.execute(
+        """SELECT f.id AS fixture_id,p.id,p.club_id,p.name,p.position,p.secondary_positions,p.overall,p.attributes,
+                  p.injury_until,p.injury_type,
+                  GREATEST(coalesce(d.suspension_matches,0),coalesce(p.suspension_matches,0)) AS suspension_matches,
+                  p.form,p.morale,p.sharpness,p.fatigue,
+                  coalesce(t.starting_xi,ARRAY[]::uuid[]) AS starting_xi,
+                  coalesce(t.formation,'4-3-3') AS formation,
+                  coalesce(t.style->'set_piece_roles','{}'::jsonb) AS set_piece_roles,
+                  role.target_position AS manual_target_position
+           FROM fixtures f JOIN players p ON p.game_state_id=f.game_state_id AND p.club_id IN (f.home_club_id,f.away_club_id)
+           LEFT JOIN tactics t ON t.game_state_id=p.game_state_id AND t.club_id=p.club_id
+           LEFT JOIN player_competition_discipline d ON d.game_state_id=p.game_state_id AND d.player_id=p.id
+             AND d.tournament_id=f.tournament_id AND d.season=f.season
+           LEFT JOIN LATERAL (
+             SELECT item->>'role' AS target_position FROM jsonb_array_elements(coalesce(t.style->'slot_roles','[]'::jsonb)) item
+             WHERE item->>'player_id'=p.id::text LIMIT 1
+           ) role ON true
+           WHERE f.game_state_id=%s AND f.id=ANY(%s)
+             AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
+           ORDER BY f.id,p.club_id,p.overall DESC,p.name""",
+        (game_state_id,fixture_ids),
+    ).fetchall()
+    grouped={}
+    for row in rows:grouped.setdefault(str(row["fixture_id"]),[]).append(row)
+    result={}
+    for fixture in fixtures:
+        d=fixture["match_date"].date() if isinstance(fixture["match_date"],datetime) else fixture["match_date"]
+        fid=str(fixture["id"])
+        result[fid]=_select_match_lineups(grouped.get(fid,[]),str(fixture["home_club_id"]),str(fixture["away_club_id"]),d)
+    return result
 
 
 def _record_match_detail(
@@ -8745,6 +8777,7 @@ def simulate_matchday(
     club_ids: set[str] = set()
     managed_club_id = str(save["managed_club_id"])
     last_match_date = match_date
+    lineups_by_fixture=_match_lineups_for_fixtures(conn,str(save["id"]),rows)
     if rows:
         market_date = through_date or match_date
         process_career_transfer_market(
@@ -8762,11 +8795,7 @@ def simulate_matchday(
         home_id = str(fixture["home_club_id"])
         away_id = str(fixture["away_club_id"])
         club_ids.update((home_id,away_id))
-        lineups,suspended_ids = _match_lineups(
-            conn,str(save["id"]),home_id,away_id,fixture_date,
-            str(fixture.get("tournament_id") or ""),
-            str(fixture.get("season") or save.get("season") or ""),
-        )
+        lineups,suspended_ids = lineups_by_fixture.get(str(fixture["id"]),({home_id:[],away_id:[]},[]))
         home_players = lineups.get(home_id,[])
         away_players = lineups.get(away_id,[])
         home_overall = lineup_match_strength(home_players)

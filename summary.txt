@@ -574,3 +574,11 @@
 
 ## 121. SM27 — UPDATE CI CUP VIEW ASSERTION — 2026-12-01
 - Run 46704830753 had 240 passing tests and one stale assertion requiring the old renderCupBracket(detail.matches) call. Updated that expectation to the new tournament-scoped call renderCupBracket(detail.matches,t.id). This is a test-only adjustment, pending CI rerun.
+
+
+## 122. SM27 — SPEED AND CREST FIXES — 2026-12-01
+- Simulation now preloads all squads and tactical roles for the entire scheduled fixture batch with one joined SQL query, then reuses that data while processing matches. The prior loop issued a separate squad query for every match.
+- Added deterministic transparent SVG crest overrides for FC Porto, Lech Poznań and all 30 MLS clubs.
+- Replaced the old custom Premier League mark with the current light Premier League mark from Wikimedia Commons.
+- Added an idempotent additive migration to correct existing pool/catalog/current-career logo URLs and create fields used by the contract milestone and multi-player exchange features.
+- Contract milestones and multi-player exchange finalization are still under CI validation in the next patch; they are not yet declared finished.
