@@ -561,3 +561,12 @@
 - The final source fixes include supported `domestic_cup` tournament types across server and UI, corrected tournament-list GROUP BY, and a shared per-manager transaction lock for save creation, save reset, next-matchday simulation and date-jump simulation. Cache invalidation for the cup renderer is in place; older `cup` assertions were updated.
 - Render service `srv-dc1d7ll9fdbs73ah75sg` still reports `autoDeploy=yes`, `autoDeployTrigger=commit`, branch `main`, but its latest listed live deploy remains `dep-dc7fi040916s73fhi5r0` on old commit `a17414a0ef7eb01cc42bc1015cdb8bddccf123d3`. Render event history after the recent GitHub pushes contains no new build/deploy or commit-ignored event. Do not claim `615f12a` is live. This indicates the Render GitHub auto-deploy integration did not register the pushes; resolve/reconnect that integration in Render before relying on future automatic deployments.
 - No Neon career rows or baseline data were changed during this fix. The corrected code is committed and CI-verified, but production behavior remains unverified until the matching commit is live on Render and smoke-tested.
+
+
+## 120. SM27 — CUP STAGE UI, NEGOTIATION BUGS AND REFUSAL LOCK — 2026-12-01
+- Added a stage dropdown to the domestic cup bracket view; it defaults to the first incomplete round and stores the selected stage per tournament. Only stages already scheduled in the career are selectable.
+- Cup matchup names now wrap instead of being clipped by the fixed grid width.
+- Guarded the release-clause button callback against missing inputs and scoped it to its modal. This avoids the null-value crash on the transfer negotiation screen.
+- Added persistent rejection detection in permanent negotiation and loan endpoints: when the seller club has a recorded definitive refusal for that player, both paths are blocked. The player profile flags and disables both buttons as well.
+- CSS and JS cache keys updated.
+- Simulation speed and club/logo repairs remain unfinished; this patch does not claim them solved.

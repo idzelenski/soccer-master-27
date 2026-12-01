@@ -1846,3 +1846,9 @@ body {
 .cup-tie-team b{text-align:right;font-variant-numeric:tabular-nums}
 .cup-tie .cup-penalties{padding-top:3px;border-top:1px solid var(--border-subtle)}
 @media(max-width:600px){.cup-bracket{grid-template-columns:1fr}.cup-tie{padding:10px}.cup-tie-team{font-size:12px}}
+
+/* Cup stage controls and readable club names */
+.cup-stage-select{display:flex;align-items:center;gap:10px;margin:0 0 14px;max-width:420px;color:var(--text-muted);font-size:11px;font-weight:800;letter-spacing:.08em}
+.cup-stage-select .select-input{flex:1;min-width:0}
+.cup-tie-team{grid-template-columns:26px minmax(0,1fr) 24px;gap:7px;min-width:0}
+.cup-tie-team span{overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere;line-height:1.35;min-width:0}

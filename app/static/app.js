@@ -23,7 +23,7 @@ document.addEventListener('touchmove', function(event) {
   const maxY = document.documentElement.scrollHeight - window.innerHeight;
   if ((y <= 0 && dy > 0) || (y >= maxY - 1 && dy < 0)) event.preventDefault();
 }, {passive:false});
-const state = { manager: null, save: null, summary: null, clubs: [], leagues: [], tab: 'home', squad: [], fixtures: [], tactics: null, search: '', league: '', clubTotal: 0, clubOffset: 0, calendarMonth: null, calendarRefreshPending: false, selectedCalendarDate: null, selectedTournamentId: null, selectedOtherTournamentId: null, tacticSlots: [], tacticBench: [], selectedTacticSlot: null, selectedTacticPlayer: null, tacticReserve: [], tacticSettings: {}, tacticFormation: '4-3-3', tabCache: {}, tabLoads: {}, cacheEpoch: 0, preloadStarted: false, creatingSave: false, newsItems: [], marketSearch: '', marketPosition: '', marketFilters: {name:'',nationality:'',club:'',league:'',position:'',contractYear:0,freeAgents:false,ageMin:16,ageMax:50,valueMin:0,valueMax:1000000000,overallMin:40,overallMax:99,potentialMin:40,potentialMax:99}, marketFilterLabels:{}, marketOptions:null, marketSubmitted:false, marketResults:{items:[],total:0} };
+const state = { manager: null, save: null, summary: null, clubs: [], leagues: [], tab: 'home', squad: [], fixtures: [], tactics: null, search: '', league: '', clubTotal: 0, clubOffset: 0, calendarMonth: null, calendarRefreshPending: false, selectedCalendarDate: null, selectedTournamentId: null, selectedOtherTournamentId: null, selectedCupStageByTournament:{}, tacticSlots: [], tacticBench: [], selectedTacticSlot: null, selectedTacticPlayer: null, tacticReserve: [], tacticSettings: {}, tacticFormation: '4-3-3', tabCache: {}, tabLoads: {}, cacheEpoch: 0, preloadStarted: false, creatingSave: false, newsItems: [], marketSearch: '', marketPosition: '', marketFilters: {name:'',nationality:'',club:'',league:'',position:'',contractYear:0,freeAgents:false,ageMin:16,ageMax:50,valueMin:0,valueMax:1000000000,overallMin:40,overallMax:99,potentialMin:40,potentialMax:99}, marketFilterLabels:{}, marketOptions:null, marketSubmitted:false, marketResults:{items:[],total:0} };
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const initials = (value) => String(value || 'SM').split(/[\s-]+/).slice(0,2).map((part) => part[0] || '').join('').toUpperCase();
@@ -1798,7 +1798,7 @@ function renderTournamentPlayers(players) {
   ];
   return `<div class="tournament-analytics player-leaderboards">${groups.map(([title,field,format,min])=>renderTopTen(title,players,field,format,min||0)).join('')}</div>`;
 }
-function renderCupBracket(matches) {
+function renderCupBracket(matches, tournamentId) {
   const rows=Array.isArray(matches)?matches:[];
   if(!rows.length)return '<div class="empty-state">Жеребьёвка кубка появится после создания расписания.</div>';
   const rounds=new Map();
@@ -1807,7 +1807,14 @@ function renderCupBracket(matches) {
     if(!rounds.has(key))rounds.set(key,[]);
     rounds.get(key).push(match);
   });
-  return '<div class="cup-bracket">'+[...rounds.entries()].sort((a,b)=>Number(a[0])-Number(b[0])).map(([round,fixtures])=>{
+  const sortedRounds=[...rounds.entries()].sort((a,b)=>Number(a[0])-Number(b[0]));
+  const activeIndex=Math.max(0,sortedRounds.findIndex(([,fixtures])=>fixtures.some(match=>match.status!=='completed')));
+  const storedIndex=Number(state.selectedCupStageByTournament?.[tournamentId]);
+  const selectedIndex=Number.isInteger(storedIndex)&&storedIndex>=0&&storedIndex<sortedRounds.length?storedIndex:activeIndex;
+  const stageOptions=sortedRounds.map(([round,fixtures],index)=>`<option value="${index}" ${index===selectedIndex?'selected':''}>${esc(fixtures[0]?.stage||'Раунд '+round)}</option>`).join('');
+  const stageSelector=`<label class="cup-stage-select"><span>СТАДИЯ</span><select id="cup-stage-select" class="select-input">${stageOptions}</select></label>`;
+  const [round,fixtures]=sortedRounds[selectedIndex]||[];
+  return stageSelector+'<div class="cup-bracket">'+(fixtures?[ [round,fixtures] ]:[]).map(([round,fixtures])=>{
     const stage=fixtures[0]?.stage || 'Раунд '+round;
     return '<section class="cup-round"><div class="cup-round-title"><b>'+esc(stage)+'</b><span>'+fixtures.length+' матч.</span></div>'+
       fixtures.map(match=>{
@@ -1853,7 +1860,7 @@ function renderTable(tournaments, detail = null, detailError = '', selectionKey 
       </section>
       <section class="panel cup-bracket-panel">
         <div class="panel-head"><h3>Сетка турнира</h3><span>ОДИН МАТЧ · ВЫЛЕТ</span></div>
-        ${renderCupBracket(detail.matches)}
+        ${renderCupBracket(detail.matches,t.id)}
       </section>`;
   }
   return `${pageHead('СОРЕВНОВАНИЯ','Таблицы','Положение команд и статистические лидеры турнира.')}
@@ -2191,10 +2198,12 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
   document.getElementById('negotiation-back').addEventListener('click',close);
   modal.addEventListener('click',event=>{if(event.target===modal)close();});
   let payReleaseClause=false;
-  document.getElementById('negotiation-release-clause')?.addEventListener('click',()=>{
+  modal.querySelector('#negotiation-release-clause')?.addEventListener('click',()=>{
     payReleaseClause=true;
-    document.getElementById('negotiation-transfer-fee').value=String(Number(player.release_clause || 0));
-    document.getElementById('negotiation-exchange-player').value='';
+    const feeInput=modal.querySelector('#negotiation-transfer-fee');
+    const exchangeSelect=modal.querySelector('#negotiation-exchange-player');
+    if(feeInput)feeInput.value=String(Number(player.release_clause || 0));
+    if(exchangeSelect)exchangeSelect.value='';
     toast('Предложена выплата отступных.');
   });
   document.getElementById('negotiation-submit').addEventListener('click',async()=>{
@@ -2279,7 +2288,7 @@ function renderMarketPlayerDetails(player) {
     player.negotiation_stage === 'club' ? 'Предложить новую сумму' :
     player.permanent_move_blocked ? 'Только аренда · недавний переход' :
     player.is_free_agent ? 'Предложить контракт' : 'Начать переговоры';
-  const negotiationDisabled = dealUnavailable || player.negotiation_stage === 'pending_arrival' || player.negotiation_stage === 'completed';
+  const negotiationDisabled = dealUnavailable || player.negotiation_stage === 'pending_arrival' || player.negotiation_stage === 'completed' || player.club_refused_permanently;
   const modal = document.createElement('div');
   modal.id = 'market-player-modal';
   modal.className = 'player-modal-backdrop';
@@ -2311,7 +2320,7 @@ function renderMarketPlayerDetails(player) {
         '<button type="button" class="btn-secondary" id="market-watchlist-action">' + (player.watchlisted ? 'Убрать из списка отслеживания' : 'Добавить в список отслеживания') + '</button>' +
         '<button type="button" class="btn-secondary" id="market-agent-action" ' + ((agentPending || Number(player.active_agent_count || 0) >= 5) ? 'disabled' : '') + '>' + (agentPending ? 'Агент уже отправлен' : 'Отправить агента') + '</button>' +
         '<button type="button" class="btn-primary" id="market-negotiations-action" ' + (negotiationDisabled ? 'disabled' : '') + '>' + negotiationLabel + '</button>' +
-        '<button type="button" class="btn-secondary" id="market-loan-action" ' + (dealUnavailable || player.is_free_agent || player.negotiation_stage === 'pending_arrival' ? 'disabled' : '') + '>Предложить аренду</button>' +
+        '<button type="button" class="btn-secondary" id="market-loan-action" ' + (dealUnavailable || player.is_free_agent || player.negotiation_stage === 'pending_arrival' || player.club_refused_permanently ? 'disabled' : '') + '>Предложить аренду</button>' +
         '<button type="button" class="btn-quiet" id="market-interest-action" ' + (player.interest_declared_on ? 'disabled' : '') + '>' + (player.interest_declared_on ? 'Интерес выражен в СМИ' : 'Выразить заинтересованность') + '</button>' +
       '</div>' +
       (player.negotiation_message ? '<div class="market-profile-note">' + esc(player.negotiation_message) + '</div>' :
@@ -2755,6 +2764,10 @@ async function renderCurrent() {
         tab === 'table' ? 'Турнирная таблица' : 'Другие турниры');
       document.getElementById('tournament-select')?.addEventListener('change',event => {
         state[selectionKey] = event.target.value;
+        renderCurrent();
+      });
+      document.getElementById('cup-stage-select')?.addEventListener('change',event=>{
+        state.selectedCupStageByTournament[state[selectionKey]]=Number(event.target.value);
         renderCurrent();
       });
       document.querySelectorAll('[data-fixture-id]').forEach(button =>

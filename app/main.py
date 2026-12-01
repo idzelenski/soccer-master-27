@@ -3576,6 +3576,12 @@ def market_player_details(
     result["permanent_move_blocked"] = bool(
         last_transfer and (game_date - last_transfer).days < 180
     )
+    result["club_refused_permanently"] = bool(conn.execute(
+        """SELECT 1 FROM sm27_transfer_deals WHERE game_state_id=%s AND player_source_id=%s
+             AND selling_club_id IS NOT NULL AND stage='rejected'
+             AND last_message LIKE 'Клуб окончательно отказался%%' LIMIT 1""",
+        (save["id"],source_id),
+    ).fetchone())
     result["days_since_transfer"] = (game_date - last_transfer).days if last_transfer else None
     result["is_free_agent"] = bool(
         (
@@ -3815,6 +3821,14 @@ def start_market_negotiations(
         raise HTTPException(status_code=409, detail="Трансферное окно закрыто. Свободных агентов можно подписывать круглый год.")
     if player["loan_until"] and player["loan_until"] > game_date:
         raise HTTPException(status_code=409, detail="Игрок находится в аренде и пока недоступен для перехода")
+    rejected_before=conn.execute(
+        """SELECT 1 FROM sm27_transfer_deals WHERE game_state_id=%s AND player_source_id=%s
+             AND selling_club_id IS NOT NULL AND stage='rejected'
+             AND last_message LIKE 'Клуб окончательно отказался%%' LIMIT 1""",
+        (save["id"],source_id),
+    ).fetchone()
+    if rejected_before:
+        raise HTTPException(status_code=409,detail="Клуб окончательно отказался от переговоров по этому игроку. Новые предложения, включая аренду, недоступны.")
     current_deal = conn.execute(
         """SELECT * FROM sm27_transfer_deals
            WHERE game_state_id=%s AND player_source_id=%s
@@ -4106,6 +4120,14 @@ def offer_market_player_loan(
         raise HTTPException(status_code=409, detail="Клуб не может отпустить игрока: в составе должно остаться не менее 16 футболистов")
     if int(player["buyer_squad_size"] or 0) >= 32:
         raise HTTPException(status_code=409, detail="В составе твоего клуба уже 32 игрока")
+    rejected_before=conn.execute(
+        """SELECT 1 FROM sm27_transfer_deals WHERE game_state_id=%s AND player_source_id=%s
+             AND selling_club_id IS NOT NULL AND stage='rejected'
+             AND last_message LIKE 'Клуб окончательно отказался%%' LIMIT 1""",
+        (save["id"],source_id),
+    ).fetchone()
+    if rejected_before:
+        raise HTTPException(status_code=409,detail="Клуб окончательно отказался от переговоров по этому игроку. Аренда недоступна.")
     active = conn.execute(
         """SELECT id FROM sm27_transfer_deals WHERE game_state_id=%s AND player_source_id=%s
            AND stage IN ('club','player','pending_arrival') LIMIT 1""",
