@@ -1810,8 +1810,9 @@ function renderTable(tournaments, detail = null, detailError = '', selectionKey 
       ${selector}
       <section class="panel"><div class="empty-state">${detailError ? '<strong>Не удалось загрузить статистику</strong>' + esc(detailError) : '<strong>Загружаем турнир</strong>Получаем таблицу и статистику…'}</div></section>`;
   }
-  const t = detail.tournament || {};
-  const teamCount = rows.find(item => String(item.id) === String(t.id))?.teams || (detail.standings || []).length;
+  const tournamentMeta = rows.find(item => String(item.id) === String(detail.tournament?.id)) || {};
+  const t = {...(detail.tournament || {}),...tournamentMeta};
+  const teamCount = t.teams || (detail.standings || []).length;
   const teamStats = detail.teams || [];
   return `${pageHead('СОРЕВНОВАНИЯ','Таблицы','Положение команд и статистические лидеры турнира.')}
     ${selector}
