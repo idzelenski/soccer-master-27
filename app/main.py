@@ -3577,58 +3577,105 @@ def remaining_contract_salary(weekly_wage: int, contract_end: date | None, game_
 
 @app.put("/api/players/{player_id}/contract")
 def renew_player_contract(player_id: str, body: ContractRenewalIn, manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
-    save=require_save(conn,str(manager["id"]))
-    game_date=save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
-    player=conn.execute(
-        """SELECT p.id,p.name,p.weekly_wage,p.contract_end,p.loan_parent_club_id,c.budget
+    save = require_save(conn, str(manager["id"]))
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    player = conn.execute(
+        """SELECT p.id,p.name,p.weekly_wage,p.contract_end,p.loan_parent_club_id,p.position,
+                  p.overall,p.morale,c.budget
            FROM players p JOIN clubs c ON c.id=p.club_id AND c.game_state_id=p.game_state_id
            WHERE p.id=%s AND p.game_state_id=%s AND p.club_id=%s
              AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
            FOR UPDATE OF p,c""",
-        (player_id,save["id"],save["managed_club_id"]),
+        (player_id, save["id"], save["managed_club_id"]),
     ).fetchone()
     if not player:
-        raise HTTPException(status_code=404,detail="Игрок не найден в твоём составе")
+        raise HTTPException(status_code=404, detail="Игрок не найден в твоём составе")
     if player.get("loan_parent_club_id"):
-        raise HTTPException(status_code=409,detail="Нельзя переподписать игрока, находящегося в аренде")
-    signing_bonus=int(body.signing_bonus)
-    if int(player["budget"] or 0)<signing_bonus:
-        raise HTTPException(status_code=409,detail="Недостаточно средств клуба для подписного бонуса")
-    new_end=_add_contract_years(game_date,int(body.contract_years))
-    old_wage=int(player["weekly_wage"] or 0)
-    old_end=player.get("contract_end")
+        raise HTTPException(status_code=409, detail="Нельзя переподписать игрока, находящегося в аренде")
+    contract_end = player.get("contract_end")
+    if not contract_end or contract_end < game_date or contract_end > game_date + timedelta(days=183):
+        raise HTTPException(status_code=409, detail="Переподписать контракт можно только в последние 6 месяцев действия контракта")
+
+    if not body.accept_counter:
+        refusal_chance = 0.12
+        if int(player.get("morale") or 70) < 45:
+            refusal_chance += 0.16
+        if int(player.get("overall") or 0) >= 85:
+            refusal_chance += 0.06
+        if random.random() < min(0.42, refusal_chance):
+            return {"ok": True, "stage": "rejected", "message": "Игрок не хочет переподписывать контракт"}
+        current_wage = max(500, int(player.get("weekly_wage") or 500))
+        expected_wage = int(round(current_wage * (
+            1.08 + max(0, int(player.get("overall") or 60) - 70) * 0.004
+        ) / 100) * 100)
+        if int(body.weekly_wage) < expected_wage:
+            if int(body.weekly_wage) < expected_wage * 0.82 and random.random() < 0.68:
+                return {"ok": True, "stage": "rejected", "message": "Игрок не хочет переподписывать контракт"}
+            counter_terms = {
+                "weekly_wage": expected_wage,
+                "contract_years": int(body.contract_years),
+                "signing_bonus": max(int(body.signing_bonus), current_wage * 4),
+                "appearance_bonus": int(body.appearance_bonus),
+                "goal_bonus": 0 if player["position"] == "GK" else int(body.goal_bonus),
+                "clean_sheet_bonus": int(body.clean_sheet_bonus) if player["position"] == "GK" else 0,
+                "release_clause": int(body.release_clause),
+            }
+            return {"ok": True, "stage": "counter", "counter_terms": counter_terms,
+                    "message": "Игрок не принял условия и предлагает новые условия."}
+
+    terms = {
+        "weekly_wage": int(body.weekly_wage),
+        "contract_years": int(body.contract_years),
+        "signing_bonus": int(body.signing_bonus),
+        "appearance_bonus": int(body.appearance_bonus),
+        "goal_bonus": 0 if player["position"] == "GK" else int(body.goal_bonus),
+        "clean_sheet_bonus": int(body.clean_sheet_bonus) if player["position"] == "GK" else 0,
+        "release_clause": int(body.release_clause),
+    }
+    signing_bonus = terms["signing_bonus"]
+    if int(player["budget"] or 0) < signing_bonus:
+        raise HTTPException(status_code=409, detail="Недостаточно средств клуба для подписного бонуса")
+    new_end = _add_contract_years(game_date, terms["contract_years"])
+    old_wage = int(player["weekly_wage"] or 0)
+    old_end = contract_end
     conn.execute(
         """UPDATE players SET weekly_wage=%s,contract_end=%s,contract_signing_bonus=%s,
-               appearance_bonus=%s,goal_bonus=%s,transfer_listed=false,
-               transfer_list_min_fee=NULL,transfer_listed_at=NULL,updated_at=now()
+               appearance_bonus=%s,goal_bonus=%s,clean_sheet_bonus=%s,release_clause=%s,
+               transfer_listed=false,transfer_list_min_fee=NULL,transfer_listed_at=NULL,updated_at=now()
            WHERE id=%s AND game_state_id=%s AND club_id=%s""",
-        (body.weekly_wage,new_end,signing_bonus,body.appearance_bonus,body.goal_bonus,
-         player_id,save["id"],save["managed_club_id"]),
+        (terms["weekly_wage"], new_end, signing_bonus, terms["appearance_bonus"],
+         terms["goal_bonus"], terms["clean_sheet_bonus"], terms["release_clause"],
+         player_id, save["id"], save["managed_club_id"]),
     )
     if signing_bonus:
-        conn.execute("UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
-                     (signing_bonus,save["managed_club_id"],save["id"]))
+        conn.execute(
+            "UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+            (signing_bonus, save["managed_club_id"], save["id"]),
+        )
     conn.execute(
         """INSERT INTO sm27_contract_events
            (game_state_id,player_id,club_id,action,occurred_on,amount_paid,previous_weekly_wage,
             new_weekly_wage,previous_contract_end,new_contract_end,details)
            VALUES (%s,%s,%s,'renewal',%s,%s,%s,%s,%s,%s,%s)""",
-        (save["id"],player_id,save["managed_club_id"],game_date,signing_bonus,old_wage,
-         body.weekly_wage,old_end,new_end,Jsonb({"signing_bonus":signing_bonus,
-         "appearance_bonus":int(body.appearance_bonus),"goal_bonus":int(body.goal_bonus),
-         "contract_years":int(body.contract_years)})),
+        (save["id"], player_id, save["managed_club_id"], game_date, signing_bonus,
+         old_wage, terms["weekly_wage"], old_end, new_end, Jsonb(terms)),
     )
     conn.execute(
         """INSERT INTO sm27_news_items(game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
            VALUES (%s,%s,'club',%s,%s,%s,(SELECT external_id FROM players WHERE id=%s))
            ON CONFLICT (game_state_id,event_key) DO NOTHING""",
-        (save["id"],"contract-renewal:"+str(uuid.uuid4()),player["name"]+" подписал новый контракт",
-         "Новый срок: до "+new_end.isoformat()+". Зарплата: €"+f"{int(body.weekly_wage):,}".replace(","," ")+
-         " в неделю. Подписной бонус: €"+f"{signing_bonus:,}".replace(","," ")+".",game_date,player_id),
+        (save["id"], "contract-renewal:" + str(uuid.uuid4()), player["name"] + " подписал новый контракт",
+         "Новый срок: до " + new_end.isoformat() + ". Зарплата: €" +
+         f"{terms['weekly_wage']:,}".replace(",", " ") +
+         " в неделю. Подписной бонус: €" + f"{signing_bonus:,}".replace(",", " ") + ".",
+         game_date, player_id),
     )
-    return {"ok":True,"contract_end":new_end,"weekly_wage":int(body.weekly_wage),
-            "annual_wage":int(body.weekly_wage)*52,"signing_bonus":signing_bonus,
-            "message":"Новый контракт подписан. Подписной бонус выплачен."}
+    return {
+        "ok": True, "stage": "accepted", "contract_end": new_end,
+        "weekly_wage": terms["weekly_wage"], "annual_wage": terms["weekly_wage"] * 52,
+        "signing_bonus": signing_bonus, "release_clause": terms["release_clause"],
+        "message": "Новый контракт подписан. Подписной бонус выплачен.",
+    }
 
 
 @app.put("/api/players/{player_id}/transfer-list")
