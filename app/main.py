@@ -1441,19 +1441,21 @@ def ensure_secondary_league_from_catalog(
            ORDER BY c.name""",
         (game_state_id,tournament["id"],season),
     ).fetchall()
-    if existing:
-        teams=[dict(row) for row in existing]
-        if len(teams)!=expected_clubs:
-            # Do not replace promoted/relegated entrants with stale catalog memberships.
+    teams=[dict(row) for row in existing]
+    if len(teams)<expected_clubs:
+        fixture_count=conn.execute(
+            """SELECT count(*)::int AS n FROM fixtures
+               WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+            (game_state_id,tournament["id"],season),
+        ).fetchone()
+        if int(fixture_count["n"] or 0)>0:
             raise ValueError(
-                f"{tournament_code} membership is incomplete for {season}: "
-                f"expected {expected_clubs}, found {len(teams)}"
+                f"Cannot add missing {tournament_code} entrants after its calendar has started"
             )
-    else:
         club_ids,_=_ensure_career_world_rosters(
             conn,game_state_id,[dict(row) for row in pool],start_date
         )
-        teams=[
+        catalog_teams=[
             {"id":club_ids[str(row["source_id"])],"name":row["club_name"],
              "reputation":int(row.get("team_strength") or 50)}
             for row in pool
@@ -1463,8 +1465,22 @@ def ensure_secondary_league_from_catalog(
                 """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season)
                    VALUES (%s,%s,%s,%s)
                    ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
-                [(game_state_id,tournament["id"],team["id"],season) for team in teams],
+                [(game_state_id,tournament["id"],team["id"],season) for team in catalog_teams],
             )
+        teams=conn.execute(
+            """SELECT c.id,c.name,c.reputation
+               FROM club_tournaments ct JOIN clubs c
+                 ON c.id=ct.club_id AND c.game_state_id=ct.game_state_id
+               WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+               ORDER BY c.name""",
+            (game_state_id,tournament["id"],season),
+        ).fetchall()
+        teams=[dict(row) for row in teams]
+    if len(teams)!=expected_clubs:
+        raise ValueError(
+            f"{tournament_code} membership is incomplete for {season}: "
+            f"expected {expected_clubs}, found {len(teams)}"
+        )
     fixture_count=conn.execute(
         """SELECT count(*)::int AS n FROM fixtures
            WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
@@ -1620,15 +1636,19 @@ def ensure_domestic_cups(
                    ORDER BY c.name""",
                 (game_state_id,championship["id"],season),
             ).fetchall()
-            if existing_championship:
-                championship_teams=[dict(row) for row in existing_championship]
-                if len(championship_teams)!=24:
-                    raise ValueError("EFL Championship requires 24 active season entrants")
-            else:
+            championship_teams=[dict(row) for row in existing_championship]
+            if len(championship_teams)<24:
+                existing_fixtures=conn.execute(
+                    """SELECT count(*)::int AS n FROM fixtures
+                       WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+                    (game_state_id,championship["id"],season),
+                ).fetchone()
+                if int(existing_fixtures["n"] or 0)>0:
+                    raise ValueError("Cannot add Championship entrants after its calendar has started")
                 championship_club_ids,_=_ensure_career_world_rosters(
                     conn,game_state_id,[dict(row) for row in championship_pool],start_date
                 )
-                championship_teams=[
+                catalog_teams=[
                     {"id":championship_club_ids[str(row["source_id"])],
                      "name":row["club_name"],"reputation":int(row.get("team_strength") or 50)}
                     for row in championship_pool
@@ -1638,8 +1658,18 @@ def ensure_domestic_cups(
                         """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season)
                            VALUES (%s,%s,%s,%s)
                            ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
-                        [(game_state_id,championship["id"],team["id"],season) for team in championship_teams],
+                        [(game_state_id,championship["id"],team["id"],season) for team in catalog_teams],
                     )
+                championship_teams=conn.execute(
+                    """SELECT c.id,c.name,c.reputation
+                       FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
+                       WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+                       ORDER BY c.name""",
+                    (game_state_id,championship["id"],season),
+                ).fetchall()
+                championship_teams=[dict(row) for row in championship_teams]
+            if len(championship_teams)!=24:
+                raise ValueError("EFL Championship requires 24 active season entrants")
             championship_fixtures=conn.execute(
                 """SELECT count(*)::int AS n FROM fixtures
                    WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
@@ -1684,15 +1714,19 @@ def ensure_domestic_cups(
                    ORDER BY c.name""",
                 (game_state_id,ligue2["id"],season),
             ).fetchall()
-            if existing_ligue2:
-                ligue2_teams=[dict(row) for row in existing_ligue2]
-                if len(ligue2_teams)!=18:
-                    raise ValueError("Ligue 2 requires 18 active season entrants")
-            else:
+            ligue2_teams=[dict(row) for row in existing_ligue2]
+            if len(ligue2_teams)<18:
+                existing_fixtures=conn.execute(
+                    """SELECT count(*)::int AS n FROM fixtures
+                       WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+                    (game_state_id,ligue2["id"],season),
+                ).fetchone()
+                if int(existing_fixtures["n"] or 0)>0:
+                    raise ValueError("Cannot add Ligue 2 entrants after its calendar has started")
                 ligue2_ids,_=_ensure_career_world_rosters(
                     conn,game_state_id,[dict(row) for row in ligue2_pool],start_date
                 )
-                ligue2_teams=[
+                catalog_teams=[
                     {"id":ligue2_ids[str(row["source_id"])],"name":row["club_name"],
                      "reputation":int(row.get("team_strength") or 50)}
                     for row in ligue2_pool
@@ -1702,8 +1736,18 @@ def ensure_domestic_cups(
                         """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season)
                            VALUES (%s,%s,%s,%s)
                            ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
-                        [(game_state_id,ligue2["id"],team["id"],season) for team in ligue2_teams],
+                        [(game_state_id,ligue2["id"],team["id"],season) for team in catalog_teams],
                     )
+                ligue2_teams=conn.execute(
+                    """SELECT c.id,c.name,c.reputation
+                       FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
+                       WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+                       ORDER BY c.name""",
+                    (game_state_id,ligue2["id"],season),
+                ).fetchall()
+                ligue2_teams=[dict(row) for row in ligue2_teams]
+            if len(ligue2_teams)!=18:
+                raise ValueError("Ligue 2 requires 18 active season entrants")
             ligue2_fixtures=conn.execute(
                 """SELECT count(*)::int AS n FROM fixtures
                    WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
