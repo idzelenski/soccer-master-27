@@ -23,7 +23,7 @@ document.addEventListener('touchmove', function(event) {
   const maxY = document.documentElement.scrollHeight - window.innerHeight;
   if ((y <= 0 && dy > 0) || (y >= maxY - 1 && dy < 0)) event.preventDefault();
 }, {passive:false});
-const state = { manager: null, save: null, summary: null, clubs: [], leagues: [], tab: 'home', squad: [], fixtures: [], tactics: null, search: '', league: '', clubTotal: 0, clubOffset: 0, calendarMonth: null, calendarRefreshPending: false, selectedCalendarDate: null, selectedTournamentId: null, tacticSlots: [], tacticBench: [], selectedTacticSlot: null, selectedTacticPlayer: null, tacticReserve: [], tacticSettings: {}, tacticFormation: '4-3-3', tabCache: {}, tabLoads: {}, cacheEpoch: 0, preloadStarted: false, creatingSave: false, newsItems: [], marketSearch: '', marketPosition: '', marketFilters: {name:'',nationality:'',club:'',league:'',position:'',contractYear:0,freeAgents:false,ageMin:16,ageMax:50,valueMin:0,valueMax:1000000000,overallMin:40,overallMax:99,potentialMin:40,potentialMax:99}, marketFilterLabels:{}, marketOptions:null, marketSubmitted:false, marketResults:{items:[],total:0} };
+const state = { manager: null, save: null, summary: null, clubs: [], leagues: [], tab: 'home', squad: [], fixtures: [], tactics: null, search: '', league: '', clubTotal: 0, clubOffset: 0, calendarMonth: null, calendarRefreshPending: false, selectedCalendarDate: null, selectedTournamentId: null, selectedOtherTournamentId: null, tacticSlots: [], tacticBench: [], selectedTacticSlot: null, selectedTacticPlayer: null, tacticReserve: [], tacticSettings: {}, tacticFormation: '4-3-3', tabCache: {}, tabLoads: {}, cacheEpoch: 0, preloadStarted: false, creatingSave: false, newsItems: [], marketSearch: '', marketPosition: '', marketFilters: {name:'',nationality:'',club:'',league:'',position:'',contractYear:0,freeAgents:false,ageMin:16,ageMax:50,valueMin:0,valueMax:1000000000,overallMin:40,overallMax:99,potentialMin:40,potentialMax:99}, marketFilterLabels:{}, marketOptions:null, marketSubmitted:false, marketResults:{items:[],total:0} };
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const initials = (value) => String(value || 'SM').split(/[\s-]+/).slice(0,2).map((part) => part[0] || '').join('').toUpperCase();
@@ -412,7 +412,7 @@ async function selectClub(sourceId) {
   }
 }
 const CAREER_NAV_GROUPS = [
-  {id:'central',label:'Центр',icon:'⌂',tabs:[['home','Обзор'],['fixtures','Календарь'],['table','Турнирная таблица']]},
+  {id:'central',label:'Центр',icon:'⌂',tabs:[['home','Обзор'],['fixtures','Календарь'],['table','Турнирная таблица'],['other-tournaments','Другие турниры']]},
   {id:'squad',label:'Состав',icon:'♟',tabs:[['squad','Команда'],['tactics','Тактика']]},
   {id:'transfers',label:'Трансферы',icon:'⇄',tabs:[['transfers','Скаутинг'],['market-transfers','Трансферы']]},
   {id:'office',label:'Офис',icon:'▤',tabs:[['office','Клуб'],['watchlist','Список отслеживания'],['awards','Награды']]}
@@ -1717,7 +1717,11 @@ function leagueZone(tournament, position, teamCount) {
   return '';
 }
 function renderZoneLegend(tournament, standings = []) {
-  const labels = [
+  const isUefaLeaguePhase = tournament?.format?.competition_format === 'uefa_swiss'
+    || /champions league|europa league|conference league/.test(String(tournament?.name || '').toLowerCase());
+  const labels = isUefaLeaguePhase ? [
+    ['zone-ucl','Плей-офф'],['zone-europe-playoff','Стыковые матчи']
+  ] : [
     ['zone-ucl','Лига чемпионов'],['zone-ucl-playoff','Квалификация ЛЧ'],
     ['zone-uel','Лига Европы'],['zone-uecl','Лига конференций'],
     ['zone-europe-playoff','Плей-офф за еврокубки'],
@@ -1777,13 +1781,13 @@ function renderTournamentPlayers(players) {
   ];
   return `<div class="tournament-analytics player-leaderboards">${groups.map(([title,field,format,min])=>renderTopTen(title,players,field,format,min||0)).join('')}</div>`;
 }
-function renderTable(tournaments, detail = null, detailError = '') {
+function renderTable(tournaments, detail = null, detailError = '', selectionKey = 'selectedTournamentId') {
   const rows = tournaments || [];
   if (!rows.length) {
     return `${pageHead('СОРЕВНОВАНИЯ','Таблицы','Турнирная таблица и статистика сезона.')}
       <section class="panel"><div class="empty-state"><strong>Турниры не найдены</strong>Для этого сохранения не найден турнир текущего сезона.</div></section>`;
   }
-  const selectedId = String(state.selectedTournamentId || rows[0].id);
+  const selectedId = String(state[selectionKey] || rows[0].id);
   const options = rows.map(t => `<option value="${esc(t.id)}" ${String(t.id) === selectedId ? 'selected' : ''}>${esc(t.name)} · ${esc(t.season)}</option>`).join('');
   const selector = `<section class="panel tournament-selector">
     <div><div class="eyebrow">ТЕКУЩИЙ СЕЗОН</div><h3>Выбор турнира</h3><p>Таблица и индивидуальные рейтинги участников.</p></div>
@@ -2540,7 +2544,7 @@ function renderAwards(items) {
 
 async function renderCurrent() {
   const tab = state.tab;
-  const titles = {home:'Обзор',squad:'Команда',tactics:'Тактика',fixtures:'Календарь',table:'Турнирная таблица',transfers:'Скаутинг','market-transfers':'Трансферы',watchlist:'Список отслеживания',office:'Клуб',awards:'Награды'};
+  const titles = {home:'Обзор',squad:'Команда',tactics:'Тактика',fixtures:'Календарь',table:'Турнирная таблица','other-tournaments':'Другие турниры',transfers:'Скаутинг','market-transfers':'Трансферы',watchlist:'Список отслеживания',office:'Клуб',awards:'Награды'};
   const title = titles[tab] || 'Soccer Master 27';
   const cacheKey = tab === 'table' ? 'tournaments' : tab;
   const cached = Object.prototype.hasOwnProperty.call(state.tabCache, cacheKey);
@@ -2595,30 +2599,35 @@ async function renderCurrent() {
         button.addEventListener('click', () => showMatchDetails(button.dataset.fixtureId))
       );
       setupCalendarInteractions();
-    } else if (tab === 'table') {
-      const rows = await loadTabData('tournaments', () => api('/api/tournaments'));
-      if (rows.length && !rows.some(item => String(item.id) === String(state.selectedTournamentId))) {
-        state.selectedTournamentId = String(rows[0].id);
+    } else if (tab === 'table' || tab === 'other-tournaments') {
+      const allRows = await loadTabData('tournaments', () => api('/api/tournaments'));
+      const rows = tab === 'table'
+        ? allRows.filter(item => item.is_participant)
+        : allRows.filter(item => !item.is_participant);
+      const selectionKey = tab === 'table' ? 'selectedTournamentId' : 'selectedOtherTournamentId';
+      if (rows.length && !rows.some(item => String(item.id) === String(state[selectionKey]))) {
+        state[selectionKey] = String(rows[0].id);
       }
       let detail = null;
       let detailError = '';
-      if (state.selectedTournamentId) {
+      if (state[selectionKey]) {
         try {
           detail = await loadTabData(
-            'tournament:' + state.selectedTournamentId,
-            () => api('/api/tournaments/' + encodeURIComponent(state.selectedTournamentId))
+            'tournament:' + state[selectionKey],
+            () => api('/api/tournaments/' + encodeURIComponent(state[selectionKey]))
           );
         } catch (error) {
           detailError = error.message;
         }
       }
-      shell(renderTable(rows, detail, detailError), 'Турнирная таблица');
-      document.getElementById('tournament-select')?.addEventListener('change', event => {
-        state.selectedTournamentId = event.target.value;
+      shell(renderTable(rows,detail,detailError,selectionKey),
+        tab === 'table' ? 'Турнирная таблица' : 'Другие турниры');
+      document.getElementById('tournament-select')?.addEventListener('change',event => {
+        state[selectionKey] = event.target.value;
         renderCurrent();
       });
       document.querySelectorAll('[data-fixture-id]').forEach(button =>
-        button.addEventListener('click', () => showMatchDetails(button.dataset.fixtureId))
+        button.addEventListener('click',() => showMatchDetails(button.dataset.fixtureId))
       );
     } else if (tab === 'transfers') {
       if (!state.marketOptions) state.marketOptions = await api('/api/market/options');
