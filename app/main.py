@@ -9121,6 +9121,13 @@ def ensure_domestic_promotion_playoffs(
         lower_candidate=dict(lower_rows[2])
         if str(top_candidate["id"])==str(lower_candidate["id"]):
             continue
+        # Rollover copied last season's two play-off entrants; the new tie must use
+        # this season's newly qualified 16th and 3rd-placed clubs.
+        conn.execute(
+            """DELETE FROM club_tournaments
+               WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+            (game_state_id,existing_tournament["id"],season),
+        ) if existing_tournament else None
         playoff=conn.execute(
             """INSERT INTO tournaments
                (code,name,country,continent,tournament_type,tier,format,active,logo_url)
@@ -9319,6 +9326,14 @@ def apply_promotion_relegation(
             )
         promoted_total+=len(promoted)
         relegated_total+=len(relegated)
+        name_by_id={
+            str(row["club_id"]):str(row["name"])
+            for row in top_rows+lower_rows
+        }
+        country_label={
+            "ENG-PL":"Англия","FRA-L1":"Франция",
+            "DEU-BL":"Германия","ITA-SA":"Италия",
+        }.get(top_code,top_code)
         conn.execute(
             """INSERT INTO sm27_news_items
                (game_state_id,event_key,category,headline,body,occurred_on)
@@ -9326,10 +9341,9 @@ def apply_promotion_relegation(
                ON CONFLICT (game_state_id,event_key) DO NOTHING""",
             (
                 game_state_id,f"promotion-relegation:{top_code}:{previous_season}",
-                "Повышение и вылет — Англия",
-                "В новый сезон повышены: "+", ".join(
-                    str(row["name"]) for row in lower_rows[:move_count]
-                )+". Вылетели: "+", ".join(str(row["name"]) for row in top_rows[-move_count:])+".",
+                "Повышение и вылет — "+country_label,
+                "Повышены: "+", ".join(name_by_id.get(club_id,club_id) for club_id in promoted)
+                +". Вылетели: "+", ".join(name_by_id.get(club_id,club_id) for club_id in relegated)+".",
                 date(int(str(next_season)[:4]),7,1),
             ),
         )
