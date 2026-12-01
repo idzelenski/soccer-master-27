@@ -4619,6 +4619,82 @@ def _position_weight(position: str, group: str) -> float:
     return 1.0
 
 
+POSITION_MATCH_ATTRIBUTE_WEIGHTS: dict[str, dict[str, float]] = {
+    "GK": {"DIV":0.22,"HAN":0.16,"KIC":0.10,"REF":0.24,"SPE":0.08,"POS":0.20},
+    "CB": {"PAC":0.08,"SHO":0.05,"PAS":0.12,"DRI":0.08,"DEF":0.38,"PHY":0.29},
+    "RB": {"PAC":0.18,"SHO":0.08,"PAS":0.13,"DRI":0.16,"DEF":0.27,"PHY":0.18},
+    "LB": {"PAC":0.18,"SHO":0.08,"PAS":0.13,"DRI":0.16,"DEF":0.27,"PHY":0.18},
+    "RWB":{"PAC":0.20,"SHO":0.08,"PAS":0.14,"DRI":0.18,"DEF":0.23,"PHY":0.17},
+    "LWB":{"PAC":0.20,"SHO":0.08,"PAS":0.14,"DRI":0.18,"DEF":0.23,"PHY":0.17},
+    "CDM":{"PAC":0.08,"SHO":0.07,"PAS":0.22,"DRI":0.13,"DEF":0.28,"PHY":0.22},
+    "CM": {"PAC":0.11,"SHO":0.13,"PAS":0.23,"DRI":0.18,"DEF":0.17,"PHY":0.18},
+    "CAM":{"PAC":0.14,"SHO":0.20,"PAS":0.20,"DRI":0.22,"DEF":0.08,"PHY":0.16},
+    "RM": {"PAC":0.20,"SHO":0.16,"PAS":0.15,"DRI":0.22,"DEF":0.09,"PHY":0.18},
+    "LM": {"PAC":0.20,"SHO":0.16,"PAS":0.15,"DRI":0.22,"DEF":0.09,"PHY":0.18},
+    "RW": {"PAC":0.21,"SHO":0.19,"PAS":0.13,"DRI":0.23,"DEF":0.06,"PHY":0.17},
+    "LW": {"PAC":0.21,"SHO":0.19,"PAS":0.13,"DRI":0.23,"DEF":0.06,"PHY":0.17},
+    "ST": {"PAC":0.18,"SHO":0.26,"PAS":0.10,"DRI":0.18,"DEF":0.06,"PHY":0.24},
+    "CF": {"PAC":0.14,"SHO":0.24,"PAS":0.16,"DRI":0.20,"DEF":0.08,"PHY":0.20},
+}
+
+
+def _player_role_attribute_score(player: dict, target_position: str) -> float:
+    attributes = {str(k).upper():v for k,v in (player.get("attributes") or {}).items()}
+    weights = POSITION_MATCH_ATTRIBUTE_WEIGHTS.get(target_position, POSITION_MATCH_ATTRIBUTE_WEIGHTS["CM"])
+    values = []
+    for key, weight in weights.items():
+        try:
+            value = float(attributes[key])
+        except (KeyError,TypeError,ValueError):
+            continue
+        values.append((value,weight))
+    if not values:
+        return float(player.get("overall") or 50)
+    return sum(value*weight for value,weight in values)/sum(weight for _,weight in values)
+
+
+def _player_role_fit_score(player: dict, target_position: str) -> float:
+    base = float(player.get("overall") or 40)
+    condition = player_condition_modifier(player)
+    mismatch = position_penalty(
+        str(player.get("position") or "CM"),
+        list(player.get("secondary_positions") or []),
+        target_position,
+    )
+    attribute_score = _player_role_attribute_score(player,target_position)
+    return base + condition + mismatch + (attribute_score-base)*0.18
+
+
+def lineup_match_strength(players: list[dict]) -> float:
+    """Strength of the real starting XI, not an abstract club reputation."""
+    if not players:
+        return 40.0
+    ratings = []
+    roles = []
+    keepers = []
+    for player in players:
+        role = str(player.get("target_position") or player.get("position") or "CM").upper()
+        base = float(player.get("effective_overall") or player.get("overall") or 40)
+        attribute_score = _player_role_attribute_score(player,role)
+        ratings.append(base*0.82 + attribute_score*0.18)
+        roles.append(role)
+        if str(player.get("position") or "").upper()=="GK" and role=="GK":
+            keepers.append(ratings[-1])
+    strength = sum(ratings)/len(ratings)
+    if keepers:
+        strength += max(-5.0,min(5.0,(max(keepers)-strength)*0.20))
+    else:
+        strength -= 16.0
+    defenders = sum(role in {"CB","LB","RB","LWB","RWB"} for role in roles)
+    midfielders = sum(role in {"CDM","CM","CAM","LM","RM"} for role in roles)
+    attackers = sum(role in {"ST","CF","LW","RW"} for role in roles)
+    strength -= max(0,3-defenders)*2.4
+    strength -= max(0,2-midfielders)*1.5
+    strength -= max(0,1-attackers)*1.5
+    strength -= max(0,11-len(players))*2.6
+    return max(40.0,min(100.0,strength))
+
+
 def _match_lineups(
     conn: Connection,
     game_state_id: str,
@@ -4634,6 +4710,7 @@ def _match_lineups(
                   GREATEST(coalesce(d.suspension_matches,0),coalesce(p.suspension_matches,0)) AS suspension_matches,
                   p.form,p.morale,p.sharpness,p.fatigue,
                   coalesce(t.starting_xi,ARRAY[]::uuid[]) AS starting_xi,
+                  coalesce(t.formation,'4-3-3') AS formation,
                   coalesce(t.style->'set_piece_roles','{}'::jsonb) AS set_piece_roles,
                   role.target_position
            FROM players p
@@ -4666,26 +4743,69 @@ def _match_lineups(
 
     selected: dict[str, list[dict]] = {}
     for club_id, squad in by_club.items():
-        available = [
-            player for player in squad
-            if player_available_for_match(player, match_date)
-        ]
-        xi_ids = next((player["starting_xi"] for player in squad if player["starting_xi"]), [])
-        by_id = {player["id"]: player for player in available}
-        starters = [by_id[player_id] for player_id in xi_ids if player_id in by_id][:11]
-        used = {player["id"] for player in starters}
-        starters.extend(player for player in available if player["id"] not in used and len(starters) < 11)
-        for player in starters:
-            condition_delta = player_condition_modifier(player)
-            role_penalty = position_penalty(
+        available = [player for player in squad if player_available_for_match(player,match_date)]
+        if not available:
+            selected[club_id] = []
+            continue
+        formation = next((str(p.get("formation") or "") for p in squad if p.get("formation")), "4-3-3")
+        roles = FORMATION_ROLE_MAP.get(formation,FORMATION_ROLE_MAP["4-3-3"])
+        xi_ids = next((p["starting_xi"] for p in squad if p["starting_xi"]),[])
+        by_id = {p["id"]:p for p in available}
+        used: set[str] = set()
+        starters: list[dict] = []
+
+        # Keep the manager's chosen XI by slot, replacing unavailable players with
+        # the best fit for the missing role rather than the highest raw OVR.
+        for slot_index,role in enumerate(roles[:11]):
+            preferred_id = xi_ids[slot_index] if slot_index<len(xi_ids) else None
+            preferred = by_id.get(preferred_id) if preferred_id else None
+            if preferred and preferred["id"] not in used:
+                chosen = preferred
+            else:
+                candidates = [p for p in available if p["id"] not in used]
+                if not candidates:
+                    break
+                chosen = max(candidates,key=lambda p:_player_role_fit_score(p,role))
+            chosen["target_position"] = chosen.get("target_position") or role
+            used.add(chosen["id"])
+            starters.append(chosen)
+
+        # A team may not field an outfield player in goal simply because the saved XI
+        # omitted its goalkeeper.
+        keeper = max(
+            (p for p in available if str(p.get("position") or "").upper()=="GK"),
+            key=lambda p:_player_role_fit_score(p,"GK"),
+            default=None,
+        )
+        if keeper and not any(str(p.get("position") or "").upper()=="GK" for p in starters):
+            if len(starters)>=11:
+                weakest = min(
+                    range(len(starters)),
+                    key=lambda i:_player_role_fit_score(
+                        starters[i],str(starters[i].get("target_position") or roles[i])
+                    ),
+                )
+                removed=starters.pop(weakest)
+                used.discard(removed["id"])
+            if keeper["id"] not in used:
+                starters.insert(0,keeper)
+                used.add(keeper["id"])
+        elif keeper:
+            keeper_index=next(i for i,p in enumerate(starters) if str(p.get("position") or "").upper()=="GK")
+            if keeper_index:
+                starters.insert(0,starters.pop(keeper_index))
+
+        for index,player in enumerate(starters[:11]):
+            target=str(player.get("target_position") or (roles[index] if index<len(roles) else player.get("position") or "CM"))
+            player["target_position"]=target
+            condition_delta=player_condition_modifier(player)
+            role_delta=position_penalty(
                 str(player.get("position") or "CM"),
                 list(player.get("secondary_positions") or []),
-                str(player.get("target_position") or player.get("position") or "CM"),
+                target,
             )
-            player["effective_overall"] = max(
-                40, min(100, int(player["overall"]) + condition_delta + role_penalty)
-            )
-        selected[club_id] = starters
+            player["effective_overall"]=max(35,min(100,int(player.get("overall") or 40)+condition_delta+role_delta))
+        selected[club_id]=starters[:11]
     return selected, suspended_ids
 
 
@@ -6361,8 +6481,8 @@ def simulate_matchday(
         )
         home_players = lineups.get(str(fixture["home_club_id"]), [])
         away_players = lineups.get(str(fixture["away_club_id"]), [])
-        home_overall = sum(float(player.get("effective_overall") or player["overall"]) for player in home_players) / len(home_players) if home_players else 60
-        away_overall = sum(float(player.get("effective_overall") or player["overall"]) for player in away_players) / len(away_players) if away_players else 60
+        home_overall = lineup_match_strength(home_players)
+        away_overall = lineup_match_strength(away_players)
         seed = int(hashlib.sha256(f"{fixture['id']}:{fixture_date}".encode()).hexdigest()[:8], 16)
         rng = random.Random(seed ^ 0x5F27A11)
         result = simulate_score(
