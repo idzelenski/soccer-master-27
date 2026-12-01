@@ -618,13 +618,13 @@ function showPlayerDetails(playerId) {
   const squadAfterAgreedDepartures = Number(player.club_squad_size || 0) - Number(player.club_pending_departures || 0);
   const goalkeepersAfterAgreedDepartures = Number(player.club_goalkeeper_count || 0) - Number(player.club_pending_goalkeeper_departures || 0);
   const squadTooSmall = squadAfterAgreedDepartures <= 16;
-  const lastGoalkeeper = keeper && goalkeepersAfterAgreedDepartures <= 1;
+  const noGoalkeeperAfterDeparture = goalkeepersAfterAgreedDepartures - (keeper ? 1 : 0) < 1;
   const insufficientTerminationFunds = terminationCost > clubBudget;
-  const terminationBlocked = Boolean(player.loan_parent_club_id) || squadTooSmall || lastGoalkeeper || insufficientTerminationFunds;
+  const terminationBlocked = Boolean(player.loan_parent_club_id) || squadTooSmall || noGoalkeeperAfterDeparture || insufficientTerminationFunds;
   const terminationWarning = player.loan_parent_club_id
     ? 'Игрок находится в аренде: расторжение недоступно.'
-    : squadTooSmall || lastGoalkeeper
-      ? 'Нельзя отпускать игрока: должно остаться минимум 16 футболистов и хотя бы один вратарь.'
+    : squadTooSmall || noGoalkeeperAfterDeparture
+      ? 'Нельзя отпускать игрока: после ухода должно остаться минимум 16 футболистов и хотя бы один вратарь.'
       : insufficientTerminationFunds
         ? 'Недостаточно средств: нужно ' + money(terminationCost) + ', доступно ' + money(clubBudget) + ', не хватает ' + money(terminationCost-clubBudget) + '.'
         : '';
