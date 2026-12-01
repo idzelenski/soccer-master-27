@@ -2759,12 +2759,6 @@ def respond_to_incoming_offer(
         raise HTTPException(status_code=409, detail="Трансферное окно закрыто. Принять предложение можно только с 1 июня по 31 августа и с 1 по 31 января.")
     if str(offer["club_id"]) != str(save["managed_club_id"]):
         raise HTTPException(status_code=409, detail="Игрок больше не принадлежит твоему клубу")
-    squad_size = conn.execute(
-        """SELECT count(*) AS n FROM players
-           WHERE game_state_id=%s AND club_id=%s
-             AND coalesce(original_data->>'roster_excluded','false')<>'true'""",
-        (save["id"], save["managed_club_id"]),
-    ).fetchone()
     ensure_player_can_leave_club(conn,str(save["id"]),str(save["managed_club_id"]),str(offer["player_id"]))
     active = conn.execute(
         """SELECT id FROM sm27_transfer_deals
@@ -2911,14 +2905,7 @@ def amend_incoming_offer(offer_id: str, body: dict, manager: dict = Depends(mana
 
     if str(offer["club_id"]) != str(save["managed_club_id"]):
         raise HTTPException(status_code=409, detail="Игрок больше не принадлежит твоему клубу")
-    squad_size = conn.execute(
-        """SELECT count(*) AS n FROM players
-           WHERE game_state_id=%s AND club_id=%s
-             AND coalesce(original_data->>'roster_excluded','false')<>'true'""",
-        (save["id"], save["managed_club_id"]),
-    ).fetchone()
-    if int(squad_size["n"] or 0) <= 16:
-        raise HTTPException(status_code=409, detail="Нельзя отпускать игрока: в составе должно остаться не менее 16 футболистов")
+    ensure_player_can_leave_club(conn,str(save["id"]),str(save["managed_club_id"]),str(offer["player_id"]))
     active = conn.execute(
         """SELECT id FROM sm27_transfer_deals
            WHERE game_state_id=%s AND player_source_id=%s
@@ -2974,7 +2961,7 @@ def amend_incoming_offer(offer_id: str, body: dict, manager: dict = Depends(mana
          game_date, offer["external_id"]),
     )
     return {"ok": True, "status": "accepted", "arrival_on": arrival_on,
-            "message": "Клуб принял встречную сумму, игрок согласился. Повторное подтверждение не требуется."}
+            "message": "Сумма предложения изменена и принята клубом-покупателем; игрок согласился. Повторное подтверждение не требуется."}
 
 
 @app.get("/api/news")
@@ -3623,6 +3610,16 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
                    WHERE roster.game_state_id=p.game_state_id AND roster.club_id=p.club_id
                      AND roster.position='GK'
                      AND coalesce(roster.original_data->>'roster_excluded','false')<>'true') AS club_goalkeeper_count,
+                  (SELECT count(*)::int FROM sm27_transfer_deals d
+                   JOIN players pending ON pending.game_state_id=d.game_state_id
+                     AND pending.external_id=d.player_source_id AND pending.club_id=d.selling_club_id
+                   WHERE d.game_state_id=p.game_state_id AND d.selling_club_id=p.club_id
+                     AND d.stage='pending_arrival') AS club_pending_departures,
+                  (SELECT count(*)::int FROM sm27_transfer_deals d
+                   JOIN players pending ON pending.game_state_id=d.game_state_id
+                     AND pending.external_id=d.player_source_id AND pending.club_id=d.selling_club_id
+                   WHERE d.game_state_id=p.game_state_id AND d.selling_club_id=p.club_id
+                     AND pending.position='GK' AND d.stage='pending_arrival') AS club_pending_goalkeeper_departures,
                   p.contract_signing_bonus,p.appearance_bonus,p.goal_bonus,p.clean_sheet_bonus,p.release_clause,
                   p.transfer_listed,p.transfer_list_min_fee,p.transfer_listed_at,p.loan_parent_club_id,
                   p.fatigue,p.form,p.morale,p.sharpness,p.position_training_target,
@@ -6096,7 +6093,21 @@ def process_career_transfer_market(
                        coalesce(seller_pool.league_level,1)::int AS seller_league_level,
                       (SELECT count(*) FROM players squad
                        WHERE squad.game_state_id=p.game_state_id AND squad.club_id=p.club_id
-                         AND coalesce(squad.original_data->>'roster_excluded','false')<>'true') AS squad_size
+                         AND coalesce(squad.original_data->>'roster_excluded','false')<>'true') AS squad_size,
+                      (SELECT count(*) FROM sm27_transfer_deals d
+                       JOIN players pending ON pending.game_state_id=d.game_state_id
+                         AND pending.external_id=d.player_source_id AND pending.club_id=d.selling_club_id
+                       WHERE d.game_state_id=p.game_state_id AND d.selling_club_id=p.club_id
+                         AND d.stage='pending_arrival') AS pending_departures,
+                      (SELECT count(*) FROM players gk
+                       WHERE gk.game_state_id=p.game_state_id AND gk.club_id=p.club_id
+                         AND gk.position='GK'
+                         AND coalesce(gk.original_data->>'roster_excluded','false')<>'true') AS goalkeeper_count,
+                      (SELECT count(*) FROM sm27_transfer_deals d
+                       JOIN players pending ON pending.game_state_id=d.game_state_id
+                         AND pending.external_id=d.player_source_id AND pending.club_id=d.selling_club_id
+                       WHERE d.game_state_id=p.game_state_id AND d.selling_club_id=p.club_id
+                         AND pending.position='GK' AND d.stage='pending_arrival') AS pending_goalkeeper_departures
                FROM players p
                JOIN clubs seller ON seller.id=p.club_id
                LEFT JOIN sm27_club_pool seller_pool ON seller_pool.source_id=seller.external_id
@@ -6122,6 +6133,12 @@ def process_career_transfer_market(
         random.shuffle(candidates)
         for candidate in candidates:
             if int(candidate["squad_size"] or 0) <= 16:
+                continue
+            remaining_squad = int(candidate["squad_size"] or 0) - int(candidate.get("pending_departures") or 0)
+            remaining_goalkeepers = int(candidate.get("goalkeeper_count") or 0) - int(candidate.get("pending_goalkeeper_departures") or 0)
+            if remaining_squad <= 16:
+                continue
+            if str(candidate.get("position") or "").upper() == "GK" and remaining_goalkeepers <= 1:
                 continue
             fee = max(50000, int(int(candidate["market_value"]) * random.uniform(0.82, 1.28)))
             buyer = None
@@ -6260,8 +6277,9 @@ def process_career_transfer_market(
                  END < %s""",
         (game_state_id,managed_club_id,month_start,month_next),
     ).fetchone()
-    offers_needed = min(1,max(0,5-int(month_offer_count["n"] or 0)))
-    if offers_needed:
+    offers_needed = max(0,5-int(month_offer_count["n"] or 0))
+    daily_offer_target = min(1,offers_needed)
+    if daily_offer_target:
         managed_players = conn.execute(
             """SELECT p.id,p.external_id,p.name,p.overall,p.potential,p.age,p.position,
                       p.market_value,p.weekly_wage,p.transfer_listed,p.transfer_list_min_fee,c.reputation,c.name AS seller_name,
@@ -6370,7 +6388,7 @@ def process_career_transfer_market(
                 )
                 bidder_created=True
                 break
-            if bidder_created and offers_generated>=offers_needed:
+            if bidder_created and offers_generated>=daily_offer_target:
                 break
     conn.execute(
         """INSERT INTO sm27_transfer_window_runs
