@@ -880,11 +880,23 @@ def display_club_name(value: str | None) -> str:
     return re.sub(r"\s+F\.C\.$", "", name, flags=re.IGNORECASE).strip()
 
 
+def estimate_club_budget(pool_row: dict) -> int:
+    reputation = max(10, min(100, int(pool_row.get("team_strength") or round(float(pool_row.get("fifa_stars") or 2.5) * 20))))
+    country = normalise_market_search(str(pool_row.get("country") or "")).casefold()
+    if country in {"england","spain","germany","italy","france"}: factor=1.0
+    elif country in {"portugal","netherlands","turkey","russia"}: factor=0.68
+    elif country in {"belgium","scotland","austria","switzerland","denmark","norway","sweden","greece","ukraine","poland"}: factor=0.45
+    elif country in {"israel","cyprus","malta","bulgaria","croatia","serbia","romania","slovenia"}: factor=0.28
+    else: factor=0.32
+    factor *= 0.58 ** (max(1,min(5,int(pool_row.get("league_level") or 1)))-1)
+    return int(max(350_000,min(220_000_000,round(reputation**2*14_000*factor))))
+
+
 def make_club(conn: Connection, game_state_id: str, pool_row: dict) -> str:
     stars = float(pool_row.get("fifa_stars") or 2.5)
     reputation = max(10, min(100, int(pool_row.get("team_strength") or round(stars * 20))))
     capacity = pool_row.get("stadium_capacity") or 20000
-    budget = int(max(350_000, min(220_000_000, (reputation**2) * 22_000)))
+    budget = estimate_club_budget(pool_row)
     row = conn.execute(
         """INSERT INTO clubs (
              game_state_id, external_id, name, short_name, country, league, original_league,
@@ -1137,7 +1149,7 @@ def create_schedule(
     start_date: date | None = None,
 ) -> None:
     """Create a reproducible but season-specific fixture order."""
-    ids = [str(team["id"]) for team in teams]
+    ids = list(dict.fromkeys(str(team["id"]) for team in teams))
     order_seed = int(hashlib.sha256(
         f"{game_state_id}:{tournament_id}:{season}:fixture-order".encode("utf-8")
     ).hexdigest()[:8], 16)
@@ -1148,6 +1160,8 @@ def create_schedule(
     ).fetchone()
     league_name = tournament["name"] if tournament else ""
     league_code = tournament["code"] if tournament else ""
+    if "ligue 1" in league_name.casefold() and len(ids) != 18:
+        raise ValueError(f"Ligue 1 requires 18 unique clubs, got {len(ids)}")
     first_leg_rounds = round_robin(ids)
     leg_split = len(first_leg_rounds) // 2
     rounds = first_leg_rounds
@@ -2928,9 +2942,20 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
         teams = [dict(row) for row in teams_rows]
     if selected["source_id"] not in {team["source_id"] for team in teams}:
         teams.append(selected)
-    log_stage(f"catalogue clubs={len(teams)}")
-
     league_name = selected.get("league_name") or "Soccer Master League"
+    seen = set()
+    unique_teams = []
+    for team in teams:
+        key = (normalise_market_search(str(team.get("country") or "")).casefold(),
+               re.sub(r"[^a-z0-9]+", "", normalise_market_search(str(team.get("club_name") or "")).casefold()))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique_teams.append(team)
+    teams = unique_teams
+    if "ligue 1" in league_name.casefold() and len(teams) != 18:
+        raise HTTPException(status_code=409, detail=f"Для Лиги 1 нужны 18 уникальных клубов, найдено {len(teams)}.")
+    log_stage(f"catalogue clubs={len(teams)}")
     calendar_year_season = league_code in {"USA-MLS", "BRA-SA", "ARG-PD"}
     season_label = "2026" if calendar_year_season else "2026/27"
     career_start_date = (
@@ -2982,7 +3007,7 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
             pool_row.get("team_strength") or round(stars * 20)
         )))
         capacity = pool_row.get("stadium_capacity") or 20000
-        budget = int(max(350_000, min(220_000_000, (reputation ** 2) * 22_000)))
+        budget = estimate_club_budget(pool_row)
         colors = (pool_row.get("colors_hex") or "").split(" | ")
         display_name = display_club_name(pool_row["club_name"])
         club_insert_rows.append((
