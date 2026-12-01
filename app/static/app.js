@@ -613,6 +613,19 @@ function showPlayerDetails(playerId) {
       ? `<div class="position-training-controls"><label>Осваивать позицию<select id="position-training-target" class="select-input">${trainOptions.map(position => `<option value="${position}">${position}</option>`).join('')}</select></label><button id="start-position-training" class="btn-secondary">Начать тренировку</button></div><small class="training-help">Одна новая позиция за раз. До освоения игрок получает позиционный штраф.</small>`
       : '<small class="training-help">Для этой позиции нет доступных соседних ролей.</small>';
     const hasVerifiedValue = Number(player.market_value || 0) > 0;
+  const terminationCost = Number(player.termination_cost || 0);
+  const clubBudget = Number(player.club_budget || 0);
+  const squadTooSmall = Number(player.club_squad_size || 0) <= 16;
+  const lastGoalkeeper = keeper && Number(player.club_goalkeeper_count || 0) <= 1;
+  const insufficientTerminationFunds = terminationCost > clubBudget;
+  const terminationBlocked = Boolean(player.loan_parent_club_id) || squadTooSmall || lastGoalkeeper || insufficientTerminationFunds;
+  const terminationWarning = player.loan_parent_club_id
+    ? 'Игрок находится в аренде: расторжение недоступно.'
+    : squadTooSmall || lastGoalkeeper
+      ? 'Нельзя отпускать игрока: должно остаться минимум 16 футболистов и хотя бы один вратарь.'
+      : insufficientTerminationFunds
+        ? 'Недостаточно средств: нужно ' + money(terminationCost) + ', доступно ' + money(clubBudget) + ', не хватает ' + money(terminationCost-clubBudget) + '.'
+        : '';
   const contractMarkup = `      <section class='contract-management-panel panel'>
         <div class='panel-head'><h3>Управление контрактом</h3><span>${player.transfer_listed ? 'ВЫСТАВЛЕН НА ТРАНСФЕР' : 'КОНТРАКТ И ТРАНСФЕРЫ'}</span></div>
         <div class='contract-summary-grid'>
@@ -626,8 +639,9 @@ function showPlayerDetails(playerId) {
         <div class='contract-action-buttons'>
           <button type='button' class='btn-primary' id='renew-contract-toggle'>Переподписать контракт</button>
           <button type='button' class='btn-secondary' id='transfer-list-toggle'>${player.transfer_listed ? 'Снять с трансфера' : 'Выставить на трансфер'}</button>
-          <button type='button' class='btn-danger' id='terminate-contract' ${player.loan_parent_club_id ? 'disabled' : ''}>Расторгнуть контракт</button>
+          <button type='button' class='btn-danger' id='terminate-contract' ${terminationBlocked ? 'disabled' : ''}>Расторгнуть контракт</button>
         </div>
+        ${terminationWarning ? `<div class='contract-action-warning' role='status'>${esc(terminationWarning)}</div>` : ''}
         <div id='renew-contract-form' class='contract-renew-form' style='display:none'>
           <div class='contract-form-grid'>
             <label><span>Зарплата в неделю (€)</span><input id='contract-weekly-wage' class='text-input' type='number' min='0' step='100' value='${Number(player.weekly_wage || 0)}'></label>
