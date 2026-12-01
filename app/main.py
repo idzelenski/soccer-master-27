@@ -1554,6 +1554,14 @@ def ensure_domestic_cups(
                          AND NOT (club_id=ANY(%s))""",
                     (game_state_id,cup["id"],season,eligible_ids),
                 )
+            if not has_existing_fixtures:
+                eligible_ids=[item["id"] for item in club_list]
+                conn.execute(
+                    """DELETE FROM club_tournaments
+                       WHERE game_state_id=%s AND tournament_id=%s AND season=%s
+                         AND NOT (club_id=ANY(%s))""",
+                    (game_state_id,cup["id"],season,eligible_ids),
+                )
             with conn.cursor() as cursor:
                 cursor.executemany(
                     """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season,group_name)
@@ -2204,6 +2212,18 @@ def ensure_world_career_competitions(
                 "id":club_ids[source_id],"name":row["club_name"],
                 "reputation":int(row.get("team_strength") or round(float(row.get("fifa_stars") or 2.5)*20)),
             })
+        # A season rollover may already contain promoted/relegated club memberships.
+        # Preserve those save-specific entrants instead of re-adding the catalog's old top division.
+        active_memberships=conn.execute(
+            """SELECT c.id,c.name,c.reputation
+               FROM club_tournaments ct JOIN clubs c
+                 ON c.id=ct.club_id AND c.game_state_id=ct.game_state_id
+               WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+               ORDER BY c.name""",
+            (game_state_id,tournament["id"],season),
+        ).fetchall()
+        if active_memberships:
+            teams=[dict(item) for item in active_memberships]
         with conn.cursor() as cursor:
             cursor.executemany(
                 """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season)
