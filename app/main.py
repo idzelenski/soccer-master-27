@@ -8717,6 +8717,90 @@ def finalize_season_awards(conn: Connection, game_state_id: str, season: str) ->
     return saved
 
 
+def apply_promotion_relegation(
+    conn: Connection, game_state_id: str, previous_season: str, next_season: str,
+) -> dict[str,int]:
+    """Move clubs between divisions only when a real lower division exists in this save."""
+    promoted_total=0
+    relegated_total=0
+    division_pairs=(("ENG-PL","ENG-CH",3),)
+    for top_code,lower_code,move_count in division_pairs:
+        rows=conn.execute(
+            """SELECT code,id FROM tournaments
+               WHERE code=ANY(%s) AND tournament_type='league'""",
+            ([top_code,"SM27-"+top_code,lower_code,"SM27-"+lower_code],),
+        ).fetchall()
+        tournament_by_code={}
+        for row in rows:
+            tournament_by_code[str(row["code"]).removeprefix("SM27-")]=str(row["id"])
+        top_id=tournament_by_code.get(top_code)
+        lower_id=tournament_by_code.get(lower_code)
+        if not top_id or not lower_id:
+            continue
+
+        top_rows=conn.execute(
+            """SELECT ct.club_id,ct.points,ct.goal_difference,ct.goals_for,c.name
+               FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
+               WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+               ORDER BY ct.points DESC,coalesce(ct.goal_difference,0) DESC,
+                        ct.goals_for DESC,c.name""",
+            (game_state_id,top_id,previous_season),
+        ).fetchall()
+        lower_rows=conn.execute(
+            """SELECT ct.club_id,ct.points,ct.goal_difference,ct.goals_for,c.name
+               FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
+               WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+               ORDER BY ct.points DESC,coalesce(ct.goal_difference,0) DESC,
+                        ct.goals_for DESC,c.name""",
+            (game_state_id,lower_id,previous_season),
+        ).fetchall()
+        # Do not invent relegation/promotion where the second division is absent or incomplete.
+        if len(top_rows)<move_count+2 or len(lower_rows)<move_count*2:
+            continue
+        relegated=[str(row["club_id"]) for row in top_rows[-move_count:]]
+        promoted=[str(row["club_id"]) for row in lower_rows[:move_count]]
+        if len(set(relegated+promoted)) != len(relegated)+len(promoted):
+            raise ValueError("A club cannot be promoted and relegated in the same season")
+
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """DELETE FROM club_tournaments
+                   WHERE game_state_id=%s AND tournament_id=%s AND club_id=%s AND season=%s""",
+                [
+                    (game_state_id,top_id,club_id,next_season) for club_id in relegated
+                ]+[
+                    (game_state_id,lower_id,club_id,next_season) for club_id in promoted
+                ],
+            )
+            cursor.executemany(
+                """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season)
+                   VALUES (%s,%s,%s,%s)
+                   ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
+                [
+                    (game_state_id,top_id,club_id,next_season) for club_id in promoted
+                ]+[
+                    (game_state_id,lower_id,club_id,next_season) for club_id in relegated
+                ],
+            )
+        promoted_total+=len(promoted)
+        relegated_total+=len(relegated)
+        conn.execute(
+            """INSERT INTO sm27_news_items
+               (game_state_id,event_key,category,headline,body,occurred_on)
+               VALUES (%s,%s,'tournament',%s,%s,%s)
+               ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+            (
+                game_state_id,f"promotion-relegation:{top_code}:{previous_season}",
+                "Повышение и вылет — Англия",
+                "В новый сезон повышены: "+", ".join(
+                    str(row["name"]) for row in lower_rows[:move_count]
+                )+". Вылетели: "+", ".join(str(row["name"]) for row in top_rows[-move_count:])+".",
+                date(int(str(next_season)[:4]),7,1),
+            ),
+        )
+    return {"promoted":promoted_total,"relegated":relegated_total}
+
+
 @app.post("/api/game/advance")
 def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     save = require_save(conn, str(manager["id"]))
@@ -8768,6 +8852,9 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
                WHERE game_state_id=%s AND season=%s
                ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
             (next_season,save["id"],current_season),
+        )
+        movement=apply_promotion_relegation(
+            conn,str(save["id"]),current_season,next_season
         )
         first_day=(
             date(next_year,2,1) if calendar_year_season and (save.get("game_settings") or {}).get("calendar_league_code")=="USA-MLS"
@@ -8827,6 +8914,7 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
         return {
             "ok":True,"new_season":next_season,"matches_simulated":0,
             "players_developed":progression["players"],"overall_change":progression["overall_change"],
+            "promoted":movement["promoted"],"relegated":movement["relegated"],
             "competitions_created":created_competitions,"awards":awards,
             "results":[],"manager_result":None,
         }
