@@ -1808,10 +1808,15 @@ function renderCupBracket(matches, tournamentId) {
     rounds.get(key).push(match);
   });
   const sortedRounds=[...rounds.entries()].sort((a,b)=>Number(a[0])-Number(b[0]));
-  const activeIndex=Math.max(0,sortedRounds.findIndex(([,fixtures])=>fixtures.some(match=>match.status!=='completed')));
+  const firstPending=sortedRounds.findIndex(([,fixtures])=>fixtures.some(match=>match.status!=='completed'));
+  const activeIndex=firstPending>=0?firstPending:Math.max(0,sortedRounds.length-1);
+  const availableIndices=[activeIndex,...(sortedRounds[activeIndex+1]?[activeIndex+1]:[])];
   const storedIndex=Number(state.selectedCupStageByTournament?.[tournamentId]);
-  const selectedIndex=Number.isInteger(storedIndex)&&storedIndex>=0&&storedIndex<sortedRounds.length?storedIndex:activeIndex;
-  const stageOptions=sortedRounds.map(([round,fixtures],index)=>`<option value="${index}" ${index===selectedIndex?'selected':''}>${esc(fixtures[0]?.stage||'Раунд '+round)}</option>`).join('');
+  const selectedIndex=availableIndices.includes(storedIndex)?storedIndex:activeIndex;
+  const stageOptions=availableIndices.map(index=>{
+    const [round,fixtures]=sortedRounds[index];
+    return `<option value="${index}" ${index===selectedIndex?'selected':''}>${esc(fixtures[0]?.stage||'Раунд '+round)}</option>`;
+  }).join('');
   const stageSelector=`<label class="cup-stage-select"><span>СТАДИЯ</span><select id="cup-stage-select" class="select-input">${stageOptions}</select></label>`;
   const [round,fixtures]=sortedRounds[selectedIndex]||[];
   return stageSelector+'<div class="cup-bracket">'+(fixtures?[ [round,fixtures] ]:[]).map(([round,fixtures])=>{

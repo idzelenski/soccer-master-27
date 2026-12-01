@@ -603,3 +603,8 @@
 - Transfer news records every outgoing player.
 - Bonus payout code now preserves legacy per-event bonuses only for contracts with no threshold; contracts with a threshold are paid once when career-wide stats since the contract-terms start reach the agreed number. Paid flags prevent duplicate payouts.
 - This server logic is pending complete CI and runtime validation.
+
+
+## 130. SM27 — CUP STAGE AVAILABILITY — 2026-12-01
+- The cup stage selector now shows only the current incomplete stage and the next stage when that next draw already exists. If the cup is complete, it defaults to the final stage instead of incorrectly returning to the first round.
+- Added regression coverage for the stage selector's availability rules.

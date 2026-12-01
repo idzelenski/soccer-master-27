@@ -716,3 +716,11 @@ def test_secondary_division_never_relegates_without_a_real_third_tier():
     assert "const playoff = isEnglishChampionship" in zone
     assert "? 4" in zone
     assert "tournament?.has_lower_division && position>teamCount-3" in zone
+
+
+def test_cup_stage_selector_only_exposes_current_and_drawn_next_round():
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    selector=js.split("function renderCupBracket(",1)[1].split("function renderTable(",1)[0]
+    assert "const firstPending=" in selector
+    assert "availableIndices=[activeIndex,...(sortedRounds[activeIndex+1]?[activeIndex+1]:[])]" in selector
+    assert "availableIndices.map(index=>" in selector
