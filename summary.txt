@@ -554,3 +554,10 @@
 - The first CI run for fbdef01 passed Python compileall and 239 tests, but two pre-existing tests still asserted the obsolete tournament_type='cup' label. The failures were stale test expectations, not runtime or syntax failures.
 - Updated both regression expectations to domestic_cup and aligned the tournament-details UI to render the cup bracket for domestic_cup. Preserved the shared v3 asset version expected by CSS/JS checks while adding a dedicated `fix=domestic-cup-20261201` JS query marker to invalidate only the corrected renderer cache.
 - The follow-up CI run is required before Render deployment; no manual deploy has been triggered.
+
+
+## 119. SM27 — CI VERIFIED; RENDER AUTODEPLOY NOT TRIGGERED — 2026-12-01
+- Latest application commit: `615f12a0e3c52c912593693e7c970c28a1e2fde4` (main). GitHub Actions run `46699048659` passed: `241 passed in 1.13s`; Python `compileall` and JavaScript `node --check app/static/app.js` also passed.
+- The final source fixes include supported `domestic_cup` tournament types across server and UI, corrected tournament-list GROUP BY, and a shared per-manager transaction lock for save creation, save reset, next-matchday simulation and date-jump simulation. Cache invalidation for the cup renderer is in place; older `cup` assertions were updated.
+- Render service `srv-dc1d7ll9fdbs73ah75sg` still reports `autoDeploy=yes`, `autoDeployTrigger=commit`, branch `main`, but its latest listed live deploy remains `dep-dc7fi040916s73fhi5r0` on old commit `a17414a0ef7eb01cc42bc1015cdb8bddccf123d3`. Render event history after the recent GitHub pushes contains no new build/deploy or commit-ignored event. Do not claim `615f12a` is live. This indicates the Render GitHub auto-deploy integration did not register the pushes; resolve/reconnect that integration in Render before relying on future automatic deployments.
+- No Neon career rows or baseline data were changed during this fix. The corrected code is committed and CI-verified, but production behavior remains unverified until the matching commit is live on Render and smoke-tested.
