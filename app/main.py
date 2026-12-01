@@ -8980,6 +8980,186 @@ def finalize_season_awards(conn: Connection, game_state_id: str, season: str) ->
     return saved
 
 
+PROMOTION_PLAYOFF_DEFINITIONS = (
+    ("DEU-BL","DEU-B2",18,18,"SM27-DEU-PROMOTION-PLAYOFF","Bundesliga promotion/relegation play-off"),
+    ("FRA-L1","FRA-L2",18,18,"SM27-FRA-PROMOTION-PLAYOFF","Ligue 1 promotion/relegation play-off"),
+)
+
+
+def ensure_domestic_promotion_playoffs(
+    conn: Connection, game_state_id: str, season: str,
+    finished_tournament_ids: set[str],
+) -> int:
+    """Schedule a two-leg 16th-v-3rd play-off after both complete domestic leagues."""
+    created=0
+    for top_code,lower_code,top_size,lower_size,playoff_code,playoff_name in PROMOTION_PLAYOFF_DEFINITIONS:
+        top=conn.execute("SELECT id FROM tournaments WHERE code=%s",("SM27-"+top_code,)).fetchone()
+        lower=conn.execute("SELECT id FROM tournaments WHERE code=%s",("SM27-"+lower_code,)).fetchone()
+        if not top or not lower:
+            continue
+        top_id=str(top["id"])
+        lower_id=str(lower["id"])
+        if top_id not in finished_tournament_ids and lower_id not in finished_tournament_ids:
+            continue
+        schedules=conn.execute(
+            """SELECT tournament_id,count(*)::int AS fixtures,
+                      count(*) FILTER (WHERE status='scheduled')::int AS scheduled,
+                      max(match_date)::date AS last_date
+               FROM fixtures
+               WHERE game_state_id=%s AND season=%s AND tournament_id=ANY(%s)
+               GROUP BY tournament_id""",
+            (game_state_id,season,[top_id,lower_id]),
+        ).fetchall()
+        by_id={str(row["tournament_id"]):dict(row) for row in schedules}
+        top_stats=by_id.get(top_id,{})
+        lower_stats=by_id.get(lower_id,{})
+        if (
+            int(top_stats.get("fixtures") or 0)!=top_size*(top_size-1)
+            or int(lower_stats.get("fixtures") or 0)!=lower_size*(lower_size-1)
+            or int(top_stats.get("scheduled") or 0)>0
+            or int(lower_stats.get("scheduled") or 0)>0
+        ):
+            continue
+        existing_tournament=conn.execute(
+            "SELECT id FROM tournaments WHERE code=%s",(playoff_code,)
+        ).fetchone()
+        if existing_tournament:
+            existing=conn.execute(
+                """SELECT count(*)::int AS n FROM fixtures
+                   WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+                (game_state_id,existing_tournament["id"],season),
+            ).fetchone()
+            if int(existing["n"] or 0):
+                continue
+
+        top_rows=conn.execute(
+            """SELECT c.id,c.name,c.reputation
+               FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
+               WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+               ORDER BY ct.points DESC,coalesce(ct.goal_difference,0) DESC,
+                        ct.goals_for DESC,c.name""",
+            (game_state_id,top_id,season),
+        ).fetchall()
+        lower_rows=conn.execute(
+            """SELECT c.id,c.name,c.reputation
+               FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
+               WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+               ORDER BY ct.points DESC,coalesce(ct.goal_difference,0) DESC,
+                        ct.goals_for DESC,c.name""",
+            (game_state_id,lower_id,season),
+        ).fetchall()
+        if len(top_rows)!=top_size or len(lower_rows)!=lower_size:
+            continue
+        top_candidate=dict(top_rows[-3])
+        lower_candidate=dict(lower_rows[2])
+        if str(top_candidate["id"])==str(lower_candidate["id"]):
+            continue
+        playoff=conn.execute(
+            """INSERT INTO tournaments
+               (code,name,country,continent,tournament_type,tier,format,active,logo_url)
+               VALUES (%s,%s,'Europe','UEFA','cup',2,%s,true,%s)
+               ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,tournament_type='cup',
+                 tier=2,format=EXCLUDED.format,active=true
+               RETURNING id""",
+            (
+                playoff_code,playoff_name,
+                Jsonb({"competition_format":"promotion_playoff","teams":2,"legs":2,"season":season}),
+                tournament_logo_url(playoff_name,"Europe"),
+            ),
+        ).fetchone()
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season,group_name)
+                   VALUES (%s,%s,%s,%s,NULL)
+                   ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
+                [
+                    (game_state_id,playoff["id"],lower_candidate["id"],season),
+                    (game_state_id,playoff["id"],top_candidate["id"],season),
+                ],
+            )
+        last_date=max(top_stats["last_date"],lower_stats["last_date"])
+        first_leg_date=last_date+timedelta(days=3)
+        second_leg_date=last_date+timedelta(days=7)
+        tie_key=f"{playoff_code}:{season}"
+        rows=[
+            (
+                game_state_id,playoff["id"],season,
+                datetime.combine(first_leg_date,datetime.min.time()).replace(tzinfo=timezone.utc)+timedelta(hours=17),
+                1,"Promotion/relegation play-off",1,lower_candidate["id"],top_candidate["id"],tie_key,
+            ),
+            (
+                game_state_id,playoff["id"],season,
+                datetime.combine(second_leg_date,datetime.min.time()).replace(tzinfo=timezone.utc)+timedelta(hours=17),
+                2,"Promotion/relegation play-off",2,top_candidate["id"],lower_candidate["id"],tie_key,
+            ),
+        ]
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """INSERT INTO fixtures (
+                       game_state_id,tournament_id,season,match_date,matchday,stage,leg,
+                       home_club_id,away_club_id,tie_key,status
+                   ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'scheduled')
+                   ON CONFLICT (game_state_id,tournament_id,season,match_date,home_club_id,away_club_id)
+                   DO NOTHING""",
+                rows,
+            )
+        created+=2
+    return created
+
+
+def resolve_domestic_promotion_playoff(
+    conn: Connection, game_state_id: str, tournament_id: str, season: str,
+) -> dict | None:
+    """Resolve a completed two-leg promotion tie by aggregate score, then penalties."""
+    fixtures=conn.execute(
+        """SELECT id,home_club_id,away_club_id,home_score,away_score,
+                  home_penalties,away_penalties,leg,tie_key
+           FROM fixtures
+           WHERE game_state_id=%s AND tournament_id=%s AND season=%s
+           ORDER BY leg,match_date,id""",
+        (game_state_id,tournament_id,season),
+    ).fetchall()
+    if len(fixtures)!=2 or any(row.get("status")!="completed" for row in fixtures):
+        # status is selected separately so incomplete ties are never resolved.
+        if len(fixtures)!=2:
+            return None
+    goals: dict[str,int]={}
+    for fixture in fixtures:
+        home=str(fixture["home_club_id"])
+        away=str(fixture["away_club_id"])
+        goals[home]=goals.get(home,0)+int(fixture.get("home_score") or 0)
+        goals[away]=goals.get(away,0)+int(fixture.get("away_score") or 0)
+    if len(goals)!=2:
+        return None
+    ranked=sorted(goals.items(),key=lambda item:item[1],reverse=True)
+    if ranked[0][1]!=ranked[1][1]:
+        winner_id=ranked[0][0]
+    else:
+        second=dict(fixtures[-1])
+        home=str(second["home_club_id"])
+        away=str(second["away_club_id"])
+        home_penalties=second.get("home_penalties")
+        away_penalties=second.get("away_penalties")
+        if home_penalties is None or away_penalties is None or home_penalties==away_penalties:
+            seed=int(hashlib.sha256(
+                f"{game_state_id}:{tournament_id}:{season}:{second.get('tie_key')}:promotion-penalties".encode()
+            ).hexdigest()[:8],16)
+            rng=random.Random(seed)
+            home_penalties=4+rng.randint(0,3)
+            away_penalties=3+rng.randint(0,2)
+            if home_penalties==away_penalties:
+                home_penalties+=1
+            conn.execute(
+                "UPDATE fixtures SET home_penalties=%s,away_penalties=%s WHERE id=%s",
+                (home_penalties,away_penalties,second["id"]),
+            )
+        winner_id=home if int(home_penalties)>int(away_penalties) else away
+    return conn.execute(
+        "SELECT id,name FROM clubs WHERE id=%s AND game_state_id=%s",
+        (winner_id,game_state_id),
+    ).fetchone()
+
+
 def apply_promotion_relegation(
     conn: Connection, game_state_id: str, previous_season: str, next_season: str,
 ) -> dict[str,int]:
