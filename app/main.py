@@ -1422,6 +1422,12 @@ def ensure_domestic_cups(
     if english_top:
         required_codes.add("SM27-ENG-FA-CUP")
         required_codes.add("SM27-ENG-EFL-CUP")
+        championship_count=conn.execute(
+            """SELECT count(*)::int AS n FROM sm27_club_pool
+               WHERE league_code='ENG-CH' AND has_squad=true AND squad_count>=16"""
+        ).fetchone()
+        if int(championship_count["n"] or 0)==24:
+            required_codes.add("SM27-ENG-CH")
     if french_top:
         ligue2_count=conn.execute(
             """SELECT count(*)::int AS n FROM sm27_club_pool
@@ -8446,6 +8452,7 @@ def simulate_matchday(
     through_date: date | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Simulate all scheduled games in a date/range and batch the shared updates."""
+    simulation_started=time.perf_counter()
     select_columns = """f.*,h.name AS home_name,a.name AS away_name,
                         h.reputation AS home_rep,a.reputation AS away_rep,
                         t.tournament_type,t.format AS tournament_format"""
@@ -8680,6 +8687,11 @@ def simulate_matchday(
                       last_autosave_at=now(),updated_at=now() WHERE id=%s""",
             (last_match_date,last_match_date,save["id"]),
         )
+    LOGGER.info(
+        "Career simulation batch save=%s fixtures=%s manager_fixtures=%s duration_ms=%.1f",
+        save["id"],len(completed),len(manager_results),
+        (time.perf_counter()-simulation_started)*1000,
+    )
     return completed,manager_results
 
 
