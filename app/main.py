@@ -3024,7 +3024,7 @@ def start_market_negotiations(
     action = str(body.get("action") or "club_offer")
     player = conn.execute(
         """SELECT p.id,p.name,p.club_id,p.overall,p.potential,p.market_value,p.weekly_wage,
-                  p.contract_end,p.release_clause,p.last_transfer_date,p.loan_until,
+                  p.position,p.contract_end,p.release_clause,p.last_transfer_date,p.loan_until,
                   seller.name AS seller_name,seller.reputation AS seller_reputation,
                   buyer.id AS buyer_id,buyer.name AS buyer_name,
                   buyer.reputation AS buyer_reputation,buyer.budget AS buyer_budget,
@@ -3163,15 +3163,22 @@ def start_market_negotiations(
         installments = max(1, min(6, int(current_deal["installments"] or 1)))
         first_installment = (fee + installments - 1) // installments
         signing_bonus = max(0,int(body.get("signing_bonus") or 0))
+        appearance_bonus = max(0,int(body.get("appearance_bonus") or 0))
+        goal_bonus = 0 if str(player.get("position") or "").upper()=="GK" else max(0,int(body.get("goal_bonus") or 0))
+        clean_sheet_bonus = max(0,int(body.get("clean_sheet_bonus") or 0)) if str(player.get("position") or "").upper()=="GK" else 0
+        release_clause_offer = max(0,int(body.get("release_clause_offer") or 0))
         if int(player["buyer_budget"] or 0) < first_installment + signing_bonus:
             raise HTTPException(status_code=409, detail="Недостаточно средств для первого платежа и подписного бонуса")
         arrival_on = game_date + timedelta(days=random.randint(2, 3))
         conn.execute(
             """UPDATE sm27_transfer_deals
                SET stage='pending_arrival',weekly_wage_offer=%s,contract_years=%s,
-                   signing_bonus=%s,accepted_on=%s,arrival_on=%s,visible_on=%s,last_message=%s,updated_at=now()
+                   signing_bonus=%s,appearance_bonus=%s,goal_bonus=%s,clean_sheet_bonus=%s,
+                   release_clause_offer=%s,accepted_on=%s,arrival_on=%s,visible_on=%s,
+                   last_message=%s,updated_at=now()
                WHERE id=%s""",
-            (weekly_wage,years,signing_bonus,game_date,arrival_on,arrival_on,
+            (weekly_wage,years,signing_bonus,appearance_bonus,goal_bonus,clean_sheet_bonus,
+             release_clause_offer or None,game_date,arrival_on,arrival_on,
              "Личный контракт согласован. Прибытие ожидается "+arrival_on.isoformat(),
              current_deal["id"]),
         )
@@ -7325,9 +7332,11 @@ def process_career_transfer_market(
 
     due = conn.execute(
         """SELECT d.*,p.name AS player_name,seller.name AS seller_name,
-                  buyer.name AS buyer_name
+                  buyer.name AS buyer_name,exchange_player.name AS exchange_player_name
            FROM sm27_transfer_deals d
            JOIN players p ON p.id=d.player_id
+           LEFT JOIN players exchange_player ON exchange_player.id=d.exchange_player_id
+             AND exchange_player.game_state_id=d.game_state_id
            LEFT JOIN clubs seller ON seller.id=d.selling_club_id
            LEFT JOIN clubs buyer ON buyer.id=d.buying_club_id
            WHERE d.game_state_id=%s AND d.stage='pending_arrival'
@@ -7358,17 +7367,56 @@ def process_career_transfer_market(
                 """UPDATE players SET club_id=%s,
                        weekly_wage=CASE WHEN %s>0 THEN %s ELSE weekly_wage END,
                        contract_end=make_date(%s,6,30),last_transfer_date=%s,
-                       release_clause=NULL,updated_at=now()
+                       contract_signing_bonus=%s,appearance_bonus=%s,goal_bonus=%s,
+                       clean_sheet_bonus=%s,
+                       release_clause=NULLIF(%s,0),
+                       updated_at=now()
                    WHERE id=%s AND game_state_id=%s""",
-                (deal["buying_club_id"], deal["weekly_wage_offer"], deal["weekly_wage_offer"],
-                 arrival_date.year + int(deal["contract_years"] or 3), arrival_date,
-                 deal["player_id"], game_state_id),
+                (deal["buying_club_id"],deal["weekly_wage_offer"],deal["weekly_wage_offer"],
+                 arrival_date.year+int(deal["contract_years"] or 3),arrival_date,
+                 deal["signing_bonus"],deal.get("appearance_bonus") or 0,
+                 deal.get("goal_bonus") or 0,deal.get("clean_sheet_bonus") or 0,
+                 deal.get("release_clause_offer") or None,deal.get("release_clause_offer") or 0,
+                 deal["player_id"],game_state_id),
             )
             if deal["selling_club_id"] and deal["is_ai"]:
                 conn.execute(
                     "UPDATE clubs SET budget=budget+%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
                     (deal["transfer_fee"], deal["selling_club_id"], game_state_id),
                 )
+            if deal.get("exchange_player_id") and deal.get("selling_club_id"):
+                exchange_id=str(deal["exchange_player_id"])
+                received_player_id=str(deal["player_id"])
+                conn.execute(
+                    """UPDATE players SET club_id=%s,last_transfer_date=%s,release_clause=NULL,
+                              transfer_listed=false,transfer_list_min_fee=NULL,transfer_listed_at=NULL,
+                              updated_at=now()
+                       WHERE id=%s AND game_state_id=%s AND club_id=%s""",
+                    (deal["selling_club_id"],arrival_date,exchange_id,
+                     game_state_id,deal["buying_club_id"]),
+                )
+                conn.execute(
+                    """UPDATE tactics SET
+                         starting_xi=CASE WHEN club_id=%s THEN array_replace(starting_xi,%s,%s)
+                                          ELSE array_replace(starting_xi,%s,%s) END,
+                         bench=CASE WHEN club_id=%s THEN array_replace(bench,%s,%s)
+                                    ELSE array_replace(bench,%s,%s) END,
+                         captain_id=CASE WHEN captain_id=%s THEN %s WHEN captain_id=%s THEN %s ELSE captain_id END,
+                         penalty_taker_id=CASE WHEN penalty_taker_id=%s THEN %s WHEN penalty_taker_id=%s THEN %s ELSE penalty_taker_id END,
+                         free_kick_taker_id=CASE WHEN free_kick_taker_id=%s THEN %s WHEN free_kick_taker_id=%s THEN %s ELSE free_kick_taker_id END,
+                         corner_taker_id=CASE WHEN corner_taker_id=%s THEN %s WHEN corner_taker_id=%s THEN %s ELSE corner_taker_id END,
+                         updated_at=now()
+                       WHERE game_state_id=%s AND club_id IN (%s,%s)""",
+                    (deal["buying_club_id"],exchange_id,received_player_id,
+                     received_player_id,exchange_id,
+                     deal["buying_club_id"],exchange_id,received_player_id,
+                     received_player_id,exchange_id,
+                     exchange_id,received_player_id,received_player_id,exchange_id,
+                     exchange_id,received_player_id,received_player_id,exchange_id,
+                     exchange_id,received_player_id,received_player_id,exchange_id,
+                     game_state_id,deal["buying_club_id"],deal["selling_club_id"]),
+                )
+
         conn.execute(
             """UPDATE sm27_transfer_deals SET stage='completed',visible_on=%s,
                    last_message=%s,updated_at=now() WHERE id=%s""",
@@ -7381,9 +7429,12 @@ def process_career_transfer_market(
             if deal["deal_type"] == "permanent"
             else deal["player_name"] + " арендован клубом " + (deal["buyer_name"] or "новый клуб")
         )
+        if deal.get("exchange_player_id") and deal.get("exchange_player_name"):
+            headline += f" · обмен на {deal['exchange_player_name']}"
         body = (
             (deal["seller_name"] or "Свободный агент") + " → " + (deal["buyer_name"] or "новый клуб")
             + ". Сумма: €" + f"{int(deal['transfer_fee'] or 0):,}".replace(",", " ")
+            + (f". Обмен: {deal['exchange_player_name']}" if deal.get("exchange_player_name") else "")
             + (f". Аренда на {deal['loan_months']} мес." if deal["deal_type"] == "loan" else "")
         )
         conn.execute(
