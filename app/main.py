@@ -3683,41 +3683,43 @@ def renew_player_contract(player_id: str, body: ContractRenewalIn, manager: dict
 
 @app.put("/api/players/{player_id}/transfer-list")
 def update_player_transfer_listing(player_id: str, body: TransferListingIn, manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
-    save=require_save(conn,str(manager["id"]))
-    game_date=save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
-    player=conn.execute(
+    save = require_save(conn, str(manager["id"]))
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    player = conn.execute(
         """SELECT id,name,external_id FROM players WHERE id=%s AND game_state_id=%s AND club_id=%s
              AND coalesce(original_data->>'roster_excluded','false')<>'true' FOR UPDATE""",
-        (player_id,save["id"],save["managed_club_id"]),
+        (player_id, save["id"], save["managed_club_id"]),
     ).fetchone()
     if not player:
-        raise HTTPException(status_code=404,detail="Игрок не найден в твоём составе")
-    listed=bool(body.listed)
-    minimum_fee=int(body.minimum_fee or 0) if listed else 0
+        raise HTTPException(status_code=404, detail="Игрок не найден в твоём составе")
+    listed = bool(body.listed)
     conn.execute(
-        """UPDATE players SET transfer_listed=%s,transfer_list_min_fee=%s,
+        """UPDATE players SET transfer_listed=%s,transfer_list_min_fee=NULL,
                transfer_listed_at=CASE WHEN %s THEN %s ELSE NULL END,updated_at=now()
            WHERE id=%s AND game_state_id=%s AND club_id=%s""",
-        (listed,minimum_fee,listed,game_date,player_id,save["id"],save["managed_club_id"]),
+        (listed, listed, game_date, player_id, save["id"], save["managed_club_id"]),
     )
     conn.execute(
         """INSERT INTO sm27_contract_events(game_state_id,player_id,club_id,action,occurred_on,details)
            VALUES (%s,%s,%s,%s,%s,%s)""",
-        (save["id"],player_id,save["managed_club_id"],"listed" if listed else "unlisted",
-         game_date,Jsonb({"minimum_fee":minimum_fee})),
+        (save["id"], player_id, save["managed_club_id"], "listed" if listed else "unlisted",
+         game_date, Jsonb({"minimum_fee": None})),
+    )
+    headline = player["name"] + (" выставлен на трансфер" if listed else " снят с трансфера")
+    body_text = (
+        "Клуб объявил о готовности рассмотреть предложения. Фиксированная цена не установлена."
+        if listed else "Клуб снял футболиста с трансферного списка."
     )
     conn.execute(
         """INSERT INTO sm27_news_items(game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
-           VALUES (%s,%s,'transfer',%s,%s,%s,%s) ON CONFLICT (game_state_id,event_key) DO NOTHING""",
-        (save["id"],"transfer-list:"+str(uuid.uuid4()),
-         player["name"]+" выставлен на трансфер" if listed else player["name"]+" снят с трансфера",
-         ("Клуб готов рассмотреть предложения от €"+f"{minimum_fee:,}".replace(","," ")+".")
-         if listed and minimum_fee else
-         ("Футболист выставлен на трансфер. Клуб рассмотрит рыночные предложения." if listed else "Клуб снял футболиста с трансферного списка."),
-         game_date,player["external_id"]),
+           VALUES (%s,%s,'transfer',%s,%s,%s,%s)
+           ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+        (save["id"], "transfer-list:" + str(uuid.uuid4()), headline, body_text, game_date, player["external_id"]),
     )
-    return {"ok":True,"listed":listed,"minimum_fee":minimum_fee,
-            "message":"Игрок выставлен на трансфер" if listed else "Игрок снят с трансферного списка"}
+    return {
+        "ok": True, "listed": listed, "minimum_fee": None,
+        "message": "Клуб объявил о готовности продать игрока" if listed else "Игрок снят с трансфера",
+    }
 
 
 @app.post("/api/players/{player_id}/terminate-contract")
