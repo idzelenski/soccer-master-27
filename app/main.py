@@ -8917,8 +8917,11 @@ def finalize_season_awards(conn: Connection, game_state_id: str, season: str) ->
 def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     save = require_save(conn, str(manager["id"]))
     current_date = save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
-    ensure_domestic_cups(conn,str(save["id"]),str(save.get("season") or ""),current_date)
-    reschedule_fixtures_with_rest(conn,str(save["id"]),current_date,str(save.get("season") or ""))
+    cup_fixtures_created=ensure_domestic_cups(
+        conn,str(save["id"]),str(save.get("season") or ""),current_date
+    )
+    if cup_fixtures_created:
+        reschedule_fixtures_with_rest(conn,str(save["id"]),current_date,str(save.get("season") or ""))
     next_round = conn.execute(
         """SELECT coalesce(
                  (SELECT min(f.match_date::date) FROM fixtures f
