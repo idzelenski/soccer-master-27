@@ -5293,7 +5293,8 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
                      AND pending.external_id=d.player_source_id AND pending.club_id=d.selling_club_id
                    WHERE d.game_state_id=p.game_state_id AND d.selling_club_id=p.club_id
                      AND pending.position='GK' AND d.stage='pending_arrival') AS club_pending_goalkeeper_departures,
-                  p.contract_signing_bonus,p.appearance_bonus,p.goal_bonus,p.clean_sheet_bonus,p.release_clause,
+                  p.contract_signing_bonus,p.appearance_bonus,p.appearance_bonus_threshold,p.goal_bonus,p.goal_bonus_threshold,
+                   p.clean_sheet_bonus,p.clean_sheet_bonus_threshold,p.contract_extension_option,p.release_clause,
                   p.transfer_listed,p.transfer_list_min_fee,p.transfer_listed_at,p.loan_parent_club_id,
                   p.fatigue,p.form,p.morale,p.sharpness,p.position_training_target,
                   p.position_training_progress,p.training_focus,p.training_progress,
@@ -5395,6 +5396,21 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
     return serialise(result)
 
 
+def contract_year_limit_for_age(age: int) -> int:
+    if age <= 23: return 5
+    if age <= 28: return 4
+    if age <= 31: return 3
+    if age <= 34: return 2
+    return 1
+
+
+def contract_extension_option_accepted(age: int, requested: bool) -> bool:
+    if not requested: return True
+    if age >= 33: return False
+    if age >= 30: return random.random() < 0.55
+    return True
+
+
 def _add_contract_years(start_date: date, years: int) -> date:
     try:
         return start_date.replace(year=start_date.year + years)
@@ -5414,7 +5430,7 @@ def renew_player_contract(player_id: str, body: ContractRenewalIn, manager: dict
     save = require_save(conn, str(manager["id"]))
     game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     player = conn.execute(
-        """SELECT p.id,p.name,p.weekly_wage,p.contract_end,p.loan_parent_club_id,p.position,
+        """SELECT p.id,p.name,p.age,p.weekly_wage,p.contract_end,p.loan_parent_club_id,p.position,
                   p.overall,p.morale,c.budget
            FROM players p JOIN clubs c ON c.id=p.club_id AND c.game_state_id=p.game_state_id
            WHERE p.id=%s AND p.game_state_id=%s AND p.club_id=%s
@@ -5431,6 +5447,24 @@ def renew_player_contract(player_id: str, body: ContractRenewalIn, manager: dict
         raise HTTPException(status_code=409, detail="Переподписать контракт можно только в последние 6 месяцев действия контракта")
 
     if not body.accept_counter:
+        age=int(player.get("age") or 24)
+        allowed_years=min(int(body.contract_years),contract_year_limit_for_age(age))
+        allowed_extension=contract_extension_option_accepted(age,bool(body.contract_extension_option))
+        if allowed_years!=int(body.contract_years) or allowed_extension!=bool(body.contract_extension_option):
+            terms={
+                "weekly_wage":int(body.weekly_wage),"contract_years":allowed_years,
+                "signing_bonus":int(body.signing_bonus),"appearance_bonus":int(body.appearance_bonus),
+                "appearance_bonus_threshold":int(body.appearance_bonus_threshold),
+                "goal_bonus":int(body.goal_bonus),"goal_bonus_threshold":int(body.goal_bonus_threshold),
+                "clean_sheet_bonus":int(body.clean_sheet_bonus),
+                "clean_sheet_bonus_threshold":int(body.clean_sheet_bonus_threshold),
+                "contract_extension_option":allowed_extension,"release_clause":int(body.release_clause),
+            }
+            return {"ok":True,"stage":"counter","counter_terms":terms,
+                    "message":f"Игроку не подходят срок или опция продления. Он согласен на {allowed_years} лет и "+
+                              ("опцию продления." if allowed_extension else "без опции продления.")}
+        if (body.appearance_bonus>0 and body.appearance_bonus_threshold<1) or (body.goal_bonus>0 and body.goal_bonus_threshold<1) or (body.clean_sheet_bonus>0 and body.clean_sheet_bonus_threshold<1):
+            raise HTTPException(status_code=422,detail="Для каждого бонуса укажи порог матчей, голов или сухих матчей.")
         refusal_chance = 0.12
         if int(player.get("morale") or 70) < 45:
             refusal_chance += 0.16
@@ -5450,8 +5484,12 @@ def renew_player_contract(player_id: str, body: ContractRenewalIn, manager: dict
                 "contract_years": int(body.contract_years),
                 "signing_bonus": max(int(body.signing_bonus), current_wage * 4),
                 "appearance_bonus": int(body.appearance_bonus),
+                "appearance_bonus_threshold": int(body.appearance_bonus_threshold),
                 "goal_bonus": 0 if player["position"] == "GK" else int(body.goal_bonus),
+                "goal_bonus_threshold": 0 if player["position"] == "GK" else int(body.goal_bonus_threshold),
                 "clean_sheet_bonus": int(body.clean_sheet_bonus) if player["position"] == "GK" else 0,
+                "clean_sheet_bonus_threshold": int(body.clean_sheet_bonus_threshold) if player["position"] == "GK" else 0,
+                "contract_extension_option": bool(body.contract_extension_option),
                 "release_clause": int(body.release_clause),
             }
             return {"ok": True, "stage": "counter", "counter_terms": counter_terms,
@@ -5462,8 +5500,12 @@ def renew_player_contract(player_id: str, body: ContractRenewalIn, manager: dict
         "contract_years": int(body.contract_years),
         "signing_bonus": int(body.signing_bonus),
         "appearance_bonus": int(body.appearance_bonus),
+        "appearance_bonus_threshold": int(body.appearance_bonus_threshold),
         "goal_bonus": 0 if player["position"] == "GK" else int(body.goal_bonus),
+        "goal_bonus_threshold": 0 if player["position"] == "GK" else int(body.goal_bonus_threshold),
         "clean_sheet_bonus": int(body.clean_sheet_bonus) if player["position"] == "GK" else 0,
+        "clean_sheet_bonus_threshold": int(body.clean_sheet_bonus_threshold) if player["position"] == "GK" else 0,
+        "contract_extension_option": bool(body.contract_extension_option),
         "release_clause": int(body.release_clause),
     }
     signing_bonus = terms["signing_bonus"]
@@ -5474,12 +5516,18 @@ def renew_player_contract(player_id: str, body: ContractRenewalIn, manager: dict
     old_end = contract_end
     conn.execute(
         """UPDATE players SET weekly_wage=%s,contract_end=%s,contract_signing_bonus=%s,
-               appearance_bonus=%s,goal_bonus=%s,clean_sheet_bonus=%s,release_clause=%s,
+               appearance_bonus=%s,appearance_bonus_threshold=%s,appearance_bonus_paid=false,
+               goal_bonus=%s,goal_bonus_threshold=%s,goal_bonus_paid=false,
+               clean_sheet_bonus=%s,clean_sheet_bonus_threshold=%s,clean_sheet_bonus_paid=false,
+               contract_extension_option=%s,contract_terms_start=%s,release_clause=%s,
                transfer_listed=false,transfer_list_min_fee=NULL,transfer_listed_at=NULL,updated_at=now()
            WHERE id=%s AND game_state_id=%s AND club_id=%s""",
-        (terms["weekly_wage"], new_end, signing_bonus, terms["appearance_bonus"],
-         terms["goal_bonus"], terms["clean_sheet_bonus"], terms["release_clause"],
-         player_id, save["id"], save["managed_club_id"]),
+        (terms["weekly_wage"],new_end,signing_bonus,
+         terms["appearance_bonus"],terms["appearance_bonus_threshold"],
+         terms["goal_bonus"],terms["goal_bonus_threshold"],
+         terms["clean_sheet_bonus"],terms["clean_sheet_bonus_threshold"],
+         terms["contract_extension_option"],game_date,terms["release_clause"],
+         player_id,save["id"],save["managed_club_id"]),
     )
     if signing_bonus:
         conn.execute(

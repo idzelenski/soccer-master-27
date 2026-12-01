@@ -582,3 +582,10 @@
 - Replaced the old custom Premier League mark with the current light Premier League mark from Wikimedia Commons.
 - Added an idempotent additive migration to correct existing pool/catalog/current-career logo URLs and create fields used by the contract milestone and multi-player exchange features.
 - Contract milestones and multi-player exchange finalization are still under CI validation in the next patch; they are not yet declared finished.
+
+
+## 124. SM27 — RE-SIGN AGE LIMITS AND CONTRACT MILESTONES — 2026-12-01
+- Re-sign route now returns negotiated counter terms when a requested duration exceeds age preferences or the player does not accept a club extension option. Limits: up to 5 years to age 23, 4 to 28, 3 to 31, 2 to 34, and 1 from age 35; extension requests are declined from 33+ and can be countered for ages 30–32.
+- Renewal payload accepts appearance, goal and clean-sheet thresholds; database update persists those plus the extension option, resets one-time milestone payment flags, and records the contract terms start date.
+- Squad responses now include the threshold and extension values so the player profile can display them.
+- API and UI integration, multi-player exchange completion, bonus settlement and live deployment remain under verification.
