@@ -422,8 +422,8 @@ def expected_goals(
     # Club reputation carries the season-long strength baseline; line-up OVR still matters,
     # but must not erase a meaningful gap between elite and lower-tier clubs.
     # The selected XI drives most match outcomes; reputation is a background factor.
-    home_strength = (home_reputation * 0.35 + home_overall * 0.65) / 100
-    away_strength = (away_reputation * 0.35 + away_overall * 0.65) / 100
+    home_strength = (home_reputation * 0.20 + home_overall * 0.80) / 100
+    away_strength = (away_reputation * 0.20 + away_overall * 0.80) / 100
     difference = clamp(home_strength - away_strength, -0.55, 0.55)
     home_xg = clamp(1.42 * math.exp(difference * 3.6) + home_advantage, 0.18, 3.6)
     away_xg = clamp(1.18 * math.exp(-difference * 3.6), 0.12, 3.1)
@@ -443,7 +443,7 @@ def simulate_score(
     )
     home_score = poisson(home_xg, rng)
     away_score = poisson(away_xg, rng)
-    combined_gap = (home_reputation - away_reputation) * 0.35 + (home_overall - away_overall) * 0.65
+    combined_gap = (home_reputation - away_reputation) * 0.20 + (home_overall - away_overall) * 0.80
     possession_base = 50 + combined_gap * 0.20
     possession_home = int(round(clamp(possession_base + rng.uniform(-6, 6), 35, 65)))
     shots_home = max(home_score, int(round(home_xg * 3.4 + rng.uniform(2, 5))))
