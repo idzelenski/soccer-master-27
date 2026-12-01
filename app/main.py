@@ -9236,7 +9236,7 @@ def apply_promotion_relegation(
                     conn,game_state_id,str(playoff_tournament["id"]),previous_season
                 )
                 if playoff_winner:
-                    top_candidate=str(top_rows[-(top_size-move_count+1)]["club_id"])
+                    top_candidate=str(top_rows[top_position-1]["club_id"])
                     lower_candidate=str(lower_rows[lower_position-1]["club_id"])
                     if str(playoff_winner["id"])==lower_candidate:
                         relegated.append(top_candidate)
