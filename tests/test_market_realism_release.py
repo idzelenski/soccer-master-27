@@ -187,3 +187,50 @@ def test_young_regular_good_performers_can_gain_ovr_even_with_low_condition():
         average_rating=6.7, form=0, morale=0, growth_progress=0,
     )
     assert delta >= 1
+
+
+def test_ai_free_agents_are_processed_outside_transfer_windows():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    helper = main.split("def process_ai_free_agent_signings(",1)[1].split(
+        "def process_career_transfer_market(",1
+    )[0]
+    market = main.split("def process_career_transfer_market(",1)[1].split(
+        "def announce_clinched_league_titles(",1
+    )[0]
+    assert "p.club_id IS NULL" in helper
+    assert "pending_arrival" in helper
+    assert "signing_bonus" in helper
+    assert "process_ai_free_agent_signings(conn,game_state_id,game_date,managed_club_id)" in market
+    assert market.index("process_ai_free_agent_signings(") < market.index("window = _transfer_window_name(game_date)")
+    assert "if not window:" in market
+
+
+def test_every_managed_club_exit_uses_the_same_roster_and_goalkeeper_guard():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    accept = main.split('@app.post("/api/market/incoming-offers/{offer_id}/accept")',1)[1].split(
+        '@app.patch("/api/market/incoming-offers/{offer_id}")',1
+    )[0]
+    counter = main.split('@app.patch("/api/market/incoming-offers/{offer_id}")',1)[1].split(
+        '@app.get("/api/news")',1
+    )[0]
+    terminate = main.split('@app.post("/api/players/{player_id}/terminate-contract")',1)[1].split(
+        '@app.put("/api/players/{player_id}/individual-training")',1
+    )[0]
+    assert "ensure_player_can_leave_club(" in accept
+    assert "ensure_player_can_leave_club(" in counter
+    assert "ensure_player_can_leave_club(" in terminate
+
+
+def test_awards_are_reachable_in_the_career_ui_and_loaded_from_the_api():
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    assert "['awards','Награды']" in js
+    assert "function renderAwards(items)" in js
+    assert "api('/api/season/awards')" in js
+    assert '@app.get("/api/season/awards")' in main
+
+
+def test_rpl_star_tiers_are_not_replaced_by_generic_catalog_value_bands():
+    importer = (ROOT / "scripts" / "import_catalog.py").read_text(encoding="utf-8")
+    assert "WHEN league_code='RUS-L1' THEN" in importer
+    assert "SM27 manually calibrated RPL 2026/27 club star tier" in importer
