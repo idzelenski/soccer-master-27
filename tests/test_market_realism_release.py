@@ -385,3 +385,64 @@ def test_standings_are_set_based_and_other_tournament_tab_is_separate():
     assert "allRows.filter(item => item.is_participant)" in js
     assert "allRows.filter(item => !item.is_participant)" in js
     assert "Плей-офф" in js and "Стыковые матчи" in js
+
+
+def test_domestic_cup_schedules_and_knockout_progression_are_complete():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    assert '"ENG-PL": (' in main
+    assert '"SM27-ENG-FA-CUP","FA Cup"' in main
+    assert '"SM27-ENG-EFL-CUP","EFL Cup"' in main
+    for code in ("ESP-LL","ITA-SA","DEU-BL","FRA-L1","PRT-PL","NLD-ED","RUS-L1","TUR-SL","BEL-PL"):
+        assert f'"{code}":' in main
+    assert "def create_domestic_cup_schedule(" in main
+    assert "def ensure_domestic_cups(" in main
+    assert "def advance_domestic_cup_bracket(" in main
+    assert 'elif tournament["tournament_type"] == "cup"' in main
+    assert "group_name='BYE'" in main
+    assert "winners.extend(str(row[\"club_id\"]) for row in byes)" in main
+    assert "renderCupBracket(detail.matches)" in js
+    assert "t.tournament_type === 'cup'" in js
+
+
+def test_no_relegation_without_a_second_division_in_the_active_save():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    endpoint=main.split('@app.get("/api/tournaments")',1)[1].split(
+        '@app.get("/api/tournaments/{tournament_id}")',1
+    )[0]
+    assert "JOIN club_tournaments lower_ct" in endpoint
+    assert "lower_ct.game_state_id=ct.game_state_id" in endpoint
+    assert "lower_ct.season=ct.season" in endpoint
+    assert "HAVING count(DISTINCT lower_ct.club_id)>=2" in endpoint
+
+
+def test_personal_transfer_bonus_terms_are_saved_and_applied():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    api=main.split('def start_market_negotiations(',1)[1].split(
+        '@app.post("/api/market/players/{source_id}/loan")',1
+    )[0]
+    market=main.split("def process_career_transfer_market(",1)[1].split(
+        "def process_world_transfer_market(",1
+    )[0]
+    migration=(ROOT/"sql"/"027_contract_negotiation_terms.sql").read_text(encoding="utf-8")
+    assert "appearance_bonus=%s" in api
+    assert "goal_bonus=%s" in api
+    assert "clean_sheet_bonus=%s" in api
+    assert "release_clause_offer=%s" in api
+    assert "appearance_bonus=%s" in market
+    assert "goal_bonus=%s" in market
+    assert "clean_sheet_bonus=%s" in market
+    assert "ADD COLUMN IF NOT EXISTS appearance_bonus" in migration
+    assert "ADD COLUMN IF NOT EXISTS release_clause_offer" in migration
+
+
+def test_fixture_rest_scheduler_is_not_repeated_on_every_matchday():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    advance=main.split('@app.post("/api/game/advance")',1)[1].split(
+        '@app.post("/api/game/advance-to-date")',1
+    )[0]
+    date_advance=main.split('@app.post("/api/game/advance-to-date")',1)[1].split(
+        '@app.get("/api/season/awards")',1
+    )[0]
+    assert "if cup_fixtures_created:" in advance
+    assert "if cup_fixtures_created:" in date_advance
