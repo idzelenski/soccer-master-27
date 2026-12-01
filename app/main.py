@@ -1492,6 +1492,7 @@ def ensure_domestic_cups(
             (game_state_id,season,league["tournament_id"]),
         ).fetchall()
         club_by_id={str(item["id"]):dict(item) for item in clubs}
+        championship_rows=[]
         if league_code=="ENG-PL":
             championship=conn.execute(
                 "SELECT id FROM tournaments WHERE code='SM27-ENG-CH'"
@@ -1505,14 +1506,28 @@ def ensure_domestic_cups(
                        ORDER BY c.reputation DESC,c.name""",
                     (game_state_id,season,championship["id"]),
                 ).fetchall()
-                club_by_id.update({str(item["id"]):dict(item) for item in championship_rows})
-        club_list=sorted(
-            club_by_id.values(),
-            key=lambda item:(-int(item.get("reputation") or 0),str(item.get("name") or "")),
-        )
-        if len(club_list)<2:
-            continue
         for cup_code,cup_name in definitions:
+            existing_cup=conn.execute(
+                "SELECT id FROM tournaments WHERE code=%s",(cup_code,)
+            ).fetchone()
+            has_existing_fixtures=False
+            if existing_cup:
+                existing_fixture_count=conn.execute(
+                    """SELECT count(*)::int AS n FROM fixtures
+                       WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+                    (game_state_id,existing_cup["id"],season),
+                ).fetchone()
+                has_existing_fixtures=int(existing_fixture_count["n"] or 0)>0
+            current_clubs=dict(club_by_id)
+            # Do not inject Championship teams into a cup whose draw is already active.
+            if league_code=="ENG-PL" and not has_existing_fixtures:
+                current_clubs.update({str(item["id"]):dict(item) for item in championship_rows})
+            club_list=sorted(
+                current_clubs.values(),
+                key=lambda item:(-int(item.get("reputation") or 0),str(item.get("name") or "")),
+            )
+            if len(club_list)<2:
+                continue
             cup=conn.execute(
                 """INSERT INTO tournaments
                    (code,name,country,continent,tournament_type,tier,format,active,logo_url)
