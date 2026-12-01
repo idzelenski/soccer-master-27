@@ -1487,7 +1487,7 @@ def reschedule_fixtures_with_rest(
         (game_state_id,game_state_id),
     ).fetchall()
     last_by_club = {str(row["club_id"]):row["last_date"] for row in completed}
-    params: list = [game_state_id,start_date]
+    params: list = [game_state_id]
     season_filter = ""
     if season:
         season_filter = " AND f.season=%s"
@@ -5113,8 +5113,10 @@ def update_player_conditions_for_matchday(
                       coalesce(pm.long_apps,0)::int AS long_apps,
                       coalesce(pm.medium_apps,0)::int AS medium_apps,
                       coalesce(pm.short_apps,0)::int AS short_apps,
-                      coalesce(pm.form_delta,0)::int AS form_delta,
-                      coalesce(pm.morale_delta,0)::int AS morale_delta
+                      coalesce(pm.form_delta,0)::int
+                        -(cg.games-coalesce(pm.appearances,0)) AS form_delta,
+                      coalesce(pm.morale_delta,0)::int
+                        -2*(cg.games-coalesce(pm.appearances,0)) AS morale_delta
                FROM players p
                JOIN club_games cg ON cg.club_id=p.club_id
                LEFT JOIN player_matches pm ON pm.player_id=p.id AND pm.club_id=p.club_id
