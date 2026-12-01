@@ -423,3 +423,13 @@
 ## 108. SM27 — CONTRACT ACTION BUTTONS AND UPDATED STAT TESTS — 2026-12-01
 - Connected the player-profile contract panel to the three contract APIs. Renewal saves the requested wage/bonuses/duration, transfer listing can set or clear the asking price, and termination asks for confirmation with the exact full remaining-salary payment.
 - Updated regression assertions for goalkeeper-only saves/clean sheets, outfield-only specialist stats and the in-game monthly transfer-date counter.
+
+
+## 67. CONTRACT, TRANSFER AND RPL STAR FIXES — 2026-12-01
+- Added release clause and goalkeeper clean-sheet bonus fields to the renewal UI/schema; goalkeeper bonuses are separated from field-player goal bonuses. Renewal UI handles player refusal and counter-terms; renewal availability is subject to the half-year contract cutoff enforced by API.
+- Transfer listing is now unpriced and refreshes the roster immediately. Incoming offer amendments implement club acceptance/rejection/counter-offer responses; accepted amended offers proceed without a second confirmation if the player agrees.
+- Free agents are eligible to sign outside windows. Expiring players are processed across save clubs, not only the manager's club. AI club budget/tier restrictions and offer cadence have been tightened.
+- Contract termination checks roster minimum (16 players and at least one goalkeeper) and payout affordability; reports an explicit required amount when funds are insufficient. Confirmed and corrected SQL syntax in the affordability update.
+- Catalog stars for Russian league clubs: Krasnodar/Zenit 4.0; Spartak, Dynamo Moscow, CSKA, Baltika, Lokomotiv 3.5; Rostov, Rubin, Krylia Sovetov 3.0; others 2.5.
+- Further work still pending: complete European competitions/playoffs, individual training UI, annual awards, season rollover, realistic positional/team strength and form/fatigue match simulation, Liverpool logo and EPL logo repairs, calendar round/season-length bug audit, 2026/27 transfer/news timing, and robust test/deployment verification.
+- No secrets or credentials are recorded.
