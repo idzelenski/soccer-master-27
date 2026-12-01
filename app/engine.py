@@ -338,6 +338,23 @@ def calculate_season_development(
         age_factor + playing_factor + performance_factor + potential_factor
         + form_factor + morale_factor + stored_progress, minimum_delta, 8
     )
+    # A young regular starter who performs well must be able to gain base OVR;
+    # POT remains a forecast, not a hard ceiling.
+    if (
+        average_rating is not None
+        and minutes_ratio >= 0.45
+        and years <= 28
+        and float(average_rating) >= 6.7
+        and potential_gap > 0
+    ):
+        accumulated = max(accumulated, 1.05 + min(0.75, potential_gap * 0.025))
+    elif (
+        average_rating is not None
+        and minutes_ratio >= 0.70
+        and years <= 30
+        and float(average_rating) >= 7.25
+    ):
+        accumulated = max(accumulated, 1.05)
     delta = math.trunc(accumulated)
     remainder = round(accumulated - delta, 3)
     bounded_delta = int(clamp(current + delta, 40, 100)) - current
