@@ -3637,7 +3637,7 @@ def market_player_details(
     )
     seller_reputation=int(result.get("career_seller_reputation") or result.get("baseline_seller_reputation") or 50)
     buyer_reputation=int(result.get("buyer_reputation") or 50)
-    minimum_ratio=0.72+max(0,seller_reputation-buyer_reputation)/400
+    minimum_ratio=max(0.78,0.72+max(0,seller_reputation-buyer_reputation)/400)
     if clubs_are_historic_rivals(result.get("club_name"),save.get("club_name")):
         minimum_ratio=max(minimum_ratio,1.35)
     result["minimum_acceptable_offer"]=int(math.ceil(max(0,int(result.get("market_value") or 0))*minimum_ratio))
@@ -4027,7 +4027,7 @@ def start_market_negotiations(
     else:
         historic_rivalry = clubs_are_historic_rivals(player["seller_name"], player["buyer_name"])
         minimum_ratio = max(
-            0.72 + max(0, int(player["seller_reputation"] or 50) - int(player["buyer_reputation"] or 50)) / 400,
+            max(0.78, 0.72 + max(0, int(player["seller_reputation"] or 50) - int(player["buyer_reputation"] or 50)) / 400),
             1.35 if historic_rivalry else 0.0,
         )
         minimum_acceptable = market_value * minimum_ratio

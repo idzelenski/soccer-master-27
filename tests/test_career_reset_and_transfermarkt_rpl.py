@@ -89,7 +89,9 @@ def test_career_reset_and_simulation_share_the_manager_lock():
         '@app.get("/api/season/awards")', 1
     )[0]
 
-    for route in (create_save, reset_save, advance, advance_to_date):
+    for route in (create_save, reset_save):
         assert 'lock_manager_for_career(conn, str(manager["id"]))' in route
-    assert advance.index("lock_manager_for_career") < advance.index("require_save")
-    assert advance_to_date.index("lock_manager_for_career") < advance_to_date.index("require_save")
+    for route in (advance, advance_to_date):
+        assert 'lock_manager_for_simulation(conn, str(manager["id"]))' in route
+    assert advance.index("lock_manager_for_simulation") < advance.index("require_save")
+    assert advance_to_date.index("lock_manager_for_simulation") < advance_to_date.index("require_save")

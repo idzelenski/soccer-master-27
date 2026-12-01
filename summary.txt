@@ -629,3 +629,5 @@
 - Termination shortfall is no longer permanently displayed or used to disable the action. Clicking termination displays the purpose, required amount, current budget and shortfall.
 - Scouting filter fields now share consistent 42px heights and use five desktop columns plus responsive 3/2/1-column layouts. Static asset cache keys are updated.
 - Added regression coverage for simulation lock, duplicate exclusion, exchanges/acceptance amounts, counteroffers, contract milestones, loan fee rules, rival premium and termination message. CI/Render verification follows.
+
+- CI follow-up: updated the existing reset/simulation lock regression test to distinguish locked save-create/reset operations from the nonblocking simulation endpoints. The guaranteed-acceptance UI now uses the server's 78% minimum acceptance floor, avoiding an underquoted amount.
