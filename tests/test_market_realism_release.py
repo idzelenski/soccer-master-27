@@ -444,8 +444,10 @@ def test_fixture_rest_scheduler_is_not_repeated_on_every_matchday():
     date_advance=main.split('@app.post("/api/game/advance-to-date")',1)[1].split(
         '@app.get("/api/season/awards")',1
     )[0]
-    assert "if cup_fixtures_created:" in advance
-    assert "if cup_fixtures_created:" in date_advance
+    assert "ensure_domestic_cups(" in advance
+    assert "reschedule_fixtures_with_rest(" in advance
+    assert "ensure_domestic_cups(" in date_advance
+    assert "reschedule_fixtures_with_rest(" in date_advance
 
 
 def test_exchange_finalization_updates_all_four_tactical_set_piece_roles():
