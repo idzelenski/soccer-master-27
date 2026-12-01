@@ -552,5 +552,5 @@
 
 ## 118. SM27 — UPDATE UI AND REGRESSION ASSERTIONS FOR DOMESTIC_CUP — 2026-12-01
 - The first CI run for fbdef01 passed Python compileall and 239 tests, but two pre-existing tests still asserted the obsolete tournament_type='cup' label. The failures were stale test expectations, not runtime or syntax failures.
-- Updated both regression expectations to domestic_cup and aligned the tournament-details UI to render the cup bracket for domestic_cup. Bumped the app.js cache key in index.html to v4 so browsers load the corrected renderer.
+- Updated both regression expectations to domestic_cup and aligned the tournament-details UI to render the cup bracket for domestic_cup. Preserved the shared v3 asset version expected by CSS/JS checks while adding a dedicated `fix=domestic-cup-20261201` JS query marker to invalidate only the corrected renderer cache.
 - The follow-up CI run is required before Render deployment; no manual deploy has been triggered.
