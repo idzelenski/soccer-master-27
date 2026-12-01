@@ -1313,6 +1313,11 @@ UEFA_COMPETITIONS = (
 )
 
 
+def uefa_league_phase_start_date(season: str, season_start: date) -> date:
+    """Keep European matchdays inside the stated career season."""
+    return max(season_start,date(int(str(season)[:4]),9,15))
+
+
 def create_uefa_league_phase_schedule(
     conn: Connection, game_state_id: str, tournament_id: str, season: str,
     start_date: date, matches_per_team: int,
@@ -1379,7 +1384,7 @@ def create_uefa_league_phase_schedule(
     # An Euler orientation gives every club exactly half of its games at home.
     rows=[]
     year=int(str(season)[:4])
-    first_date=max(start_date,date(year,9,15))
+    first_date=uefa_league_phase_start_date(season,start_date)
     for round_index in range(matches_per_team):
         match_date=first_date+timedelta(days=18*round_index)
         game_index=0
@@ -1624,7 +1629,11 @@ def ensure_world_career_competitions(
                 conn,game_state_id,str(tournament["id"]),season,start_date,matches_per_team
             )
     return {
-        "domestic_competitions":sum(1 for code in CORE_EUROPEAN_LEAGUES if code!=selected_league_code and len(leagues_by_code.get(code,[]))>=16),
+        "domestic_competitions":sum(
+            1 for code in CORE_EUROPEAN_LEAGUES
+            if code!=selected_league_code
+            and len(leagues_by_code.get(code,[]))==EXPECTED_CLUBS_BY_LEAGUE[code]
+        ),
         "uefa_competitions":3,
         "uefa_clubs":108,
     }
