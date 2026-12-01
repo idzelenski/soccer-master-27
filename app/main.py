@@ -2689,6 +2689,16 @@ def market_transfer_history(
     }
 
 
+def player_accepts_destination(overall: int, morale: int, seller_reputation: int, buyer_reputation: int) -> bool:
+    reputation_gap = max(-60, min(60, int(buyer_reputation) - int(seller_reputation)))
+    chance = 0.64 + reputation_gap * 0.008 + (max(0, min(100, morale)) - 70) * 0.0025
+    if overall >= 85 and reputation_gap <= -20:
+        chance -= 0.24
+    if overall >= 90 and reputation_gap <= -35:
+        chance -= 0.20
+    return random.random() < max(0.03, min(0.96, chance))
+
+
 @app.post("/api/market/incoming-offers/{offer_id}")
 def respond_to_incoming_offer(
     offer_id: str,
@@ -2701,11 +2711,13 @@ def respond_to_incoming_offer(
     if decision not in {"accept", "reject"}:
         raise HTTPException(status_code=422, detail="Решение должно быть accept или reject")
     offer = conn.execute(
-        """SELECT o.*,p.name AS player_name,p.external_id,p.club_id,p.market_value,
-                  buyer.name AS buyer_name,buyer.budget AS buyer_budget
+        """SELECT o.*,p.name AS player_name,p.external_id,p.club_id,p.market_value,p.overall,p.morale,
+                  buyer.name AS buyer_name,buyer.budget AS buyer_budget,buyer.reputation AS buyer_reputation,
+                  seller.reputation AS seller_reputation
            FROM transfer_offers o
            JOIN players p ON p.id=o.player_id
            JOIN clubs buyer ON buyer.id=o.buying_club_id
+           JOIN clubs seller ON seller.id=o.selling_club_id
            WHERE o.id=%s AND o.game_state_id=%s AND o.selling_club_id=%s
            FOR UPDATE OF o""",
         (offer_id, save["id"], save["managed_club_id"]),
@@ -2749,6 +2761,21 @@ def respond_to_incoming_offer(
     fee = int(offer["offer_amount"] or 0)
     if int(offer["buyer_budget"] or 0) < fee:
         raise HTTPException(status_code=409, detail="Покупатель больше не располагает нужным бюджетом")
+    if not player_accepts_destination(
+        int(offer.get("overall") or 60), int(offer.get("morale") or 70),
+        int(offer.get("seller_reputation") or 50), int(offer.get("buyer_reputation") or 50),
+    ):
+        terms = dict(offer.get("terms") or {})
+        terms["player_decision"] = "rejected"
+        terms["player_decision_on"] = game_date.isoformat()
+        conn.execute(
+            "UPDATE transfer_offers SET status='rejected',terms=coalesce(terms,'{}'::jsonb)||%s WHERE id=%s AND game_state_id=%s",
+            (Jsonb(terms), offer_id, save["id"]),
+        )
+        return {
+            "ok": True, "status": "player_rejected",
+            "message": "Клубы договорились, но игрок не хочет переходить в " + offer["buyer_name"] + ". Сделка отменена.",
+        }
     arrival_on = game_date + timedelta(days=random.randint(2, 3))
     conn.execute(
         """INSERT INTO sm27_transfer_deals
@@ -2757,7 +2784,7 @@ def respond_to_incoming_offer(
             arrival_on,visible_on,last_message,is_ai)
            VALUES (%s,%s,%s,%s,%s,'permanent','pending_arrival',%s,0,%s,%s,%s,%s,%s,true)""",
         (save["id"], offer["player_id"], offer["external_id"], save["managed_club_id"],
-         offer["buying_club_id"], fee, game_date, game_date, arrival_on, arrival_on + timedelta(days=1),
+         offer["buying_club_id"], fee, game_date, game_date, arrival_on, arrival_on,
          offer["player_name"] + " согласовал переход в " + offer["buyer_name"]),
     )
     conn.execute(
