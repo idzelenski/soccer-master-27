@@ -241,7 +241,7 @@ function marketValueSourceLabel(player) {
   if (player.market_value_source === 'SM27 estimate') return 'Оценка Soccer Master';
   return 'Источник не указан';
 }
-const LIVERPOOL_BIRD_LOGO = '/static/liverpool-liverbird.svg';
+const LIVERPOOL_BIRD_LOGO = 'https://media.api-sports.io/football/teams/40.png';
 function crestLogoOverride(name, logo) {
   const identity = normalizeSearchText(name);
   if (identity.includes('liverpool')) return LIVERPOOL_BIRD_LOGO;
@@ -415,7 +415,7 @@ const CAREER_NAV_GROUPS = [
   {id:'central',label:'Центр',icon:'⌂',tabs:[['home','Обзор'],['fixtures','Календарь'],['table','Турнирная таблица']]},
   {id:'squad',label:'Состав',icon:'♟',tabs:[['squad','Команда'],['tactics','Тактика']]},
   {id:'transfers',label:'Трансферы',icon:'⇄',tabs:[['transfers','Скаутинг'],['market-transfers','Трансферы']]},
-  {id:'office',label:'Офис',icon:'▤',tabs:[['office','Клуб'],['watchlist','Список отслеживания']]}
+  {id:'office',label:'Офис',icon:'▤',tabs:[['office','Клуб'],['watchlist','Список отслеживания'],['awards','Награды']]}
 ];
 function navItems() { return CAREER_NAV_GROUPS; }
 function careerGroupForTab(tab) {
@@ -615,8 +615,10 @@ function showPlayerDetails(playerId) {
     const hasVerifiedValue = Number(player.market_value || 0) > 0;
   const terminationCost = Number(player.termination_cost || 0);
   const clubBudget = Number(player.club_budget || 0);
-  const squadTooSmall = Number(player.club_squad_size || 0) <= 16;
-  const lastGoalkeeper = keeper && Number(player.club_goalkeeper_count || 0) <= 1;
+  const squadAfterAgreedDepartures = Number(player.club_squad_size || 0) - Number(player.club_pending_departures || 0);
+  const goalkeepersAfterAgreedDepartures = Number(player.club_goalkeeper_count || 0) - Number(player.club_pending_goalkeeper_departures || 0);
+  const squadTooSmall = squadAfterAgreedDepartures <= 16;
+  const lastGoalkeeper = keeper && goalkeepersAfterAgreedDepartures <= 1;
   const insufficientTerminationFunds = terminationCost > clubBudget;
   const terminationBlocked = Boolean(player.loan_parent_club_id) || squadTooSmall || lastGoalkeeper || insufficientTerminationFunds;
   const terminationWarning = player.loan_parent_club_id
@@ -2525,9 +2527,44 @@ function renderOffice(data) {
     </div>`;
 }
 
+function renderAwards(items) {
+  const labels = {
+    player_of_the_season:'Игрок сезона',
+    golden_boot:'Золотая бутса',
+    playmaker_of_the_season:'Лучший ассистент',
+    goalkeeper_of_the_season:'Лучший вратарь'
+  };
+  const rows = Array.isArray(items) ? items : [];
+  if (!rows.length) {
+    return pageHead('СЕЗОННЫЕ ИТОГИ','Награды','Индивидуальные достижения футболистов по итогам завершённых сезонов.') +
+      '<section class="panel"><div class="empty-state"><strong>Наград пока нет</strong>Победители появятся после завершения первого сезона карьеры.</div></section>';
+  }
+  const seasons = [...new Set(rows.map(row => String(row.season || '—')))];
+  return pageHead('СЕЗОННЫЕ ИТОГИ','Награды','Индивидуальные достижения футболистов по итогам завершённых сезонов.') +
+    seasons.map(season => {
+      const seasonRows = rows.filter(row => String(row.season || '—') === season);
+      return '<section class="panel awards-season"><div class="panel-head"><h3>' + esc(season) + '</h3><span>' + seasonRows.length + ' НАГРАДЫ</span></div>' +
+        '<div class="awards-grid">' + seasonRows.map(row => {
+          const details = row.details || {};
+          const rating = Number(details.average_rating || 0);
+          const stats = [
+            details.goals ? Number(details.goals) + ' гол.' : '',
+            details.assists ? Number(details.assists) + ' ассист.' : '',
+            details.clean_sheets ? Number(details.clean_sheets) + ' сух. матчей' : '',
+            details.saves ? Number(details.saves) + ' сейвов' : ''
+          ].filter(Boolean).join(' · ');
+          return '<article class="award-card"><div class="award-icon">★</div><div class="award-content"><small>' +
+            esc(labels[row.award_code] || row.award_code || 'Награда') + '</small><b>' + esc(row.name || '—') +
+            '</b><span>' + esc(row.club_name || 'Без клуба') + ' · ' + esc(row.position || '—') + ' · OVR ' +
+            Number(row.overall || 0) + '</span><em>' + (rating ? 'Средняя оценка ' + rating.toFixed(2) : '') +
+            (stats ? (rating ? ' · ' : '') + esc(stats) : '') + '</em></div></article>';
+        }).join('') + '</div></section>';
+    }).join('');
+}
+
 async function renderCurrent() {
   const tab = state.tab;
-  const titles = {home:'Обзор',squad:'Команда',tactics:'Тактика',fixtures:'Календарь',table:'Турнирная таблица',transfers:'Скаутинг','market-transfers':'Трансферы',watchlist:'Список отслеживания',office:'Клуб'};
+  const titles = {home:'Обзор',squad:'Команда',tactics:'Тактика',fixtures:'Календарь',table:'Турнирная таблица',transfers:'Скаутинг','market-transfers':'Трансферы',watchlist:'Список отслеживания',office:'Клуб',awards:'Награды'};
   const title = titles[tab] || 'Soccer Master 27';
   const cacheKey = tab === 'table' ? 'tournaments' : tab;
   const cached = Object.prototype.hasOwnProperty.call(state.tabCache, cacheKey);
@@ -2672,6 +2709,9 @@ async function renderCurrent() {
       const payload=await api('/api/market/watchlist');
       shell(renderWatchlist(payload),'Список отслеживания');
       bindMarketPlayerRows();
+    } else if (tab === 'awards') {
+      const payload = await loadTabData('awards', () => api('/api/season/awards'));
+      shell(renderAwards(payload.items || []), 'Награды');
     } else if (tab === 'office') {
       const data = await loadTabData('home', () => api('/api/dashboard'));
       state.save = data.save;
