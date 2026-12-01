@@ -1863,6 +1863,35 @@ def uefa_league_phase_start_date(season: str, season_start: date) -> date:
     return max(season_start,date(int(str(season)[:4]),9,15))
 
 
+def has_scheduled_fixture_rest_violations(
+    conn: Connection, game_state_id: str, season: str,
+) -> bool:
+    """Cheaply detect a future fixture scheduled less than three days after a club fixture."""
+    row=conn.execute(
+        """WITH club_events AS (
+               SELECT home_club_id AS club_id,match_date,status
+               FROM fixtures WHERE game_state_id=%s AND season=%s
+               UNION ALL
+               SELECT away_club_id AS club_id,match_date,status
+               FROM fixtures WHERE game_state_id=%s AND season=%s
+           ),
+           sequenced AS (
+               SELECT club_id,status,match_date::date AS match_day,
+                      lag(match_date::date) OVER (
+                        PARTITION BY club_id ORDER BY match_date
+                      ) AS previous_day
+               FROM club_events
+           )
+           SELECT EXISTS(
+               SELECT 1 FROM sequenced
+               WHERE status='scheduled' AND previous_day IS NOT NULL
+                 AND match_day-previous_day<3
+           ) AS has_violations""",
+        (game_state_id,season,game_state_id,season),
+    ).fetchone()
+    return bool(row and row["has_violations"])
+
+
 def reschedule_fixtures_with_rest(
     conn: Connection, game_state_id: str, start_date: date, season: str | None = None,
 ) -> int:
@@ -8828,8 +8857,12 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
     cup_fixtures_created=ensure_domestic_cups(
         conn,str(save["id"]),str(save.get("season") or ""),current_date
     )
-    if cup_fixtures_created:
-        reschedule_fixtures_with_rest(conn,str(save["id"]),current_date,str(save.get("season") or ""))
+    if cup_fixtures_created or has_scheduled_fixture_rest_violations(
+        conn,str(save["id"]),str(save.get("season") or "")
+    ):
+        reschedule_fixtures_with_rest(
+            conn,str(save["id"]),current_date,str(save.get("season") or "")
+        )
     next_round = conn.execute(
         """SELECT coalesce(
                  (SELECT min(f.match_date::date) FROM fixtures f
