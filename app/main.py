@@ -5908,6 +5908,99 @@ def _claim_transfer_market_day(
     return claimed is not None
 
 
+def process_ai_free_agent_signings(
+    conn: Connection, game_state_id: str, game_date: date, managed_club_id: str
+) -> int:
+    """AI clubs may recruit free agents outside transfer windows, within squad and wage limits."""
+    free_agents = conn.execute(
+        """SELECT p.id,p.external_id,p.name,p.position,p.overall,p.age,p.weekly_wage,p.market_value
+           FROM players p
+           WHERE p.game_state_id=%s AND p.club_id IS NULL
+             AND (p.contract_end IS NULL OR p.contract_end<=%s)
+             AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
+             AND NOT EXISTS (
+                 SELECT 1 FROM sm27_transfer_deals d
+                 WHERE d.game_state_id=p.game_state_id AND d.player_source_id=p.external_id
+                   AND d.stage IN ('club','player','pending_arrival')
+             )
+           ORDER BY p.overall DESC,p.market_value DESC LIMIT 30""",
+        (game_state_id,game_date),
+    ).fetchall()
+    if not free_agents:
+        return 0
+    buyers = conn.execute(
+        """SELECT c.id,c.name,c.reputation,c.budget,
+                  count(p.id)::int AS squad_size
+           FROM clubs c LEFT JOIN players p
+             ON p.game_state_id=c.game_state_id AND p.club_id=c.id
+             AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
+           WHERE c.game_state_id=%s AND c.id<>%s
+           GROUP BY c.id
+           HAVING count(p.id)<30 AND c.budget>0
+           ORDER BY count(p.id),c.reputation DESC""",
+        (game_state_id,managed_club_id),
+    ).fetchall()
+    if not buyers:
+        return 0
+    free_agents=list(free_agents)
+    random.shuffle(free_agents)
+    signed=0
+    for player in free_agents:
+        candidates=[]
+        for buyer in buyers:
+            depth=conn.execute(
+                """SELECT count(*)::int AS n FROM players
+                   WHERE game_state_id=%s AND club_id=%s AND position=%s
+                     AND coalesce(original_data->>'roster_excluded','false')<>'true'""",
+                (game_state_id,buyer["id"],player["position"]),
+            ).fetchone()
+            if int(buyer["squad_size"] or 0)>=26 and int(depth["n"] or 0)>=3:
+                continue
+            if int(buyer["reputation"] or 40)<int(player["overall"] or 40)-18:
+                continue
+            wage=estimated_weekly_wage(
+                int(player["overall"] or 50),int(player["age"] or 24),
+                int(buyer["reputation"] or 40),str(player["name"] or ""),
+            )
+            previous_wage=int(player.get("weekly_wage") or 0)
+            if previous_wage>0:
+                wage=min(wage,max(previous_wage,int(wage*1.15)))
+            signing_bonus=min(1_500_000,wage*4)
+            if int(buyer["budget"] or 0)<signing_bonus:
+                continue
+            positional_need=max(0,3-int(depth["n"] or 0))
+            strength_gap=int(buyer["reputation"] or 40)-int(player["overall"] or 40)
+            chance=0.12+min(0.18,positional_need*0.06)+max(0,min(0.12,strength_gap*0.004))
+            candidates.append((chance,buyer,wage,signing_bonus))
+        random.shuffle(candidates)
+        for chance,buyer,wage,signing_bonus in candidates:
+            if random.random()>chance:
+                continue
+            arrival=game_date+timedelta(days=random.randint(2,3))
+            conn.execute(
+                """INSERT INTO sm27_transfer_deals
+                   (game_state_id,player_id,player_source_id,selling_club_id,buying_club_id,
+                    deal_type,stage,transfer_fee,weekly_wage_offer,signing_bonus,
+                    proposed_on,accepted_on,arrival_on,visible_on,contract_years,last_message,is_ai)
+                   VALUES (%s,%s,%s,NULL,%s,'permanent','pending_arrival',0,%s,%s,
+                           %s,%s,%s,%s,3,%s,true)""",
+                (game_state_id,player["id"],player["external_id"],buyer["id"],wage,signing_bonus,
+                 game_date,game_date,arrival,arrival,
+                 player["name"]+" согласовал переход в "+buyer["name"]),
+            )
+            conn.execute(
+                "UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+                (signing_bonus,buyer["id"],game_state_id),
+            )
+            buyer["budget"]=int(buyer["budget"] or 0)-signing_bonus
+            buyer["squad_size"]=int(buyer["squad_size"] or 0)+1
+            signed+=1
+            break
+        if signed>=2:
+            break
+    return signed
+
+
 def process_career_transfer_market(
     conn: Connection, game_state_id: str, game_date: date, managed_club_id: str
 ) -> None:
@@ -6075,6 +6168,7 @@ def process_career_transfer_market(
         )
 
     process_world_transfer_market(conn, game_state_id, game_date)
+    process_ai_free_agent_signings(conn,game_state_id,game_date,managed_club_id)
 
     window = _transfer_window_name(game_date)
     if not window:
