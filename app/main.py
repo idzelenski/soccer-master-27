@@ -1583,6 +1583,25 @@ def advance_domestic_cup_bracket(
     return {"created":True,"round":int(last["matchday"])+1,"fixtures_created":len(rows)}
 
 
+DOMESTIC_CUP_RULES = {
+    "ENG-PL": (
+        ("SM27-ENG-FA","FA Cup",1,("ENG-PL","ENG-CH")),
+        ("SM27-ENG-EFL","EFL Cup",2,("ENG-PL","ENG-CH")),
+    ),
+    "ESP-LL": (("SM27-ESP-CUP","Copa del Rey",1,("ESP-LL",)),),
+    "ITA-SA": (("SM27-ITA-CUP","Coppa Italia",1,("ITA-SA",)),),
+    "DEU-BL": (("SM27-DEU-POKAL","DFB-Pokal",1,("DEU-BL",)),),
+    "FRA-L1": (("SM27-FRA-CUP","Coupe de France",1,("FRA-L1",)),),
+    "PRT-PL": (("SM27-PRT-CUP","Taça de Portugal",1,("PRT-PL",)),),
+    "NLD-ED": (("SM27-NLD-CUP","KNVB Beker",1,("NLD-ED",)),),
+    "BEL-PL": (("SM27-BEL-CUP","Belgian Cup",1,("BEL-PL",)),),
+    "TUR-SL": (("SM27-TUR-CUP","Turkish Cup",1,("TUR-SL",)),),
+    "RUS-L1": (("SM27-RUS-CUP","Russian Cup",1,("RUS-L1",)),),
+    "UKR-L1": (("SM27-UKR-CUP","Ukrainian Cup",1,("UKR-L1",)),),
+    "GRC-L1": (("SM27-GRC-CUP","Greek Cup",1,("GRC-L1",)),),
+}
+
+
 CORE_EUROPEAN_LEAGUES = (
     "ENG-PL", "ESP-LL", "ITA-SA", "DEU-BL", "FRA-L1",
     "PRT-PL", "TUR-SL", "NLD-ED", "BEL-PL", "RUS-L1",
@@ -1816,6 +1835,231 @@ def reschedule_fixtures_with_rest(
                 updates,
             )
     return len(updates)
+
+
+def create_domestic_cup_schedule(
+    conn: Connection, game_state_id: str, tournament_id: str, season: str,
+    start_date: date, teams: list[dict],
+) -> int:
+    """Create a seeded single-leg knockout draw, with byes for the top seeds."""
+    team_rows = list({str(team["id"]):dict(team) for team in teams}.values())
+    if len(team_rows)<2:
+        return 0
+    existing=conn.execute(
+        """SELECT count(*)::int AS n FROM fixtures
+           WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+        (game_state_id,tournament_id,season),
+    ).fetchone()
+    if int(existing["n"] or 0):
+        return 0
+    seed=int(hashlib.sha256(
+        f"{game_state_id}:{tournament_id}:{season}:cup-draw".encode("utf-8")
+    ).hexdigest()[:8],16)
+    rng=random.Random(seed)
+    bracket_size=1
+    while bracket_size<len(team_rows):
+        bracket_size*=2
+    bye_count=bracket_size-len(team_rows)
+    team_rows.sort(key=lambda item:(int(item.get("reputation") or 0),str(item.get("name") or "")),reverse=True)
+    byes=team_rows[:bye_count]
+    entrants=team_rows[bye_count:]
+    rng.shuffle(entrants)
+    if bye_count:
+        conn.execute(
+            """UPDATE club_tournaments SET group_name='BYE'
+               WHERE game_state_id=%s AND tournament_id=%s AND season=%s AND club_id=ANY(%s)""",
+            (game_state_id,tournament_id,season,[item["id"] for item in byes]),
+        )
+    first_date=max(start_date+timedelta(days=45),date(int(str(season)[:4]),8,15))
+    stage=f"Round of {bracket_size}"
+    rows=[]
+    for index in range(0,len(entrants)-1,2):
+        home=entrants[index]
+        away=entrants[index+1]
+        kickoff=_round_kickoff(first_date,index//2)
+        tie_key=f"{tournament_id}:{season}:1:{index//2+1}"
+        rows.append((
+            game_state_id,tournament_id,season,kickoff,1,stage,1,
+            home["id"],away["id"],tie_key,
+        ))
+    with conn.cursor() as cursor:
+        cursor.executemany(
+            """INSERT INTO fixtures
+               (game_state_id,tournament_id,season,match_date,matchday,stage,leg,
+                home_club_id,away_club_id,tie_key,status)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'scheduled')
+               ON CONFLICT (game_state_id,tournament_id,season,match_date,home_club_id,away_club_id)
+               DO NOTHING""",
+            rows,
+        )
+    return len(rows)
+
+
+def advance_domestic_cup_bracket_stage(
+    conn: Connection, game_state_id: str, tournament_id: str, season: str,
+) -> dict:
+    """Advance a completed domestic cup round, including first-round byes and penalty shoot-outs."""
+    latest=conn.execute(
+        """SELECT max(matchday)::int AS matchday,max(match_date)::date AS last_date
+           FROM fixtures
+           WHERE game_state_id=%s AND tournament_id=%s AND season=%s
+             AND status='completed'""",
+        (game_state_id,tournament_id,season),
+    ).fetchone()
+    if not latest or latest["matchday"] is None:
+        return {"created":False,"winner":None}
+    current_fixtures=conn.execute(
+        """SELECT id,home_club_id,away_club_id,home_score,away_score,
+                  home_penalties,away_penalties,match_date
+           FROM fixtures
+           WHERE game_state_id=%s AND tournament_id=%s AND season=%s
+             AND matchday=%s AND status='completed'
+           ORDER BY match_date,id""",
+        (game_state_id,tournament_id,season,latest["matchday"]),
+    ).fetchall()
+    winners=[]
+    for raw in current_fixtures:
+        fixture=dict(raw)
+        home=str(fixture["home_club_id"])
+        away=str(fixture["away_club_id"])
+        home_score=int(fixture["home_score"] or 0)
+        away_score=int(fixture["away_score"] or 0)
+        if home_score==away_score:
+            hp=fixture.get("home_penalties")
+            ap=fixture.get("away_penalties")
+            if hp is None or ap is None or hp==ap:
+                digest=hashlib.sha256(
+                    f"{game_state_id}:{tournament_id}:{season}:{fixture['id']}:cup-shootout".encode("utf-8")
+                ).hexdigest()
+                roll=int(digest[:8],16)
+                hp=5+(roll%3)
+                ap=4+((roll//7)%3)
+                if hp==ap: hp+=1
+                conn.execute(
+                    "UPDATE fixtures SET home_penalties=%s,away_penalties=%s WHERE id=%s",
+                    (hp,ap,fixture["id"]),
+                )
+            winners.append(home if int(hp)>int(ap) else away)
+        else:
+            winners.append(home if home_score>away_score else away)
+
+    bye_rows=conn.execute(
+        """SELECT club_id FROM club_tournaments
+           WHERE game_state_id=%s AND tournament_id=%s AND season=%s
+             AND group_name='BYE'
+           ORDER BY club_id""",
+        (game_state_id,tournament_id,season),
+    ).fetchall()
+    winners.extend(str(row["club_id"]) for row in bye_rows)
+    winners=list(dict.fromkeys(winners))
+    if not winners:
+        return {"created":False,"winner":None}
+    if len(winners)==1:
+        winner=conn.execute(
+            "SELECT id,name FROM clubs WHERE id=%s AND game_state_id=%s",
+            (winners[0],game_state_id),
+        ).fetchone()
+        return {"created":False,"winner":dict(winner) if winner else None}
+
+    rounds={32:"Round of 16",16:"Round of 8",8:"Quarter-finals",4:"Semi-finals",2:"Final"}
+    stage=rounds.get(len(winners))
+    if not stage:
+        # Some small competitions have an odd number after late withdrawals.
+        bracket_size=1
+        while bracket_size<len(winners): bracket_size*=2
+        winners=winners[:]
+        stage=f"Round of {bracket_size}"
+    seed=int(hashlib.sha256(
+        f"{game_state_id}:{tournament_id}:{season}:{latest['matchday']}:next-cup-round".encode("utf-8")
+    ).hexdigest()[:8],16)
+    random.Random(seed).shuffle(winners)
+    matchday=int(latest["matchday"])+1
+    first_date=latest["last_date"]+timedelta(days=14)
+    rows=[]
+    for index in range(0,len(winners)-1,2):
+        kickoff=_round_kickoff(first_date,index//2)
+        rows.append((
+            game_state_id,tournament_id,season,kickoff,matchday,stage,1,
+            winners[index],winners[index+1],f"{tournament_id}:{season}:{matchday}:{index//2+1}",
+        ))
+    with conn.cursor() as cursor:
+        cursor.executemany(
+            """INSERT INTO fixtures
+               (game_state_id,tournament_id,season,match_date,matchday,stage,leg,
+                home_club_id,away_club_id,tie_key,status)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'scheduled')
+               ON CONFLICT (game_state_id,tournament_id,season,match_date,home_club_id,away_club_id)
+               DO NOTHING""",
+            rows,
+        )
+    conn.execute(
+        """UPDATE club_tournaments SET group_name=NULL
+           WHERE game_state_id=%s AND tournament_id=%s AND season=%s AND group_name='BYE'""",
+        (game_state_id,tournament_id,season),
+    )
+    return {"created":bool(rows),"winner":None}
+
+
+def ensure_world_domestic_cups(
+    conn: Connection, game_state_id: str, season: str, start_date: date,
+    create_schedules: bool = True,
+) -> int:
+    """Create each supported national cup, plus England's FA Cup and EFL Cup."""
+    created=0
+    for league_code,cup_rules in DOMESTIC_CUP_RULES.items():
+        for cup_code,cup_name,tier,entry_leagues in cup_rules:
+            teams_by_id={}
+            for entry_code in entry_leagues:
+                tournament=conn.execute(
+                    """SELECT id FROM tournaments
+                       WHERE code=ANY(%s)
+                       ORDER BY CASE WHEN code LIKE 'SM27-%' THEN 1 ELSE 0 END
+                       LIMIT 1""",
+                    ([entry_code,"SM27-"+entry_code],),
+                ).fetchone()
+                if not tournament:
+                    continue
+                rows=conn.execute(
+                    """SELECT c.id,c.name,c.reputation
+                       FROM clubs c JOIN club_tournaments ct
+                         ON ct.game_state_id=c.game_state_id AND ct.club_id=c.id
+                       WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+                       ORDER BY c.reputation DESC,c.name""",
+                    (game_state_id,tournament["id"],season),
+                ).fetchall()
+                for row in rows:
+                    teams_by_id[str(row["id"])]=dict(row)
+            teams=list(teams_by_id.values())
+            if len(teams)<2:
+                continue
+            cup=conn.execute(
+                """INSERT INTO tournaments
+                   (code,name,country,continent,tournament_type,tier,format,active,logo_url)
+                   VALUES (%s,%s,'Europe','UEFA','cup',%s,%s,true,%s)
+                   ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,tournament_type='cup',
+                     tier=EXCLUDED.tier,format=EXCLUDED.format,active=true,
+                     logo_url=coalesce(tournaments.logo_url,EXCLUDED.logo_url)
+                   RETURNING id""",
+                (
+                    cup_code,cup_name,tier,
+                    Jsonb({"competition_format":"domestic_knockout","season":season,
+                           "teams":len(teams),"country_league":league_code,
+                           "single_leg":True,"draw":"seeded_byes"}),
+                    tournament_logo_url(cup_name,"Europe"),
+                ),
+            ).fetchone()
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season)
+                       VALUES (%s,%s,%s,%s)
+                       ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
+                    [(game_state_id,cup["id"],team["id"],season) for team in teams],
+                )
+            if create_schedules:
+                created+=create_domestic_cup_schedule(
+                    conn,game_state_id,str(cup["id"]),season,start_date,teams
+                )
+    return created
 
 
 def create_uefa_league_phase_schedule(
