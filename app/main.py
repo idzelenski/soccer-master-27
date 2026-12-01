@@ -1413,9 +1413,41 @@ def ensure_domestic_cups(
     if not league_rows:
         return 0
     created=0
+    english_top=any(str(row["code"]).removeprefix("SM27-")=="ENG-PL" for row in league_rows)
+    french_top=any(str(row["code"]).removeprefix("SM27-")=="FRA-L1" for row in league_rows)
+    required_codes=set()
+    for raw in league_rows:
+        league_code=str(raw["code"]).removeprefix("SM27-")
+        required_codes.update(code for code,_ in NATIONAL_CUP_DEFINITIONS.get(league_code,()))
+    if english_top:
+        required_codes.add("SM27-ENG-FA-CUP")
+        required_codes.add("SM27-ENG-EFL-CUP")
+    if french_top:
+        ligue2_count=conn.execute(
+            """SELECT count(*)::int AS n FROM sm27_club_pool
+               WHERE league_code='FRA-L2' AND country='France'
+                 AND has_squad=true AND squad_count>=16"""
+        ).fetchone()
+        if int(ligue2_count["n"] or 0)==18:
+            required_codes.add("SM27-FRA-L2")
+            required_codes.add("SM27-FRA-COUPE-DE-FRANCE")
+    if not required_codes:
+        return 0
+    existing_rows=conn.execute(
+        """SELECT DISTINCT t.code FROM club_tournaments ct
+           JOIN tournaments t ON t.id=ct.tournament_id
+           JOIN fixtures f ON f.game_state_id=ct.game_state_id
+             AND f.tournament_id=ct.tournament_id AND f.season=ct.season
+           WHERE ct.game_state_id=%s AND ct.season=%s AND t.code=ANY(%s)""",
+        (game_state_id,season,sorted(required_codes)),
+    ).fetchall()
+    existing_codes={str(row["code"]) for row in existing_rows}
+    # Avoid repeating full world-roster imports and per-cup lookups on every matchday.
+    if required_codes.issubset(existing_codes):
+        return 0
+
     # Import the complete 24-club Championship where the source has full squads.
     # Without a second-tier schedule we deliberately do not apply EPL relegation.
-    english_top = any(str(row["code"]).removeprefix("SM27-")=="ENG-PL" for row in league_rows)
     if english_top:
         championship_pool=conn.execute(
             """SELECT source_id,club_name,country,country_iso,league_name,league_code,league_level,
@@ -1466,7 +1498,6 @@ def ensure_domestic_cups(
                 created+=1
 
     # Import France's complete 18-club Ligue 2 only when Ligue 1 belongs to this career.
-    french_top=any(str(row["code"]).removeprefix("SM27-")=="FRA-L1" for row in league_rows)
     if french_top:
         ligue2_pool=conn.execute(
             """SELECT source_id,club_name,country,country_iso,league_name,league_code,league_level,
@@ -1517,21 +1548,6 @@ def ensure_domestic_cups(
                 )
                 created+=1
 
-    required_codes=set()
-    for raw in league_rows:
-        league_code=str(raw["code"]).removeprefix("SM27-")
-        required_codes.update(code for code,_ in NATIONAL_CUP_DEFINITIONS.get(league_code,()))
-    if not required_codes:
-        return 0
-    existing_rows=conn.execute(
-        """SELECT DISTINCT t.code FROM club_tournaments ct
-           JOIN tournaments t ON t.id=ct.tournament_id
-           JOIN fixtures f ON f.game_state_id=ct.game_state_id
-             AND f.tournament_id=ct.tournament_id AND f.season=ct.season
-           WHERE ct.game_state_id=%s AND ct.season=%s AND t.code=ANY(%s)""",
-        (game_state_id,season,sorted(required_codes)),
-    ).fetchall()
-    existing_codes={str(row["code"]) for row in existing_rows}
     for raw in league_rows:
         league=dict(raw)
         league_code=str(league["code"]).removeprefix("SM27-")
