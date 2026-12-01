@@ -3777,7 +3777,7 @@ def start_market_negotiations(
     game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     action = str(body.get("action") or "club_offer")
     player = conn.execute(
-        """SELECT p.id,p.name,p.club_id,p.overall,p.potential,p.market_value,p.weekly_wage,
+        """SELECT p.id,p.name,p.club_id,p.age,p.overall,p.potential,p.market_value,p.weekly_wage,
                   p.position,p.contract_end,p.release_clause,p.last_transfer_date,p.loan_until,
                   seller.name AS seller_name,seller.reputation AS seller_reputation,
                   buyer.id AS buyer_id,buyer.name AS buyer_name,
@@ -3804,15 +3804,6 @@ def start_market_negotiations(
         )
     if str(player["club_id"]) == str(save["managed_club_id"]):
         raise HTTPException(status_code=409, detail="Игрок уже выступает за твой клуб")
-    if int(player["buyer_squad_size"] or 0) >= 32 and not body.get("exchange_player_id"):
-        raise HTTPException(status_code=409, detail="В составе твоего клуба уже 32 игрока. Освободи место перед трансфером.")
-    if (
-        player["club_id"] is not None
-        and not (player["contract_end"] is not None and player["contract_end"] < game_date)
-        and int(player["seller_squad_size"] or 0) <= 16
-        and not body.get("exchange_player_id")
-    ):
-        raise HTTPException(status_code=409, detail="Клуб не может отпустить игрока: в составе должно остаться не менее 16 футболистов")
     window_open = (game_date.month in (6, 7, 8)) or game_date.month == 1
     free_agent_now = player["club_id"] is None or (
         player["contract_end"] is not None and player["contract_end"] < game_date
@@ -3837,55 +3828,52 @@ def start_market_negotiations(
         (save["id"], source_id),
     ).fetchone()
 
-    exchange_player_id = None
-    target_free_agent = player["club_id"] is None or (
-        player["contract_end"] is not None and player["contract_end"] < game_date
+    exchange_player_ids: list[str] = []
+    exchange_players: list[dict] = []
+    target_free_agent=player["club_id"] is None or (
+        player["contract_end"] is not None and player["contract_end"]<game_date
     )
-    if action == "club_offer" and body.get("exchange_player_id"):
-        if target_free_agent:
-            raise HTTPException(status_code=409,detail="Свободному агенту нельзя предложить обмен игроком")
-        try:
-            exchange_player_id = str(uuid.UUID(str(body.get("exchange_player_id"))))
-        except (ValueError,TypeError,AttributeError):
-            raise HTTPException(status_code=422,detail="Некорректный игрок для обмена")
-        if exchange_player_id == str(player["id"]):
-            raise HTTPException(status_code=422,detail="Нельзя обменять игрока на самого себя")
-        exchange_player = conn.execute(
-            """SELECT id,name,position,club_id,overall,market_value,weekly_wage,contract_end,
-                      loan_until,release_clause
-               FROM players
-               WHERE id=%s AND game_state_id=%s AND club_id=%s
-                 AND coalesce(original_data->>'roster_excluded','false')<>'true'
-               FOR UPDATE""",
-            (exchange_player_id,save["id"],save["managed_club_id"]),
-        ).fetchone()
-        if not exchange_player:
-            raise HTTPException(status_code=409,detail="Игрок для обмена не найден в твоём составе")
-        if exchange_player["loan_until"] and exchange_player["loan_until"]>game_date:
-            raise HTTPException(status_code=409,detail="Игрок для обмена находится в аренде")
-        ensure_player_can_leave_club(
-            conn,str(save["id"]),str(save["managed_club_id"]),exchange_player_id,
-            incoming_player_position=str(player.get("position") or ""),
-        )
-        active_exchange = conn.execute(
-            """SELECT 1 FROM sm27_transfer_deals
-               WHERE game_state_id=%s AND player_id=%s
-                 AND stage IN ('club','player','pending_arrival')
-               LIMIT 1""",
-            (save["id"],exchange_player_id),
-        ).fetchone()
-        if active_exchange:
-            raise HTTPException(status_code=409,detail="По игроку для обмена уже идут переговоры")
-        if str(player["position"] or "").upper()=="GK" and str(exchange_player["position"] or "").upper()!="GK":
-            seller_gks=conn.execute(
-                """SELECT count(*)::int AS n FROM players
-                   WHERE game_state_id=%s AND club_id=%s AND position='GK'
-                     AND coalesce(original_data->>'roster_excluded','false')<>'true'""",
-                (save["id"],player["club_id"]),
+    if action=="club_offer":
+        raw_ids=body.get("exchange_player_ids")
+        if raw_ids is None: raw_ids=[body.get("exchange_player_id")] if body.get("exchange_player_id") else []
+        if not isinstance(raw_ids,list): raise HTTPException(status_code=422,detail="Некорректный список игроков для обмена")
+        try: exchange_player_ids=list(dict.fromkeys(str(uuid.UUID(str(v))) for v in raw_ids if v))
+        except (ValueError,TypeError,AttributeError): raise HTTPException(status_code=422,detail="Некорректный игрок для обмена")
+        if len(exchange_player_ids)>5: raise HTTPException(status_code=422,detail="В одном обмене можно предложить не более пяти игроков")
+        if str(player["id"]) in exchange_player_ids: raise HTTPException(status_code=422,detail="Нельзя обменять игрока на самого себя")
+        if exchange_player_ids:
+            if target_free_agent: raise HTTPException(status_code=409,detail="Свободному агенту нельзя предложить обмен")
+            exchange_players=[dict(row) for row in conn.execute(
+                """SELECT id,name,position,market_value,loan_until,contract_end
+                   FROM players WHERE id=ANY(%s::uuid[]) AND game_state_id=%s AND club_id=%s
+                     AND coalesce(original_data->>'roster_excluded','false')<>'true'
+                   FOR UPDATE""",
+                ([uuid.UUID(v) for v in exchange_player_ids],save["id"],save["managed_club_id"])
+            ).fetchall()]
+            if len(exchange_players)!=len(exchange_player_ids): raise HTTPException(status_code=409,detail="Один из игроков для обмена уже не входит в твой состав")
+            if any(row.get("loan_until") and row["loan_until"]>game_date for row in exchange_players): raise HTTPException(status_code=409,detail="Игрок в аренде не может входить в обмен")
+            if any(row.get("contract_end") and row["contract_end"]<game_date for row in exchange_players): raise HTTPException(status_code=409,detail="Свободный агент не может входить в обмен")
+            active=conn.execute(
+                """SELECT 1 FROM sm27_transfer_deals WHERE game_state_id=%s AND player_id=ANY(%s::uuid[])
+                   AND stage IN ('club','player','pending_arrival') LIMIT 1""",
+                (save["id"],[uuid.UUID(v) for v in exchange_player_ids])
             ).fetchone()
-            if int(seller_gks["n"] or 0)<=1:
-                raise HTTPException(status_code=409,detail="Клуб не отдаст последнего вратаря без замены на GK")
-
+            if active: raise HTTPException(status_code=409,detail="По одному из игроков для обмена уже идут переговоры")
+    if action=="club_offer":
+        outgoing_gks=sum(1 for row in exchange_players if str(row.get("position") or "").upper()=="GK")
+        buyer_after=int(player["buyer_squad_size"] or 0)+1-len(exchange_players)
+        seller_after=int(player["seller_squad_size"] or 0)-1+len(exchange_players)
+        if buyer_after>32: raise HTTPException(status_code=409,detail="После обмена в составе будет более 32 футболистов")
+        if buyer_after<16: raise HTTPException(status_code=409,detail="После обмена должно остаться минимум 16 футболистов")
+        if not target_free_agent and seller_after<16: raise HTTPException(status_code=409,detail="Продающий клуб должен сохранить минимум 16 футболистов")
+        buyer_gks=conn.execute(
+            """SELECT count(*)::int AS n FROM players WHERE game_state_id=%s AND club_id=%s
+                 AND position='GK' AND coalesce(original_data->>'roster_excluded','false')<>'true'""",
+            (save["id"],save["managed_club_id"])
+        ).fetchone()
+        incoming_gk=str(player.get("position") or "").upper()=="GK"
+        if int(buyer_gks["n"] or 0)-outgoing_gks+(1 if incoming_gk else 0)<1:
+            raise HTTPException(status_code=409,detail="После обмена у твоего клуба должен остаться хотя бы один вратарь")
     if action == "player_offer":
         if not current_deal or current_deal["stage"] != "player":
             raise HTTPException(status_code=409, detail="Сначала добейся согласия клуба на переход")
@@ -3998,10 +3986,10 @@ def start_market_negotiations(
     market_value = max(1, int(player["market_value"] or 1))
     if free_agent and not pay_release_clause:
         amount = 0
-    if amount <= 0 and not free_agent and exchange_player_id is None:
-        raise HTTPException(status_code=422, detail="Укажи сумму предложения или игрока для обмена")
-    exchange_value = int(exchange_player.get("market_value") or 0) if exchange_player_id else 0
-    effective_offer_value = amount+exchange_value
+    if amount <= 0 and not free_agent and not exchange_players:
+        raise HTTPException(status_code=422,detail="Укажи денежную доплату или игроков для обмена")
+    exchange_value=sum(int(row.get("market_value") or 0) for row in exchange_players)
+    effective_offer_value=amount+exchange_value
     if free_agent or pay_release_clause:
         accepted_by_club = True
         counter_amount = amount
@@ -4049,18 +4037,21 @@ def start_market_negotiations(
     if current_deal:
         conn.execute(
             """UPDATE sm27_transfer_deals SET transfer_fee=%s,signing_bonus=%s,
-                   installments=%s,exchange_player_id=%s,stage=%s,last_message=%s,updated_at=now()
+                   installments=%s,exchange_player_id=%s,exchange_player_ids=%s::uuid[],
+                   stage=%s,last_message=%s,updated_at=now()
                WHERE id=%s""",
-            (amount,bonus,installments,exchange_player_id,next_stage,message,current_deal["id"]),
+            (amount,bonus,installments,uuid.UUID(exchange_player_ids[0]) if exchange_player_ids else None,
+             [uuid.UUID(v) for v in exchange_player_ids],next_stage,message,current_deal["id"]),
         )
     else:
         conn.execute(
             """INSERT INTO sm27_transfer_deals
                    (game_state_id,player_id,player_source_id,selling_club_id,buying_club_id,
-                    deal_type,stage,transfer_fee,signing_bonus,installments,exchange_player_id,proposed_on,last_message)
-               VALUES (%s,%s,%s,%s,%s,'permanent',%s,%s,%s,%s,%s,%s,%s)""",
+                    deal_type,stage,transfer_fee,signing_bonus,installments,exchange_player_id,exchange_player_ids,proposed_on,last_message)
+               VALUES (%s,%s,%s,%s,%s,'permanent',%s,%s,%s,%s,%s,%s::uuid[],%s,%s)""",
             (save["id"],player["id"],source_id,player["club_id"],player["buyer_id"],
-             next_stage,amount,bonus,installments,exchange_player_id,game_date,message),
+             next_stage,amount,bonus,installments,uuid.UUID(exchange_player_ids[0]) if exchange_player_ids else None,
+             [uuid.UUID(v) for v in exchange_player_ids],game_date,message),
         )
     conn.execute(
         """INSERT INTO sm27_market_actions
@@ -8192,11 +8183,17 @@ def process_career_transfer_market(
 
     due = conn.execute(
         """SELECT d.*,p.name AS player_name,seller.name AS seller_name,
-                  buyer.name AS buyer_name,exchange_player.name AS exchange_player_name
+                  buyer.name AS buyer_name,exchange_player.name AS exchange_player_name,
+                  exchange_names.names AS exchange_player_names
            FROM sm27_transfer_deals d
            JOIN players p ON p.id=d.player_id
            LEFT JOIN players exchange_player ON exchange_player.id=d.exchange_player_id
              AND exchange_player.game_state_id=d.game_state_id
+           LEFT JOIN LATERAL (
+             SELECT array_agg(ep.name ORDER BY ep.name) AS names FROM players ep
+             WHERE ep.game_state_id=d.game_state_id
+               AND ep.id=ANY(coalesce(nullif(d.exchange_player_ids,'{}'::uuid[]),ARRAY[d.exchange_player_id]))
+           ) exchange_names ON true
            LEFT JOIN clubs seller ON seller.id=d.selling_club_id
            LEFT JOIN clubs buyer ON buyer.id=d.buying_club_id
            WHERE d.game_state_id=%s AND d.stage='pending_arrival'
@@ -8244,39 +8241,46 @@ def process_career_transfer_market(
                     "UPDATE clubs SET budget=budget+%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
                     (deal["transfer_fee"], deal["selling_club_id"], game_state_id),
                 )
-            if deal.get("exchange_player_id") and deal.get("selling_club_id"):
-                exchange_id=str(deal["exchange_player_id"])
-                received_player_id=str(deal["player_id"])
-                conn.execute(
-                    """UPDATE players SET club_id=%s,last_transfer_date=%s,release_clause=NULL,
-                              transfer_listed=false,transfer_list_min_fee=NULL,transfer_listed_at=NULL,
-                              updated_at=now()
-                       WHERE id=%s AND game_state_id=%s AND club_id=%s""",
-                    (deal["selling_club_id"],arrival_date,exchange_id,
-                     game_state_id,deal["buying_club_id"]),
-                )
-                conn.execute(
-                    """UPDATE tactics SET
-                         starting_xi=CASE WHEN club_id=%s THEN array_replace(starting_xi,%s,%s)
-                                          ELSE array_replace(starting_xi,%s,%s) END,
-                         bench=CASE WHEN club_id=%s THEN array_replace(bench,%s,%s)
-                                    ELSE array_replace(bench,%s,%s) END,
-                         captain_id=CASE WHEN captain_id=%s THEN %s WHEN captain_id=%s THEN %s ELSE captain_id END,
-                         penalty_taker_id=CASE WHEN penalty_taker_id=%s THEN %s WHEN penalty_taker_id=%s THEN %s ELSE penalty_taker_id END,
-                         free_kick_taker_id=CASE WHEN free_kick_taker_id=%s THEN %s WHEN free_kick_taker_id=%s THEN %s ELSE free_kick_taker_id END,
-                         corner_taker_id=CASE WHEN corner_taker_id=%s THEN %s WHEN corner_taker_id=%s THEN %s ELSE corner_taker_id END,
-                         updated_at=now()
-                       WHERE game_state_id=%s AND club_id IN (%s,%s)""",
-                    (deal["buying_club_id"],exchange_id,received_player_id,
-                     received_player_id,exchange_id,
-                     deal["buying_club_id"],exchange_id,received_player_id,
-                     received_player_id,exchange_id,
-                     exchange_id,received_player_id,received_player_id,exchange_id,
-                     exchange_id,received_player_id,received_player_id,exchange_id,
-                     exchange_id,received_player_id,received_player_id,exchange_id,
-                     exchange_id,received_player_id,received_player_id,exchange_id,
-                     game_state_id,deal["buying_club_id"],deal["selling_club_id"]),
-                )
+            exchange_values=list(deal.get("exchange_player_ids") or [])
+            if not exchange_values and deal.get("exchange_player_id"): exchange_values=[deal["exchange_player_id"]]
+            if exchange_values and deal.get("selling_club_id"):
+                received_id=str(deal["player_id"])
+                for idx,value in enumerate(exchange_values):
+                    exchange_id=str(value)
+                    conn.execute(
+                        """UPDATE players SET club_id=%s,last_transfer_date=%s,release_clause=NULL,
+                             transfer_listed=false,transfer_list_min_fee=NULL,transfer_listed_at=NULL,updated_at=now()
+                           WHERE id=%s AND game_state_id=%s AND club_id=%s""",
+                        (deal["selling_club_id"],arrival_date,exchange_id,game_state_id,deal["buying_club_id"]))
+                    if idx==0:
+                        conn.execute(
+                            """UPDATE tactics SET
+                                 starting_xi=CASE WHEN club_id=%s THEN array_replace(starting_xi,%s,%s) ELSE array_replace(starting_xi,%s,%s) END,
+                                 bench=CASE WHEN club_id=%s THEN array_replace(bench,%s,%s) ELSE array_replace(bench,%s,%s) END,
+                                 captain_id=CASE WHEN captain_id=%s THEN %s WHEN captain_id=%s THEN %s ELSE captain_id END,
+                                 penalty_taker_id=CASE WHEN penalty_taker_id=%s THEN %s WHEN penalty_taker_id=%s THEN %s ELSE penalty_taker_id END,
+                                 free_kick_taker_id=CASE WHEN free_kick_taker_id=%s THEN %s WHEN free_kick_taker_id=%s THEN %s ELSE free_kick_taker_id END,
+                                 corner_taker_id=CASE WHEN corner_taker_id=%s THEN %s WHEN corner_taker_id=%s THEN %s ELSE corner_taker_id END,
+                                 updated_at=now() WHERE game_state_id=%s AND club_id IN (%s,%s)""",
+                            (deal["buying_club_id"],exchange_id,received_id,received_id,exchange_id,
+                             deal["buying_club_id"],exchange_id,received_id,received_id,exchange_id,
+                             exchange_id,received_id,received_id,exchange_id,exchange_id,received_id,received_id,exchange_id,
+                             exchange_id,received_id,received_id,exchange_id,exchange_id,received_id,received_id,exchange_id,
+                             game_state_id,deal["buying_club_id"],deal["selling_club_id"]))
+                    else:
+                        conn.execute(
+                            """UPDATE tactics SET starting_xi=array_remove(starting_xi,%s),bench=array_remove(bench,%s),
+                                 captain_id=CASE WHEN captain_id=%s THEN NULL ELSE captain_id END,
+                                 penalty_taker_id=CASE WHEN penalty_taker_id=%s THEN NULL ELSE penalty_taker_id END,
+                                 free_kick_taker_id=CASE WHEN free_kick_taker_id=%s THEN NULL ELSE free_kick_taker_id END,
+                                 corner_taker_id=CASE WHEN corner_taker_id=%s THEN NULL ELSE corner_taker_id END,
+                                 updated_at=now() WHERE game_state_id=%s AND club_id=%s""",
+                            (exchange_id,exchange_id,exchange_id,exchange_id,exchange_id,exchange_id,game_state_id,deal["buying_club_id"]))
+                        conn.execute(
+                            """UPDATE tactics SET bench=CASE WHEN %s=ANY(bench) THEN bench ELSE array_append(bench,%s) END,
+                                 updated_at=now() WHERE game_state_id=%s AND club_id=%s""",
+                            (exchange_id,exchange_id,game_state_id,deal["selling_club_id"]))
+
 
         conn.execute(
             """UPDATE sm27_transfer_deals SET stage='completed',visible_on=%s,
@@ -8290,12 +8294,13 @@ def process_career_transfer_market(
             if deal["deal_type"] == "permanent"
             else deal["player_name"] + " арендован клубом " + (deal["buyer_name"] or "новый клуб")
         )
-        if deal.get("exchange_player_id") and deal.get("exchange_player_name"):
-            headline += f" · обмен на {deal['exchange_player_name']}"
+        exchange_names=list(deal.get("exchange_player_names") or [])
+        if not exchange_names and deal.get("exchange_player_name"): exchange_names=[deal["exchange_player_name"]]
+        if exchange_names: headline += " · обмен на " + ", ".join(exchange_names)
         body = (
             (deal["seller_name"] or "Свободный агент") + " → " + (deal["buyer_name"] or "новый клуб")
             + ". Сумма: €" + f"{int(deal['transfer_fee'] or 0):,}".replace(",", " ")
-            + (f". Обмен: {deal['exchange_player_name']}" if deal.get("exchange_player_name") else "")
+            + (". Обмен: " + ", ".join(exchange_names) if exchange_names else "")
             + (f". Аренда на {deal['loan_months']} мес." if deal["deal_type"] == "loan" else "")
         )
         conn.execute(

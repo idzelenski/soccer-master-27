@@ -589,3 +589,10 @@
 - Renewal payload accepts appearance, goal and clean-sheet thresholds; database update persists those plus the extension option, resets one-time milestone payment flags, and records the contract terms start date.
 - Squad responses now include the threshold and extension values so the player profile can display them.
 - API and UI integration, multi-player exchange completion, bonus settlement and live deployment remain under verification.
+
+
+## 126. SM27 — MULTI-PLAYER EXCHANGE FINALIZATION — 2026-12-01
+- The permanent-offer API accepts 0–5 outgoing players; the submitted cash amount is added to the summed outgoing market values. Squad size and minimum goalkeeper checks are applied to the combined exchange.
+- The complete list is saved to exchange_player_ids while preserving the original exchange_player_id for compatibility. At the arrival date, all outgoing players move to the seller; the first outgoing player replaces the incoming player in the tactical slots, and additional players are removed from those slots and placed on the seller's bench.
+- Transfer news now lists all exchanged players rather than only the first.
+- This server-side multi-exchange update still needs its CI pass and UI binding before it is considered complete.
