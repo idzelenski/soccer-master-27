@@ -7376,7 +7376,7 @@ def process_career_transfer_market(
                  arrival_date.year+int(deal["contract_years"] or 3),arrival_date,
                  deal["signing_bonus"],deal.get("appearance_bonus") or 0,
                  deal.get("goal_bonus") or 0,deal.get("clean_sheet_bonus") or 0,
-                 deal.get("release_clause_offer") or None,deal.get("release_clause_offer") or 0,
+                 deal.get("release_clause_offer") or 0,
                  deal["player_id"],game_state_id),
             )
             if deal["selling_club_id"] and deal["is_ai"]:
