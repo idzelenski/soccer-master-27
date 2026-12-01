@@ -1478,6 +1478,69 @@ def uefa_league_phase_start_date(season: str, season_start: date) -> date:
     return max(season_start,date(int(str(season)[:4]),9,15))
 
 
+def reschedule_fixtures_with_rest(
+    conn: Connection, game_state_id: str, start_date: date, season: str | None = None,
+) -> int:
+    """Enforce three calendar days between every club's fixtures across all competitions."""
+    completed = conn.execute(
+        """SELECT club_id,max(match_date::date) AS last_date
+           FROM (
+               SELECT home_club_id AS club_id,match_date
+               FROM fixtures WHERE game_state_id=%s AND status='completed'
+               UNION ALL
+               SELECT away_club_id AS club_id,match_date
+               FROM fixtures WHERE game_state_id=%s AND status='completed'
+           ) played
+           GROUP BY club_id""",
+        (game_state_id,game_state_id),
+    ).fetchall()
+    last_by_club = {str(row["club_id"]):row["last_date"] for row in completed}
+    params: list = [game_state_id,start_date]
+    season_filter = ""
+    if season:
+        season_filter = " AND f.season=%s"
+        params.append(season)
+    fixtures = conn.execute(
+        """SELECT f.id,f.match_date,f.home_club_id,f.away_club_id,f.season,
+                  coalesce(t.tier,99)::int AS tournament_tier
+           FROM fixtures f LEFT JOIN tournaments t ON t.id=f.tournament_id
+           WHERE f.game_state_id=%s AND f.status='scheduled'
+             AND f.match_date >= %s::date"""+season_filter+"""
+           ORDER BY f.match_date,tournament_tier,f.matchday,f.id""",
+        params,
+    ).fetchall()
+    updates=[]
+    for raw in fixtures:
+        fixture=dict(raw)
+        home=str(fixture["home_club_id"])
+        away=str(fixture["away_club_id"])
+        old_dt=fixture["match_date"]
+        old_day=old_dt.date() if isinstance(old_dt,datetime) else old_dt
+        proposed_day=max(old_day,start_date)
+        home_last=last_by_club.get(home)
+        away_last=last_by_club.get(away)
+        earliest_day=proposed_day
+        if home_last:
+            earliest_day=max(earliest_day,home_last+timedelta(days=3))
+        if away_last:
+            earliest_day=max(earliest_day,away_last+timedelta(days=3))
+        actual_day=earliest_day
+        if actual_day!=old_day:
+            kickoff=old_dt.timetz().replace(tzinfo=None) if isinstance(old_dt,datetime) else datetime.min.time()
+            new_dt=datetime.combine(actual_day,kickoff).replace(tzinfo=timezone.utc)
+            updates.append((new_dt,fixture["id"],game_state_id))
+        last_by_club[home]=actual_day
+        last_by_club[away]=actual_day
+    if updates:
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """UPDATE fixtures SET match_date=%s
+                   WHERE id=%s AND game_state_id=%s AND status='scheduled'""",
+                updates,
+            )
+    return len(updates)
+
+
 def create_uefa_league_phase_schedule(
     conn: Connection, game_state_id: str, tournament_id: str, season: str,
     start_date: date, matches_per_team: int,
