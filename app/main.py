@@ -1419,6 +1419,8 @@ def ensure_domestic_cups(
     existing_rows=conn.execute(
         """SELECT DISTINCT t.code FROM club_tournaments ct
            JOIN tournaments t ON t.id=ct.tournament_id
+           JOIN fixtures f ON f.game_state_id=ct.game_state_id
+             AND f.tournament_id=ct.tournament_id AND f.season=ct.season
            WHERE ct.game_state_id=%s AND ct.season=%s AND t.code=ANY(%s)""",
         (game_state_id,season,sorted(required_codes)),
     ).fetchall()
@@ -1756,8 +1758,6 @@ def _future_uefa_participant_ids(
     for raw in cup_winners:
         source_id=str(raw.get("source_id") or "")
         if not source_id or source_id in already_selected:
-            continue
-        if source_id not in {str(row["source_id"]) for row in wildcard_rows}:
             continue
         if wildcard_by_code["SM27-UEL"]:
             dropped=wildcard_by_code["SM27-UEL"].pop()
@@ -8989,6 +8989,7 @@ def advance_game_to_date(
     current_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     if target_date < current_date:
         raise HTTPException(status_code=409, detail="Нельзя перемотать карьеру назад")
+    ensure_domestic_cups(conn,str(save["id"]),str(save.get("season") or ""),current_date)
     reschedule_fixtures_with_rest(conn,str(save["id"]),current_date,str(save.get("season") or ""))
     calendar_year_season = bool((save.get("game_settings") or {}).get("calendar_year_season"))
     season_start_year = int(str(save.get("season") or "2026/27")[:4])
