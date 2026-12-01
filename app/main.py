@@ -1465,6 +1465,58 @@ def ensure_domestic_cups(
                 )
                 created+=1
 
+    # Import France's complete 18-club Ligue 2 only when Ligue 1 belongs to this career.
+    french_top=any(str(row["code"]).removeprefix("SM27-")=="FRA-L1" for row in league_rows)
+    if french_top:
+        ligue2_pool=conn.execute(
+            """SELECT source_id,club_name,country,country_iso,league_name,league_code,league_level,
+                      division,stadium,stadium_capacity,colors_hex,logo_url,continent,fifa_stars,
+                      team_strength,sort_rank,squad_count
+               FROM sm27_club_pool
+               WHERE league_code='FRA-L2' AND country='France'
+                 AND has_squad=true AND squad_count>=16
+               ORDER BY sort_rank,club_name"""
+        ).fetchall()
+        if len(ligue2_pool)==18:
+            ligue2=conn.execute(
+                """INSERT INTO tournaments
+                   (code,name,country,continent,tournament_type,tier,format,active,logo_url)
+                   VALUES ('SM27-FRA-L2','Ligue 2','France','UEFA','league',2,%s,true,%s)
+                   ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,country=EXCLUDED.country,
+                     tournament_type='league',tier=2,format=EXCLUDED.format,active=true
+                   RETURNING id""",
+                (
+                    Jsonb({"points_win":3,"points_draw":1,"season":season,"calendar_year":False}),
+                    tournament_logo_url("Ligue 2","France"),
+                ),
+            ).fetchone()
+            ligue2_ids,_=_ensure_career_world_rosters(
+                conn,game_state_id,[dict(row) for row in ligue2_pool],start_date
+            )
+            ligue2_teams=[
+                {"id":ligue2_ids[str(row["source_id"])],"name":row["club_name"],
+                 "reputation":int(row.get("team_strength") or 50)}
+                for row in ligue2_pool
+            ]
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season)
+                       VALUES (%s,%s,%s,%s)
+                       ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
+                    [(game_state_id,ligue2["id"],team["id"],season) for team in ligue2_teams],
+                )
+            ligue2_fixtures=conn.execute(
+                """SELECT count(*)::int AS n FROM fixtures
+                   WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+                (game_state_id,ligue2["id"],season),
+            ).fetchone()
+            if not int(ligue2_fixtures["n"] or 0):
+                create_schedule(
+                    conn,game_state_id,str(ligue2["id"]),ligue2_teams,
+                    season=season,start_date=start_date,
+                )
+                created+=1
+
     required_codes=set()
     for raw in league_rows:
         league_code=str(raw["code"]).removeprefix("SM27-")
@@ -1495,19 +1547,20 @@ def ensure_domestic_cups(
             (game_state_id,season,league["tournament_id"]),
         ).fetchall()
         club_by_id={str(item["id"]):dict(item) for item in clubs}
-        championship_rows=[]
-        if league_code=="ENG-PL":
-            championship=conn.execute(
-                "SELECT id FROM tournaments WHERE code='SM27-ENG-CH'"
+        secondary_rows=[]
+        if league_code in {"ENG-PL","FRA-L1"}:
+            secondary_code="SM27-ENG-CH" if league_code=="ENG-PL" else "SM27-FRA-L2"
+            secondary=conn.execute(
+                "SELECT id FROM tournaments WHERE code=%s",(secondary_code,)
             ).fetchone()
-            if championship:
-                championship_rows=conn.execute(
+            if secondary:
+                secondary_rows=conn.execute(
                     """SELECT c.id,c.name,c.reputation
                        FROM clubs c JOIN club_tournaments ct
                          ON ct.game_state_id=c.game_state_id AND ct.club_id=c.id
                        WHERE ct.game_state_id=%s AND ct.season=%s AND ct.tournament_id=%s
                        ORDER BY c.reputation DESC,c.name""",
-                    (game_state_id,season,championship["id"]),
+                    (game_state_id,season,secondary["id"]),
                 ).fetchall()
         for cup_code,cup_name in definitions:
             existing_cup=conn.execute(
@@ -1522,9 +1575,10 @@ def ensure_domestic_cups(
                 ).fetchone()
                 has_existing_fixtures=int(existing_fixture_count["n"] or 0)>0
             current_clubs=dict(club_by_id)
-            # Do not inject Championship teams into a cup whose draw is already active.
-            if league_code=="ENG-PL" and not has_existing_fixtures:
-                current_clubs.update({str(item["id"]):dict(item) for item in championship_rows})
+            # Include the available professional second tier before a cup draw begins.
+            # Never change entrants after the first cup fixture has been played/scheduled.
+            if league_code in {"ENG-PL","FRA-L1"} and not has_existing_fixtures:
+                current_clubs.update({str(item["id"]):dict(item) for item in secondary_rows})
             club_list=sorted(
                 current_clubs.values(),
                 key=lambda item:(-int(item.get("reputation") or 0),str(item.get("name") or "")),
@@ -1694,11 +1748,12 @@ def advance_domestic_cup_bracket(
 CORE_EUROPEAN_LEAGUES = (
     "ENG-PL", "ESP-LL", "ITA-SA", "DEU-BL", "FRA-L1",
     "PRT-PL", "TUR-SL", "NLD-ED", "BEL-PL", "RUS-L1",
+    "GRC-L1", "UKR-L1",
 )
 EXPECTED_CLUBS_BY_LEAGUE = {
     "ENG-PL": 20, "ESP-LL": 20, "ITA-SA": 20, "DEU-BL": 18,
     "FRA-L1": 18, "PRT-PL": 18, "TUR-SL": 18, "NLD-ED": 18,
-    "BEL-PL": 18, "RUS-L1": 16,
+    "BEL-PL": 18, "RUS-L1": 16, "GRC-L1": 8, "UKR-L1": 6,
 }
 UEFA_COMPETITIONS = (
     ("SM27-UCL", "UEFA Champions League", 8),
@@ -8789,7 +8844,10 @@ def apply_promotion_relegation(
     """Move clubs between divisions only when a real lower division exists in this save."""
     promoted_total=0
     relegated_total=0
-    division_pairs=(("ENG-PL","ENG-CH",3,20,24),)
+    division_pairs=(
+        ("ENG-PL","ENG-CH",3,20,24),
+        ("FRA-L1","FRA-L2",2,18,18),
+    )
     for top_code,lower_code,move_count,expected_top,expected_lower in division_pairs:
         rows=conn.execute(
             """SELECT code,id FROM tournaments
