@@ -4712,7 +4712,7 @@ def _match_lineups(
                   coalesce(t.starting_xi,ARRAY[]::uuid[]) AS starting_xi,
                   coalesce(t.formation,'4-3-3') AS formation,
                   coalesce(t.style->'set_piece_roles','{}'::jsonb) AS set_piece_roles,
-                  role.target_position
+                  role.target_position AS manual_target_position
            FROM players p
            LEFT JOIN tactics t ON t.game_state_id=p.game_state_id AND t.club_id=p.club_id
            LEFT JOIN player_competition_discipline d
@@ -4766,7 +4766,6 @@ def _match_lineups(
                 if not candidates:
                     break
                 chosen = max(candidates,key=lambda p:_player_role_fit_score(p,role))
-            chosen["target_position"] = chosen.get("target_position") or role
             used.add(chosen["id"])
             starters.append(chosen)
 
@@ -4782,7 +4781,7 @@ def _match_lineups(
                 weakest = min(
                     range(len(starters)),
                     key=lambda i:_player_role_fit_score(
-                        starters[i],str(starters[i].get("target_position") or roles[i])
+                        starters[i],str(starters[i].get("manual_target_position") or roles[i])
                     ),
                 )
                 removed=starters.pop(weakest)
@@ -4796,7 +4795,12 @@ def _match_lineups(
                 starters.insert(0,starters.pop(keeper_index))
 
         for index,player in enumerate(starters[:11]):
-            target=str(player.get("target_position") or (roles[index] if index<len(roles) else player.get("position") or "CM"))
+            # Assign the real tactical slot after the keeper has been put in goal.
+            # This prevents one goalkeeper swap from leaving two players marked as GK.
+            if str(player.get("position") or "").upper()=="GK":
+                target="GK"
+            else:
+                target=str(roles[index] if index<len(roles) else player.get("position") or "CM")
             player["target_position"]=target
             condition_delta=player_condition_modifier(player)
             role_delta=position_penalty(
