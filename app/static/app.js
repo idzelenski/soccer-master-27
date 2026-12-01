@@ -591,27 +591,21 @@ function showPlayerDetails(playerId) {
     const current = Math.round(Math.max(1, Math.min(99, Number(stats[code] ?? player.overall))) * 100) / 100;
     return '<div class="attribute-item"><div><b>' + code + '</b><span>' + label + '</span><strong>' + current + '</strong></div><i><span style="width:' + current + '%"></span></i></div>';
   }).join('');
-  const trainOptions = (POSITION_TRAINING_OPTIONS[player.position] || [])
-    .filter(position => !(player.secondary_positions || []).includes(position));
-  const isTraining = Boolean(player.position_training_target);
+  const possibleExtraPosition = (POSITION_TRAINING_OPTIONS[player.position] || [])
+    .find(position => !(player.secondary_positions || []).includes(position));
   const individualOptions = keeper
-    ? [['none','Без тренировки'],['diving','Отражение'],['handling','Игра руками'],['kicking','Игра ногами'],['reflexes','Реакция'],['positioning','Позиционирование']]
-    : [['none','Без тренировки'],['pace','Скорость'],['shooting','Удар'],['passing','Пас'],['dribbling','Дриблинг'],['defending','Защита'],['physical','Физика']];
+    ? [['none','Без тренировки'],['diving','Отражение · DIV + REF'],['handling','Игра руками · HAN + POS'],['kicking','Игра ногами · KIC + HAN'],['reflexes','Реакция · REF + DIV'],['positioning','Позиционирование · POS + HAN']]
+    : [['none','Без тренировки'],['pace','Скорость · PAC + PHY'],['shooting','Удар · SHO + DRI'],['passing','Пас · PAS + DRI'],['dribbling','Дриблинг · DRI + PAC'],['defending','Защита · DEF + PHY'],['physical','Физика · PHY + PAC']];
   const individualProgress = Math.max(0,Math.min(99,Number(player.training_progress || 0)));
   const individualTrainingBlock = `<div class='position-training-panel individual-training-panel'>
       <div class='panel-head'><h3>Индивидуальная тренировка</h3><span>${player.training_focus ? 'НАЗНАЧЕНА' : 'НЕ НАЗНАЧЕНА'}</span></div>
-      <label>Характеристика
+      <label>Фокус тренировки
         <select id='individual-training-focus' class='select-input'>${individualOptions.map(([value,label])=>`<option value='${value}' ${(player.training_focus || 'none')===value?'selected':''}>${label}</option>`).join('')}</select>
       </label>
-      <div class='position-training-progress'><b>Прогресс до повышения характеристики</b><span>${individualProgress}%</span><i><span style='width:${individualProgress}%'></span></i></div>
-      <small class='training-help'>Тренировка проводится примерно раз в неделю. Каждые 100% дают +1 к выбранной характеристике, максимум 99.</small>
+      <div class='position-training-progress'><b>Прогресс тренировки</b><span>${individualProgress}%</span><i><span style='width:${individualProgress}%'></span></i></div>
+      <small class='training-help'>Каждую игровую неделю тренировка повышает две указанные характеристики. ${possibleExtraPosition ? 'При удачном развитии может дополнительно открыться позиция '+esc(possibleExtraPosition)+'.' : 'Дополнительная позиция для этой роли недоступна.'}</small>
       <button type='button' class='btn-secondary' id='save-individual-training'>Сохранить тренировку</button>
     </div>`;
-  const trainingBlock = isTraining
-    ? `<div class="position-training-progress"><b>Осваивает ${esc(player.position_training_target)}</b><span>${player.position_training_progress ?? 0}%</span><i><span style="width:${player.position_training_progress ?? 0}%"></span></i></div>`
-    : trainOptions.length
-      ? `<div class="position-training-controls"><label>Осваивать позицию<select id="position-training-target" class="select-input">${trainOptions.map(position => `<option value="${position}">${position}</option>`).join('')}</select></label><button id="start-position-training" class="btn-secondary">Начать тренировку</button></div><small class="training-help">Одна новая позиция за раз. До освоения игрок получает позиционный штраф.</small>`
-      : '<small class="training-help">Для этой позиции нет доступных соседних ролей.</small>';
     const hasVerifiedValue = Number(player.market_value || 0) > 0;
   const terminationCost = Number(player.termination_cost || 0);
   const clubBudget = Number(player.club_budget || 0);
@@ -703,10 +697,6 @@ ${keeper
         ${Number(player.suspension_matches || 0) > 0 ? `<div class="condition-metric"><small>Дисквалификация</small><b>Осталось ${player.suspension_matches} матч. · ${esc(player.suspension_reason || "причина не записана")} · до ${dateLabel(player.suspension_return_date)}</b></div>` : ''}
       </div>
       <div class="potential-explanation">POT — прогноз вероятного уровня игрока к пику карьеры, а не жёсткий потолок. Он может быть превышен или не достигнут.</div>
-      <div class="position-training-panel">
-        <div class="panel-head"><h3>Развитие позиции</h3><span>${isTraining ? 'ИДЁТ ТРЕНИРОВКА' : 'ВЫБЕРИ НОВУЮ РОЛЬ'}</span></div>
-        ${trainingBlock}
-      </div>
       ${individualTrainingBlock}
       <div class="panel-head"><h3>Характеристики ${keeper ? 'вратаря' : 'полевого игрока'}</h3><span>ШКАЛА 1–99</span></div>
       <div class="attribute-grid">${bars}</div>
@@ -792,21 +782,7 @@ ${keeper
       if (button) { button.disabled = false; button.textContent = 'Сохранить тренировку'; }
     }
   });
-  document.getElementById('start-position-training')?.addEventListener('click', async () => {
-    const position = document.getElementById('position-training-target')?.value;
-    if (!position) return;
-    try {
-      await api(`/api/players/${encodeURIComponent(player.id)}/position-training`, {
-        method: 'POST',
-        body: JSON.stringify({position})
-      });
-      state.squad = await api('/api/squad');
-      showPlayerDetails(player.id);
-      toast('Тренировка новой позиции начата');
-    } catch (error) {
-      toast(error.message, true);
-    }
-  });
+
 }
 
 
