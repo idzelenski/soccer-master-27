@@ -85,5 +85,7 @@ def test_match_development_is_batched_once_after_the_round():
         '@app.post("/api/game/advance")', 1
     )[0]
     assert simulation.count("update_players_after_matchday(") == 1
-    assert '[uuid.UUID(result["fixture_id"]) for result in completed]' in simulation
+    assert "fixture_ids.append(uuid.UUID(str(fixture[\"id\"])))" in simulation
+    assert "update_player_conditions_for_matchday(" in simulation
+    assert "update_matchday_tables(" in simulation
     assert "if completed:" in simulation
