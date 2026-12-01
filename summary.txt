@@ -408,3 +408,8 @@
 - Transfer-listed players are prioritized by the AI incoming-bid search and their minimum asking fee is respected.
 - Termination pays the full remaining salary obligation (weekly wage × 52 × remaining contract days ÷ 365.25), deducts that amount from club budget, closes pending offers, removes the player from squad/tactics and makes them a free agent. Loaned players cannot be released.
 - Added additive migration 023 and a contract-event ledger. No player baseline, OVR, attributes or market values are rewritten.
+
+
+## 106. SM27 — RESTORE MONTHLY INCOMING OFFER QUERY — 2026-12-01
+- Rebuilt the entire monthly incoming-offer counter SQL after compileall caught a truncated query string. The count now uses the career's in-game date stored in offer terms and covers the full current month.
+- Added transfer-list flags/minimum fee to the managed-player shortlist and the buyer's league tier to the incoming-bidder query, so the market can apply transfer-list and division rules.

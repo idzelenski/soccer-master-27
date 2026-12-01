@@ -5640,7 +5640,14 @@ def process_career_transfer_market(
     month_offer_count = conn.execute(
         """SELECT count(*)::int AS n FROM transfer_offers
            WHERE game_state_id=%s AND selling_club_id=%s
-             AND CASE WHEN coalesce(terms->>'game_date','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}
+             AND CASE
+                   WHEN coalesce(terms->>'game_date','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+                   THEN (terms->>'game_date')::date ELSE offered_at::date
+                 END >= %s
+             AND CASE
+                   WHEN coalesce(terms->>'game_date','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+                   THEN (terms->>'game_date')::date ELSE offered_at::date
+                 END < %s""",
         (game_state_id,managed_club_id,month_start,month_next),
     ).fetchone()
     offers_needed = max(0,5-int(month_offer_count["n"] or 0))
