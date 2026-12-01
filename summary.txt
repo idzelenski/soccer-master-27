@@ -481,3 +481,12 @@
 - Latest GitHub Actions run: commit beed9a2738cb429195d97a11606a70f8d0805dc3, Python compileall succeeded, pytest succeeded with 210 passed. The test workflow reports success.
 - Render service auto-deploy is configured, but the latest deploy listing still shows live commit 8a451035bfc08d5ae3adf87d2ed6fc4ae9680752 from 08:15 UTC, behind current main. Therefore the latest app code is not confirmed live on Render and the public app must be treated as potentially stale until Render starts a matching deploy.
 - UEFA continental competition qualification/brackets and seven missing RPL source rosters remain unimplemented, as recorded above.
+
+
+## 112. SM27 — SIMULATION SQL PLACEHOLDER FIX AND ROSTER SAFETY AUDIT — 2026-12-01
+- Render runtime logs identified the simulation 500 precisely: `POST /api/game/advance-to-date` raised `psycopg.ProgrammingError: only '%s', '%b', '%t' are allowed as placeholders, got '%p'` while the transfer-market SQL was using raw `LIKE '%…%'` patterns with bound parameters.
+- Fixed both occurrences in `app/main.py` (commit `183273a4a87387c510ba14e1a115eae0dccdadf0`) by replacing raw wildcard comparisons with PostgreSQL `position(... IN lower(...))>0`. Audited the complete career transfer-market function: no raw `LIKE '%'` / `ILIKE '%'` remains.
+- Added regression tests to `tests/test_market_realism_release.py` (commit `c95f27e4c0f7d5e976853d939973508b6b5e2177`) to prevent both raw Psycopg wildcard placeholders and AI departures that would leave 16 or fewer players or no goalkeeper.
+- Verified the common managed-club exit guard is used by accepting an incoming bid, accepting a counter-offer, and terminating a contract. It accounts for already agreed departures and pending goalkeeper departures. AI outgoing-transfer selection independently checks the same squad and goalkeeper thresholds.
+- Read-only Neon audit of all eight active career saves found no club with fewer than 16 registered playable players or zero goalkeepers. No career rows, player records, fixtures, dates, or budgets were modified by this audit.
+- The GitHub combined-status endpoint returned no check statuses for commit `c95f27e`; CI is therefore not claimed as passed here. Render's latest verified live deploy was still commit `5ab243b5c1a02c24a8a2757ac9e55da29008bad3`, before the SQL correction. Do not claim production verification until a deploy containing the fix is live and a new matchday simulation succeeds.
