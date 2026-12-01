@@ -202,3 +202,18 @@ def test_season_development_allows_larger_decline_after_poor_performances():
         average_rating=5.5, form=0, morale=0, growth_progress=-1.5,
     )
     assert delta >= -7
+
+
+def test_eighteen_team_league_has_exactly_thirty_four_matches_per_club():
+    teams = [f'club-{index}' for index in range(18)]
+    schedule = round_robin(teams)
+    appearances = Counter(team for round_games in schedule for game in round_games for team in game)
+    assert len(schedule) == 34
+    assert set(appearances.values()) == {34}
+    assert sum(len(round_games) for round_games in schedule) == 306
+
+
+def test_ligue_one_calendar_leaves_two_full_days_between_rounds():
+    dates = league_schedule_dates('Ligue 1', 'France', 2026, 34)
+    assert len(dates) == 34
+    assert all((right-left).days >= 3 for left,right in zip(dates, dates[1:]))
