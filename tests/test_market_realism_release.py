@@ -107,7 +107,7 @@ def test_fixture_details_liverpool_and_premier_league_marks_and_favicon_are_wire
     assert "showMatchDetails(button.dataset.fixtureId)" in fixtures
     assert "LIVERPOOL_BIRD_LOGO" in js
     assert "liverpool" in js and "crestLogoOverride" in js
-    assert 'return "/static/premier-league-lion.svg"' in main
+    assert 'return "https://commons.wikimedia.org/wiki/Special:FilePath/Pl-logo-light.svg"' in main
     assert "LIVERPOOL_BIRD_LOGO = 'https://media.api-sports.io/football/teams/40.png'" in js
     assert "/static/favicon.svg" in html
     assert (ROOT / "app" / "static" / "favicon.svg").exists()

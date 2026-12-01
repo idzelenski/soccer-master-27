@@ -385,8 +385,8 @@ def test_match_simulation_uses_the_same_role_penalty_helper_as_lineup_selection(
     from pathlib import Path
 
     source = Path("app/main.py").read_text(encoding="utf-8")
-    lineup = source.split("def _match_lineups(", 1)[1].split(
-        "def _record_match_detail(", 1
+    lineup = source.split("def _select_match_lineups(", 1)[1].split(
+        "def _match_lineups(", 1
     )[0]
     assert "role_delta=position_penalty(" in lineup
     assert "max(candidates,key=lambda p:_player_role_fit_score(p,role))" in lineup
