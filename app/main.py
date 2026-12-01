@@ -1482,7 +1482,8 @@ def ensure_domestic_cups(
 ) -> int:
     """Create missing national cups for active domestic leagues in this save."""
     league_rows=conn.execute(
-        """SELECT t.id AS tournament_id,t.code,t.name,t.country,t.tier
+        """SELECT t.id AS tournament_id,t.code,t.name,t.country,t.tier,
+                  bool_or(coalesce(ct.played,0)>0) AS has_played_matches
            FROM club_tournaments ct JOIN tournaments t ON t.id=ct.tournament_id
            WHERE ct.game_state_id=%s AND ct.season=%s
              AND t.tournament_type='league'
@@ -1493,11 +1494,37 @@ def ensure_domestic_cups(
         return 0
     created=0
     active_league_codes={str(row["code"]).removeprefix("SM27-") for row in league_rows}
+    top_played={
+        str(row["code"]).removeprefix("SM27-"):bool(row.get("has_played_matches"))
+        for row in league_rows
+    }
     english_top="ENG-PL" in active_league_codes
     french_top="FRA-L1" in active_league_codes
     german_top="DEU-BL" in active_league_codes
     italian_top="ITA-SA" in active_league_codes
     secondary_cup_entrants: dict[str,list[dict]]={}
+
+    def lower_division_exists_in_save(tournament_code: str) -> bool:
+        row=conn.execute(
+            """SELECT count(*)::int AS n FROM club_tournaments ct
+               JOIN tournaments t ON t.id=ct.tournament_id
+               WHERE ct.game_state_id=%s AND ct.season=%s AND t.code=%s""",
+            (game_state_id,season,tournament_code),
+        ).fetchone()
+        return int(row["n"] or 0)>0
+
+    english_lower_ready=english_top and (
+        not top_played.get("ENG-PL",False) or lower_division_exists_in_save("SM27-ENG-CH")
+    )
+    french_lower_ready=french_top and (
+        not top_played.get("FRA-L1",False) or lower_division_exists_in_save("SM27-FRA-L2")
+    )
+    german_lower_ready=german_top and (
+        not top_played.get("DEU-BL",False) or lower_division_exists_in_save("SM27-DEU-B2")
+    )
+    italian_lower_ready=italian_top and (
+        not top_played.get("ITA-SA",False) or lower_division_exists_in_save("SM27-ITA-SB")
+    )
     required_codes=set()
     for raw in league_rows:
         league_code=str(raw["code"]).removeprefix("SM27-")
@@ -1509,7 +1536,7 @@ def ensure_domestic_cups(
             """SELECT count(*)::int AS n FROM sm27_club_pool
                WHERE league_code='ENG-CH' AND has_squad=true AND squad_count>=16"""
         ).fetchone()
-        if int(championship_count["n"] or 0)==24:
+        if english_lower_ready and int(championship_count["n"] or 0)==24:
             required_codes.add("SM27-ENG-CH")
     if german_top:
         second_count=conn.execute(
@@ -1517,7 +1544,7 @@ def ensure_domestic_cups(
                WHERE league_code='DEU-B2' AND country='Germany'
                  AND has_squad=true AND squad_count>=16"""
         ).fetchone()
-        if int(second_count["n"] or 0)==18:
+        if german_lower_ready and int(second_count["n"] or 0)==18:
             required_codes.add("SM27-DEU-B2")
             secondary_cup_entrants["DEU-BL"]=ensure_secondary_league_from_catalog(
                 conn,game_state_id,season,start_date,"DEU-B2","Germany",
@@ -1530,7 +1557,7 @@ def ensure_domestic_cups(
                WHERE league_code='ITA-SB' AND country='Italy'
                  AND has_squad=true AND squad_count>=16"""
         ).fetchone()
-        if int(second_count["n"] or 0)==19:
+        if italian_lower_ready and int(second_count["n"] or 0)==19:
             required_codes.add("SM27-ITA-SB")
             secondary_cup_entrants["ITA-SA"]=ensure_secondary_league_from_catalog(
                 conn,game_state_id,season,start_date,"ITA-SB","Italy",
@@ -1543,7 +1570,7 @@ def ensure_domestic_cups(
                WHERE league_code='FRA-L2' AND country='France'
                  AND has_squad=true AND squad_count>=16"""
         ).fetchone()
-        if int(ligue2_count["n"] or 0)==18:
+        if french_lower_ready and int(ligue2_count["n"] or 0)==18:
             required_codes.add("SM27-FRA-L2")
             required_codes.add("SM27-FRA-COUPE-DE-FRANCE")
     if not required_codes:
@@ -1563,7 +1590,7 @@ def ensure_domestic_cups(
 
     # Import the complete 24-club Championship where the source has full squads.
     # Without a second-tier schedule we deliberately do not apply EPL relegation.
-    if english_top:
+    if english_lower_ready:
         championship_pool=conn.execute(
             """SELECT source_id,club_name,country,country_iso,league_name,league_code,league_level,
                       division,stadium,stadium_capacity,colors_hex,logo_url,continent,fifa_stars,
@@ -1613,7 +1640,7 @@ def ensure_domestic_cups(
                 created+=1
 
     # Import France's complete 18-club Ligue 2 only when Ligue 1 belongs to this career.
-    if french_top:
+    if french_lower_ready:
         ligue2_pool=conn.execute(
             """SELECT source_id,club_name,country,country_iso,league_name,league_code,league_level,
                       division,stadium,stadium_capacity,colors_hex,logo_url,continent,fifa_stars,
