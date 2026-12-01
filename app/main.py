@@ -1297,7 +1297,15 @@ def create_schedule(
 
 
 
-CORE_EUROPEAN_LEAGUES = ("PRT-PL", "TUR-SL", "NLD-ED", "BEL-PL")
+CORE_EUROPEAN_LEAGUES = (
+    "ENG-PL", "ESP-LL", "ITA-SA", "DEU-BL", "FRA-L1",
+    "PRT-PL", "TUR-SL", "NLD-ED", "BEL-PL", "RUS-L1",
+)
+EXPECTED_CLUBS_BY_LEAGUE = {
+    "ENG-PL": 20, "ESP-LL": 20, "ITA-SA": 20, "DEU-BL": 18,
+    "FRA-L1": 18, "PRT-PL": 18, "TUR-SL": 18, "NLD-ED": 18,
+    "BEL-PL": 18, "RUS-L1": 16,
+}
 UEFA_COMPETITIONS = (
     ("SM27-UCL", "UEFA Champions League", 8),
     ("SM27-UEL", "UEFA Europa League", 8),
@@ -1371,7 +1379,7 @@ def create_uefa_league_phase_schedule(
     # An Euler orientation gives every club exactly half of its games at home.
     rows=[]
     year=int(str(season)[:4])
-    first_date=date(year+1,9,15)
+    first_date=max(start_date,date(year,9,15))
     for round_index in range(matches_per_team):
         match_date=first_date+timedelta(days=18*round_index)
         game_index=0
@@ -1525,8 +1533,12 @@ def ensure_world_career_competitions(
         if code==selected_league_code:
             continue
         rows=leagues_by_code.get(code,[])
-        if len(rows)<16:
-            LOGGER.warning("Skipping incomplete career league %s: only %s clubs with verified squads",code,len(rows))
+        expected_clubs = EXPECTED_CLUBS_BY_LEAGUE.get(code)
+        if expected_clubs is None or len(rows) != expected_clubs:
+            LOGGER.warning(
+                "Skipping incomplete career league %s: expected %s clubs, found %s",
+                code,expected_clubs,len(rows),
+            )
             continue
         league=rows[0]
         tournament=conn.execute(
@@ -4836,18 +4848,22 @@ def update_player_condition(
 
 
 def advance_individual_training(
-    conn: Connection, game_state_id: str, club_id: str | None, training_date: date
+    conn: Connection, game_state_id: str, club_id: str | None, training_date: date,
+    managed_club_id: str | None = None,
 ) -> int:
-    """Apply +12 training progress for each elapsed in-game week, including empty weeks."""
+    """Apply weekly training to user-selected players and automatically to AI squads."""
     rows = conn.execute(
-        """SELECT id,club_id,position,overall,potential,age,attributes,market_value,
+        """SELECT id,club_id,external_id,position,overall,potential,age,attributes,market_value,
                   original_data,training_focus,training_progress,training_last_date
            FROM players
            WHERE game_state_id=%s AND (%s::uuid IS NULL OR club_id=%s)
-             AND training_focus IS NOT NULL
+             AND (
+                 training_focus IS NOT NULL
+                 OR (club_id IS NOT NULL AND %s::uuid IS NOT NULL AND club_id<>%s::uuid)
+             )
              AND coalesce(original_data->>'roster_excluded','false')<>'true'
            ORDER BY club_id,id""",
-        (game_state_id,club_id,club_id),
+        (game_state_id,club_id,club_id,managed_club_id,managed_club_id),
     ).fetchall()
     changed = 0
     field_codes = {
@@ -4863,11 +4879,42 @@ def advance_individual_training(
         last_date = player.get("training_last_date")
         if isinstance(last_date, datetime):
             last_date = last_date.date()
-        sessions = 1 if not last_date else max(0,(training_date-last_date).days//7)
-        if sessions<=0:
-            continue
         position = str(player.get("position") or "CM").upper()
         focus = str(player.get("training_focus") or "")
+        is_ai_player = bool(
+            managed_club_id and player.get("club_id")
+            and str(player.get("club_id")) != str(managed_club_id)
+        )
+        if not focus and is_ai_player:
+            if position == "GK":
+                choices = ("diving","handling","reflexes","positioning","kicking")
+            elif position in {"CB","LB","RB","LWB","RWB"}:
+                choices = ("defending","physical","pace","passing")
+            elif position in {"ST","CF","LW","RW"}:
+                choices = ("shooting","dribbling","pace","physical")
+            else:
+                choices = ("passing","dribbling","physical","defending","shooting")
+            seed_text = f"{game_state_id}:{player.get('external_id') or player['id']}:ai-training"
+            seed = int(hashlib.sha256(seed_text.encode("utf-8")).hexdigest()[:8],16)
+            focus = choices[seed % len(choices)]
+        if not focus:
+            continue
+        if not last_date:
+            original_data = dict(player.get("original_data") or {})
+            if is_ai_player:
+                original_data["sm27_ai_training"] = {
+                    "focus":focus,"assigned_on":training_date.isoformat(),
+                }
+            conn.execute(
+                """UPDATE players SET training_focus=%s,training_last_date=%s,original_data=%s,
+                          updated_at=now()
+                   WHERE id=%s AND game_state_id=%s""",
+                (focus,training_date,Jsonb(original_data),player["id"],game_state_id),
+            )
+            continue
+        sessions = max(0,(training_date-last_date).days//7)
+        if sessions<=0:
+            continue
         code = keeper_codes.get(focus) if position == "GK" else field_codes.get(focus)
         if not code:
             continue
@@ -4924,10 +4971,10 @@ def advance_individual_training(
             "sessions":sessions,"progress":progress,"attribute_value":int(attributes.get(code) or current_value),
         }
         conn.execute(
-            """UPDATE players SET attributes=%s,overall=%s,market_value=%s,
+            """UPDATE players SET training_focus=%s,attributes=%s,overall=%s,market_value=%s,
                       training_progress=%s,training_last_date=%s,original_data=%s,updated_at=now()
                WHERE id=%s AND game_state_id=%s""",
-            (Jsonb(attributes),new_overall,market_value,progress,applied_through,
+            (focus,Jsonb(attributes),new_overall,market_value,progress,applied_through,
              Jsonb(original_data),player["id"],game_state_id),
         )
         changed+=1
@@ -6607,6 +6654,129 @@ def process_ai_free_agent_signings(
     return signed
 
 
+
+def ai_contract_renewal_probability(
+    overall: int, potential: int, age: int, morale: int, club_reputation: int,
+    transfer_listed: bool = False,
+) -> float:
+    """Deterministic quality/age-based renewal likelihood for AI-controlled clubs."""
+    score = (
+        0.62
+        + (int(overall) - int(club_reputation) * 0.72) * 0.012
+        + max(0, int(potential) - int(overall)) * 0.0025
+        + (int(morale) - 50) * 0.002
+        - max(0, int(age) - 29) * 0.025
+        - (0.16 if transfer_listed else 0.0)
+    )
+    return float(clamp(score, 0.08, 0.96))
+
+
+def ai_contract_renewal_roll(game_state_id: str, player_id: str, contract_end: date) -> float:
+    digest = hashlib.sha256(
+        f"{game_state_id}:{player_id}:{contract_end.isoformat()}:ai-contract".encode("utf-8")
+    ).hexdigest()
+    return int(digest[:8], 16) / 0xFFFFFFFF
+
+
+def process_ai_contract_renewals(
+    conn: Connection, game_state_id: str, game_date: date, managed_club_id: str,
+) -> dict[str, int]:
+    """Renew or decline AI players nearing expiry; the decision is persisted once per contract."""
+    candidates = conn.execute(
+        """SELECT p.id,p.external_id,p.name,p.club_id,p.overall,p.potential,p.age,p.morale,
+                  p.weekly_wage,p.contract_end,p.transfer_listed,p.original_data,
+                  c.reputation
+           FROM players p
+           JOIN clubs c ON c.id=p.club_id AND c.game_state_id=p.game_state_id
+           WHERE p.game_state_id=%s AND p.club_id<>%s
+             AND p.contract_end>%s AND p.contract_end<=%s
+             AND (p.loan_until IS NULL OR p.loan_until<=%s)
+             AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
+             AND (p.original_data->'sm27_ai_contract_decision'->>'contract_end')
+                    IS DISTINCT FROM p.contract_end::text
+             AND NOT EXISTS (
+                 SELECT 1 FROM sm27_transfer_deals d
+                 WHERE d.game_state_id=p.game_state_id AND d.player_source_id=p.external_id
+                   AND d.stage IN ('club','player','pending_arrival')
+             )
+           ORDER BY p.contract_end,p.id
+           FOR UPDATE OF p""",
+        (game_state_id,managed_club_id,game_date,game_date+timedelta(days=120),game_date),
+    ).fetchall()
+    renewed = 0
+    declined = 0
+    for raw in candidates:
+        player = dict(raw)
+        old_end = player["contract_end"]
+        probability = ai_contract_renewal_probability(
+            int(player.get("overall") or 50),int(player.get("potential") or 50),
+            int(player.get("age") or 24),int(player.get("morale") or 50),
+            int(player.get("reputation") or 50),bool(player.get("transfer_listed")),
+        )
+        keep = ai_contract_renewal_roll(game_state_id,str(player["id"]),old_end) < probability
+        original_data = dict(player.get("original_data") or {})
+        new_end = None
+        old_wage = int(player.get("weekly_wage") or 0)
+        new_wage = old_wage
+        if keep:
+            age = int(player.get("age") or 24)
+            contract_years = 2 if age >= 31 else 3
+            renewal_year = max(game_date.year+contract_years,old_end.year+1)
+            new_end = date(renewal_year,6,30)
+            if new_end <= old_end:
+                new_end = date(old_end.year+1,6,30)
+            wage_factor = clamp(
+                1.0 + (int(player.get("overall") or 50)-int(player.get("reputation") or 50))*0.002
+                + max(0,int(player.get("potential") or 50)-int(player.get("overall") or 50))*0.001,
+                1.02,1.16,
+            )
+            new_wage = int(max(old_wage,round(old_wage*wage_factor/100)*100))
+            original_data["sm27_ai_contract_decision"] = {
+                "contract_end":old_end.isoformat(),"decision":"renewed",
+                "decided_on":game_date.isoformat(),"new_contract_end":new_end.isoformat(),
+                "previous_weekly_wage":old_wage,"new_weekly_wage":new_wage,
+                "retention_probability":round(probability,4),
+            }
+            conn.execute(
+                """UPDATE players SET weekly_wage=%s,contract_end=%s,original_data=%s,updated_at=now()
+                   WHERE id=%s AND game_state_id=%s""",
+                (new_wage,new_end,Jsonb(original_data),player["id"],game_state_id),
+            )
+            conn.execute(
+                """INSERT INTO sm27_contract_events
+                   (game_state_id,player_id,club_id,action,occurred_on,amount_paid,
+                    previous_weekly_wage,new_weekly_wage,previous_contract_end,new_contract_end,details)
+                   VALUES (%s,%s,%s,'renewal',%s,0,%s,%s,%s,%s,%s)""",
+                (game_state_id,player["id"],player["club_id"],game_date,old_wage,new_wage,
+                 old_end,new_end,Jsonb({"source":"AI club contract renewal",
+                                        "retention_probability":round(probability,4)})),
+            )
+            conn.execute(
+                """INSERT INTO sm27_news_items
+                   (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+                   VALUES (%s,%s,'transfer',%s,%s,%s,%s)
+                   ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+                (game_state_id,
+                 f"ai-contract-renewal:{player['id']}:{old_end.isoformat()}",
+                 player["name"]+" продлил контракт",
+                 player["name"]+" договорился с клубом о новом контракте до "+new_end.isoformat()+".",
+                 game_date,player.get("external_id")),
+            )
+            renewed += 1
+        else:
+            original_data["sm27_ai_contract_decision"] = {
+                "contract_end":old_end.isoformat(),"decision":"not_renewed",
+                "decided_on":game_date.isoformat(),"retention_probability":round(probability,4),
+            }
+            conn.execute(
+                """UPDATE players SET original_data=%s,updated_at=now()
+                   WHERE id=%s AND game_state_id=%s""",
+                (Jsonb(original_data),player["id"],game_state_id),
+            )
+            declined += 1
+    return {"renewed":renewed,"not_renewed":declined}
+
+
 def process_career_transfer_market(
     conn: Connection, game_state_id: str, game_date: date, managed_club_id: str
 ) -> None:
@@ -6614,6 +6784,7 @@ def process_career_transfer_market(
     save_context = {"id": game_state_id, "game_date": game_date, "managed_club_id": managed_club_id}
     if not _claim_transfer_market_day(conn, game_state_id, game_date, "career"):
         return
+    process_ai_contract_renewals(conn,game_state_id,game_date,managed_club_id)
     returned = conn.execute(
         """SELECT id,name,external_id,loan_original_wage FROM players
            WHERE game_state_id=%s AND loan_until IS NOT NULL AND loan_until<=%s
@@ -7220,8 +7391,10 @@ def simulate_matchday(
     if matchday is not None and tournament_id:
         rows = conn.execute(
             """SELECT f.*,h.name AS home_name,a.name AS away_name,
-                      h.reputation AS home_rep,a.reputation AS away_rep
+                      h.reputation AS home_rep,a.reputation AS away_rep,
+                      t.tournament_type,t.format AS tournament_format
                FROM fixtures f JOIN clubs h ON h.id=f.home_club_id JOIN clubs a ON a.id=f.away_club_id
+               LEFT JOIN tournaments t ON t.id=f.tournament_id
                WHERE f.game_state_id=%s AND f.status='scheduled'
                  AND f.matchday=%s AND f.tournament_id=%s
                  AND (%s::date IS NULL OR f.match_date::date<=%s::date)
@@ -7231,8 +7404,10 @@ def simulate_matchday(
     else:
         rows = conn.execute(
             """SELECT f.*,h.name AS home_name,a.name AS away_name,
-                      h.reputation AS home_rep,a.reputation AS away_rep
+                      h.reputation AS home_rep,a.reputation AS away_rep,
+                      t.tournament_type,t.format AS tournament_format
                FROM fixtures f JOIN clubs h ON h.id=f.home_club_id JOIN clubs a ON a.id=f.away_club_id
+               LEFT JOIN tournaments t ON t.id=f.tournament_id
                WHERE f.game_state_id=%s AND f.status='scheduled' AND f.match_date::date=%s
                ORDER BY f.match_date,f.id""",
             (save["id"], match_date),
@@ -7281,7 +7456,12 @@ def simulate_matchday(
             ),
         )
         fixture.update(result)
-        update_table(conn, fixture)
+        tournament_format = dict(fixture.get("tournament_format") or {})
+        if (
+            tournament_format.get("competition_format") != "uefa_swiss"
+            or str(fixture.get("stage") or "") == "League phase"
+        ):
+            update_table(conn, fixture)
         home_condition = "win" if result["home_score"] > result["away_score"] else "loss" if result["home_score"] < result["away_score"] else "draw"
         away_condition = "win" if result["away_score"] > result["home_score"] else "loss" if result["away_score"] < result["home_score"] else "draw"
         update_player_condition(conn, str(save["id"]), str(fixture["home_club_id"]), str(fixture["id"]), home_condition)
@@ -7625,11 +7805,15 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
         conn, save, match_date, int(next_round["matchday"]), str(next_round["tournament_id"]),
         through_date=match_date,
     )
+    training_changes = advance_individual_training(
+        conn,str(save["id"]),None,match_date,str(save["managed_club_id"])
+    )
     return {
         "ok": True,
         "matchday": int(next_round["matchday"]),
         "matchday_date": match_date.isoformat(),
         "matches_simulated": len(completed),
+        "players_trained": training_changes,
         "results": manager_results,
         "manager_result": manager_results[0] if manager_results else None,
     }
@@ -7669,7 +7853,9 @@ def advance_game_to_date(
         )
         matches_simulated += len(completed)
         manager_results.extend(own_results)
-    training_changes=advance_individual_training(conn,str(save["id"]),None,target_date)
+    training_changes=advance_individual_training(
+        conn,str(save["id"]),None,target_date,str(save["managed_club_id"])
+    )
     conn.execute(
         """UPDATE game_states SET game_date=%s,simulation_cursor=%s,
                   last_autosave_at=now(),updated_at=now() WHERE id=%s""",
