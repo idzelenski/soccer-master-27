@@ -324,7 +324,8 @@ def test_world_domestic_leagues_and_uefa_match_dates_are_complete():
     )[0]
     assert "club_id<>%s::uuid" in training
     assert 'keeper_focuses = ("diving","handling","kicking","reflexes","positioning")' in training
-    assert 'UPDATE players SET training_focus=%s,training_last_date=%s' in training
+    assert 'UPDATE players SET training_focus=%s,attributes=%s,overall=%s' in training
+    assert "cursor.executemany(" in training
 
 
 
