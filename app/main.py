@@ -1496,8 +1496,7 @@ def reschedule_fixtures_with_rest(
         """SELECT f.id,f.match_date,f.home_club_id,f.away_club_id,f.season,
                   coalesce(t.tier,99)::int AS tournament_tier
            FROM fixtures f LEFT JOIN tournaments t ON t.id=f.tournament_id
-           WHERE f.game_state_id=%s AND f.status='scheduled'
-             AND f.match_date >= %s::date"""+season_filter+"""
+           WHERE f.game_state_id=%s AND f.status='scheduled'"""+season_filter+"""
            ORDER BY f.match_date,tournament_tier,f.matchday,f.id""",
         params,
     ).fetchall()
