@@ -413,3 +413,8 @@
 ## 106. SM27 — RESTORE MONTHLY INCOMING OFFER QUERY — 2026-12-01
 - Rebuilt the entire monthly incoming-offer counter SQL after compileall caught a truncated query string. The count now uses the career's in-game date stored in offer terms and covers the full current month.
 - Added transfer-list flags/minimum fee to the managed-player shortlist and the buyer's league tier to the incoming-bidder query, so the market can apply transfer-list and division rules.
+
+
+## 107. SM27 — REMOVE DUPLICATED MAIN.PY TAIL — 2026-12-01
+- Removed the accidental duplicate block appended after the first /api/data-status endpoint. The app now has one copy of match simulation, game advance, tournament and standings routes.
+- Completed the retained incoming transfer query fields for the transfer-list state/minimum fee and the buyer's league tier. This makes the minimum asking price and division filters operate on actual selected data.
