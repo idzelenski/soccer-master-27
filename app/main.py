@@ -2759,8 +2759,7 @@ def respond_to_incoming_offer(
              AND coalesce(original_data->>'roster_excluded','false')<>'true'""",
         (save["id"], save["managed_club_id"]),
     ).fetchone()
-    if int(squad_size["n"] or 0) <= 16:
-        raise HTTPException(status_code=409, detail="Нельзя отпускать игрока: в составе должно остаться не менее 16 футболистов")
+    ensure_player_can_leave_club(conn,str(save["id"]),str(save["managed_club_id"]),str(offer["player_id"]))
     active = conn.execute(
         """SELECT id FROM sm27_transfer_deals
            WHERE game_state_id=%s AND player_source_id=%s
@@ -3610,6 +3609,14 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
                             + GREATEST(-3,LEAST(0,ROUND((coalesce(p.sharpness,85)-85)*0.02-coalesce(p.fatigue,0)*0.015)::int))
                           )) AS dynamic_overall,
                   p.potential,p.market_value,p.market_value_source,p.weekly_wage,p.contract_end,
+                  (SELECT c.budget FROM clubs c WHERE c.id=p.club_id AND c.game_state_id=p.game_state_id) AS club_budget,
+                  (SELECT count(*)::int FROM players roster
+                   WHERE roster.game_state_id=p.game_state_id AND roster.club_id=p.club_id
+                     AND coalesce(roster.original_data->>'roster_excluded','false')<>'true') AS club_squad_size,
+                  (SELECT count(*)::int FROM players roster
+                   WHERE roster.game_state_id=p.game_state_id AND roster.club_id=p.club_id
+                     AND roster.position='GK'
+                     AND coalesce(roster.original_data->>'roster_excluded','false')<>'true') AS club_goalkeeper_count,
                   p.contract_signing_bonus,p.appearance_bonus,p.goal_bonus,p.clean_sheet_bonus,p.release_clause,
                   p.transfer_listed,p.transfer_list_min_fee,p.transfer_listed_at,p.loan_parent_club_id,
                   p.fatigue,p.form,p.morale,p.sharpness,p.position_training_target,
@@ -3870,6 +3877,55 @@ def update_player_transfer_listing(player_id: str, body: TransferListingIn, mana
     }
 
 
+def ensure_player_can_leave_club(
+    conn: Connection, game_state_id: str, club_id: str, player_id: str
+) -> None:
+    """Keep 16 active squad places and one goalkeeper after pending departures."""
+    player = conn.execute(
+        """SELECT position FROM players
+           WHERE id=%s AND game_state_id=%s AND club_id=%s
+             AND coalesce(original_data->>'roster_excluded','false')<>'true'
+           FOR UPDATE""",
+        (player_id, game_state_id, club_id),
+    ).fetchone()
+    if not player:
+        raise HTTPException(status_code=409, detail="Игрок больше не принадлежит этому клубу")
+    counts = conn.execute(
+        """SELECT count(*)::int AS squad_size,
+                  count(*) FILTER (WHERE p.position='GK')::int AS goalkeeper_count,
+                  count(*) FILTER (WHERE EXISTS (
+                      SELECT 1 FROM sm27_transfer_deals d
+                      WHERE d.game_state_id=p.game_state_id AND d.player_source_id=p.external_id
+                        AND d.selling_club_id=p.club_id AND d.stage='pending_arrival'
+                  ))::int AS pending_departures,
+                  count(*) FILTER (WHERE p.position='GK' AND EXISTS (
+                      SELECT 1 FROM sm27_transfer_deals d
+                      WHERE d.game_state_id=p.game_state_id AND d.player_source_id=p.external_id
+                        AND d.selling_club_id=p.club_id AND d.stage='pending_arrival'
+                  ))::int AS pending_goalkeeper_departures
+           FROM players p
+           WHERE p.game_state_id=%s AND p.club_id=%s
+             AND coalesce(p.original_data->>'roster_excluded','false')<>'true'""",
+        (game_state_id, club_id),
+    ).fetchone()
+    remaining = int(counts["squad_size"] or 0) - int(counts["pending_departures"] or 0) - 1
+    remaining_gk = (
+        int(counts["goalkeeper_count"] or 0)
+        - int(counts["pending_goalkeeper_departures"] or 0)
+        - (1 if player["position"] == "GK" else 0)
+    )
+    if remaining < 16:
+        raise HTTPException(
+            status_code=409,
+            detail="Нельзя отпустить игрока: после согласованных уходов в клубе должно остаться минимум 16 футболистов.",
+        )
+    if remaining_gk < 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Нельзя отпустить последнего вратаря. В клубе должен остаться хотя бы один GK.",
+        )
+
+
 @app.post("/api/players/{player_id}/terminate-contract")
 def terminate_player_contract(player_id: str, manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     save=require_save(conn,str(manager["id"]))
@@ -3886,14 +3942,7 @@ def terminate_player_contract(player_id: str, manager: dict = Depends(manager_de
         raise HTTPException(status_code=404,detail="Игрок не найден в твоём составе")
     if player.get("loan_parent_club_id"):
         raise HTTPException(status_code=409,detail="Игрок находится в аренде: расторгнуть контракт нельзя")
-    roster = conn.execute(
-        """SELECT count(*)::int AS n,count(*) FILTER (WHERE position='GK')::int AS gk
-           FROM players WHERE game_state_id=%s AND club_id=%s
-             AND coalesce(original_data->>'roster_excluded','false')<>'true'""",
-        (save["id"],save["managed_club_id"]),
-    ).fetchone()
-    if int(roster["n"] or 0)<=16 or (player.get("position")=="GK" and int(roster["gk"] or 0)<=1):
-        raise HTTPException(status_code=409,detail="Нельзя расторгнуть контракт: в составе должно оставаться минимум 16 игроков и хотя бы один вратарь")
+    ensure_player_can_leave_club(conn,str(save["id"]),str(save["managed_club_id"]),str(player_id))
     old_wage=int(player["weekly_wage"] or 0)
     old_end=player.get("contract_end")
     payout=remaining_contract_salary(old_wage,old_end,game_date)
