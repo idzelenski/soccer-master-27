@@ -7542,14 +7542,14 @@ def update_players_after_matchday(
             )
     bonus_rows = conn.execute(
         """SELECT p.club_id,
-                  sum(CASE WHEN s.minutes_played>0 THEN p.appearance_bonus ELSE 0 END
-                      + p.goal_bonus*coalesce(s.goals,0)
-                      + p.clean_sheet_bonus*CASE WHEN coalesce(s.clean_sheet,false) THEN 1 ELSE 0 END)::bigint AS bonus_total
+                  sum(CASE WHEN p.appearance_bonus_threshold=0 AND s.minutes_played>0 THEN p.appearance_bonus ELSE 0 END
+                      + CASE WHEN p.goal_bonus_threshold=0 THEN p.goal_bonus*coalesce(s.goals,0) ELSE 0 END
+                      + CASE WHEN p.clean_sheet_bonus_threshold=0 THEN p.clean_sheet_bonus*CASE WHEN coalesce(s.clean_sheet,false) THEN 1 ELSE 0 END ELSE 0 END)::bigint AS bonus_total
            FROM fixture_player_stats s JOIN players p ON p.id=s.player_id AND p.game_state_id=s.game_state_id
            WHERE s.game_state_id=%s AND s.fixture_id=ANY(%s) GROUP BY p.club_id
-           HAVING sum(CASE WHEN s.minutes_played>0 THEN p.appearance_bonus ELSE 0 END
-                      + p.goal_bonus*coalesce(s.goals,0)
-                      + p.clean_sheet_bonus*CASE WHEN coalesce(s.clean_sheet,false) THEN 1 ELSE 0 END)>0""",
+           HAVING sum(CASE WHEN p.appearance_bonus_threshold=0 AND s.minutes_played>0 THEN p.appearance_bonus ELSE 0 END
+                      + CASE WHEN p.goal_bonus_threshold=0 THEN p.goal_bonus*coalesce(s.goals,0) ELSE 0 END
+                      + CASE WHEN p.clean_sheet_bonus_threshold=0 THEN p.clean_sheet_bonus*CASE WHEN coalesce(s.clean_sheet,false) THEN 1 ELSE 0 END ELSE 0 END)>0""",
         (game_state_id,fixture_ids),
     ).fetchall()
     for bonus_row in bonus_rows:
@@ -7557,6 +7557,46 @@ def update_players_after_matchday(
             "UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
             (int(bonus_row["bonus_total"] or 0),bonus_row["club_id"],game_state_id),
         )
+    # Pay each contract milestone exactly once after the agreed threshold is reached.
+    conn.execute(
+        """WITH progress AS (
+               SELECT p.id,p.appearance_bonus,p.appearance_bonus_threshold,p.appearance_bonus_paid,
+                      p.goal_bonus,p.goal_bonus_threshold,p.goal_bonus_paid,p.clean_sheet_bonus,
+                      p.clean_sheet_bonus_threshold,p.clean_sheet_bonus_paid,
+                      count(*) FILTER (WHERE s.minutes_played>0)::int AS appearances,
+                      coalesce(sum(s.goals),0)::int AS goals,
+                      count(*) FILTER (WHERE s.clean_sheet)::int AS clean_sheets
+               FROM players p
+               JOIN fixture_player_stats s ON s.player_id=p.id AND s.game_state_id=p.game_state_id
+               JOIN fixtures f ON f.id=s.fixture_id AND f.game_state_id=s.game_state_id AND f.status='completed'
+                 AND f.match_date::date>=coalesce(p.contract_terms_start,'0001-01-01'::date)
+               WHERE p.game_state_id=%s AND p.club_id IS NOT NULL
+                 AND ((p.appearance_bonus_threshold>0 AND p.appearance_bonus>0 AND NOT p.appearance_bonus_paid)
+                   OR (p.goal_bonus_threshold>0 AND p.goal_bonus>0 AND NOT p.goal_bonus_paid)
+                   OR (p.clean_sheet_bonus_threshold>0 AND p.clean_sheet_bonus>0 AND NOT p.clean_sheet_bonus_paid))
+               GROUP BY p.id,p.appearance_bonus,p.appearance_bonus_threshold,p.appearance_bonus_paid,
+                        p.goal_bonus,p.goal_bonus_threshold,p.goal_bonus_paid,
+                        p.clean_sheet_bonus,p.clean_sheet_bonus_threshold,p.clean_sheet_bonus_paid
+           ), paid AS (
+               UPDATE players p SET
+                 appearance_bonus_paid=p.appearance_bonus_paid OR (t.appearance_bonus_threshold>0 AND t.appearances>=t.appearance_bonus_threshold),
+                 goal_bonus_paid=p.goal_bonus_paid OR (t.goal_bonus_threshold>0 AND t.goals>=t.goal_bonus_threshold),
+                 clean_sheet_bonus_paid=p.clean_sheet_bonus_paid OR (t.clean_sheet_bonus_threshold>0 AND t.clean_sheets>=t.clean_sheet_bonus_threshold),
+                 updated_at=now()
+               FROM progress t WHERE p.id=t.id
+                 AND ((t.appearance_bonus_threshold>0 AND NOT t.appearance_bonus_paid AND t.appearances>=t.appearance_bonus_threshold)
+                   OR (t.goal_bonus_threshold>0 AND NOT t.goal_bonus_paid AND t.goals>=t.goal_bonus_threshold)
+                   OR (t.clean_sheet_bonus_threshold>0 AND NOT t.clean_sheet_bonus_paid AND t.clean_sheets>=t.clean_sheet_bonus_threshold))
+               RETURNING p.club_id,
+                 CASE WHEN t.appearance_bonus_threshold>0 AND NOT t.appearance_bonus_paid AND t.appearances>=t.appearance_bonus_threshold THEN t.appearance_bonus ELSE 0 END
+                 + CASE WHEN t.goal_bonus_threshold>0 AND NOT t.goal_bonus_paid AND t.goals>=t.goal_bonus_threshold THEN t.goal_bonus ELSE 0 END
+                 + CASE WHEN t.clean_sheet_bonus_threshold>0 AND NOT t.clean_sheet_bonus_paid AND t.clean_sheets>=t.clean_sheet_bonus_threshold THEN t.clean_sheet_bonus ELSE 0 END AS amount
+           ), totals AS (SELECT club_id,sum(amount)::bigint AS amount FROM paid GROUP BY club_id)
+           UPDATE clubs c SET budget=c.budget-t.amount,updated_at=now()
+           FROM totals t WHERE c.id=t.club_id AND c.game_state_id=%s""",
+        (game_state_id,game_state_id),
+    )
+
     return {"players": len(updates), "overall_changes": total_overall_change}
 
 
