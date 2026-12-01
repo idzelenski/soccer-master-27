@@ -492,7 +492,7 @@ def test_domestic_cups_use_one_bracket_engine_and_include_the_full_championship(
         "CORE_EUROPEAN_LEAGUES = (",1
     )[0]
     assert "timedelta(days=10)" in bracket
-    assert "reschedule_fixtures_with_rest(" in bracket
+    assert "reschedule_fixtures_with_rest(" not in bracket
     assert "home_penalties" in bracket and "away_penalties" in bracket
 
 
