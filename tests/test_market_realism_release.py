@@ -51,7 +51,10 @@ def test_match_simulation_batches_player_development_once_per_round():
         '@app.post("/api/game/advance")', 1
     )[0]
     assert simulation.count("update_players_after_matchday(") == 1
-    assert "[uuid.UUID(result[\"fixture_id\"]) for result in completed]" in simulation
+    assert "fixture_ids.append(uuid.UUID(str(fixture[\"id\"])))" in simulation
+    assert "update_matchday_tables(conn,table_fixtures)" in simulation
+    assert "update_player_conditions_for_matchday(" in simulation
+    assert "FROM (VALUES" in simulation
     advance = main.split('@app.post("/api/game/advance")', 1)[1].split(
         '@app.post("/api/game/advance-to-date")', 1
     )[0]
@@ -152,11 +155,18 @@ def test_individual_training_has_weekly_progress_and_role_specific_attributes():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert "def advance_individual_training(" in main
-    assert "sessions = max(0,(training_date-last_date).days//7)" in main
-    assert "progress = max(0,int(player.get(\"training_progress\") or 0))+12*sessions" in main
-    assert "advance_individual_training(" in main
-    assert "managed_club_id" in main
+    training = main.split("def advance_individual_training(",1)[1].split(
+        "def advance_position_training(",1
+    )[0]
+    assert "sessions = max(0,(training_date-last_date).days//7)" in training
+    assert "progress = (progress+12) % 100" in training
+    assert "attributes[primary] = min(99" in training
+    assert "attributes[secondary] = min(99" in training
+    assert "rng.random() < 0.33" in training
+    assert "rng.random() < 0.025" in training
+    assert "cursor.executemany(" in training
     assert "save-individual-training" in js
+    assert "Развитие позиции" not in js
 
 
 
@@ -307,10 +317,69 @@ def test_world_domestic_leagues_and_uefa_match_dates_are_complete():
     assert 'def uefa_league_phase_start_date(' in main
     assert 'date(int(str(season)[:4]),9,15)' in main
     assert 'uefa_league_phase_start_date(season,start_date)' in main
-    assert 'str(fixture.get("stage") or "") == "League phase"' in main
+    assert 'str(fixture.get("stage") or "") != "League phase"' in main
     training = main.split("def advance_individual_training(", 1)[1].split(
         "def advance_position_training(", 1
     )[0]
     assert "club_id<>%s::uuid" in training
     assert 'choices = ("diving","handling","reflexes","positioning","kicking")' in training
     assert 'UPDATE players SET training_focus=%s,training_last_date=%s' in training
+
+
+
+def test_2026_27_uefa_participants_are_real_and_never_duplicated():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    source_ids = main.split("UEFA_2026_SOURCE_IDS = {",1)[1].split("\n}",1)[0]
+    groups = re.findall(r'"(SM27-(?:UCL|UEL|UECL))": \(([\s\S]*?)\)',source_ids)
+    assert len(groups) == 3
+    by_comp = {code: re.findall(r'"([^"]+)"',values) for code,values in groups}
+    assert set(by_comp) == {"SM27-UCL","SM27-UEL","SM27-UECL"}
+    assert all(len(items)==36 and len(set(items))==36 for items in by_comp.values())
+    all_ids = [item for items in by_comp.values() for item in items]
+    assert len(all_ids)==108 and len(set(all_ids))==108
+    assert "Q19467" not in by_comp["SM27-UCL"] and "Q19467" in by_comp["SM27-UEL"]
+    assert "Q1120838" in by_comp["SM27-UCL"]
+    assert all("Q1120838" not in by_comp[code] for code in ("SM27-UEL","SM27-UECL"))
+    assert "UEFA_QUALIFICATION_RULES" in main
+    assert '"RUS-L1": (2,2,2,1,2)' in main
+    assert "country_counts.get(country,0)>=2" in main
+
+
+def test_rest_rescheduler_enforces_two_clear_days_and_repairs_overdue_fixtures():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    rescheduler=main.split("def reschedule_fixtures_with_rest(",1)[1].split(
+        "def create_uefa_league_phase_schedule(",1
+    )[0]
+    assert "last_by_club" in rescheduler
+    assert "home_last+timedelta(days=3)" in rescheduler
+    assert "away_last+timedelta(days=3)" in rescheduler
+    assert "max(old_day,start_date)" in rescheduler
+    assert "f.status='scheduled'" in rescheduler
+    assert "cursor.executemany(" in rescheduler
+
+
+def test_2026_ballon_dor_fixed_winners_and_future_seasons_simulated():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    fixed=main.split("def publish_2026_ballondor_news(",1)[1].split(
+        "def finalize_season_awards(",1
+    )[0]
+    assert "date(2026,10,30)" in fixed
+    assert '"Harry Kane"' in fixed
+    assert '"Alexia Putellas"' in fixed
+    assert '"Lamine Yamal"' in fixed
+    assert '"Vicky López"' in fixed
+    assert "ON CONFLICT (game_state_id,event_key) DO NOTHING" in fixed
+    final=main.split("def finalize_season_awards(",1)[1].split("def advance_game(",1)[0]
+    assert '("ballon_dor","Золотой мяч",player_of_season,ballon_score)' in final
+
+
+def test_standings_are_set_based_and_other_tournament_tab_is_separate():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    assert "WITH match_results AS" in main
+    assert "row_number() OVER(PARTITION BY club_id ORDER BY match_date DESC,fixture_id DESC)" in main
+    assert "is_participant" in main
+    assert "other-tournaments" in js
+    assert "allRows.filter(item => item.is_participant)" in js
+    assert "allRows.filter(item => !item.is_participant)" in js
+    assert "Плей-офф" in js and "Стыковые матчи" in js
