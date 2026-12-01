@@ -8854,8 +8854,11 @@ def advance_game_to_date(
     current_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     if target_date < current_date:
         raise HTTPException(status_code=409, detail="Нельзя перемотать карьеру назад")
-    ensure_domestic_cups(conn,str(save["id"]),str(save.get("season") or ""),current_date)
-    reschedule_fixtures_with_rest(conn,str(save["id"]),current_date,str(save.get("season") or ""))
+    cup_fixtures_created=ensure_domestic_cups(
+        conn,str(save["id"]),str(save.get("season") or ""),current_date
+    )
+    if cup_fixtures_created:
+        reschedule_fixtures_with_rest(conn,str(save["id"]),current_date,str(save.get("season") or ""))
     calendar_year_season = bool((save.get("game_settings") or {}).get("calendar_year_season"))
     season_start_year = int(str(save.get("season") or "2026/27")[:4])
     season_end = date(season_start_year, 12, 31) if calendar_year_season else date(season_start_year + 1, 6, 30)
