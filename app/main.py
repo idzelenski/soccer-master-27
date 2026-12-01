@@ -1295,6 +1295,514 @@ def create_schedule(
             )
 
 
+
+
+CORE_EUROPEAN_LEAGUES = ("PRT-PL", "TUR-SL", "NLD-ED", "BEL-PL")
+UEFA_COMPETITIONS = (
+    ("SM27-UCL", "UEFA Champions League", 8),
+    ("SM27-UEL", "UEFA Europa League", 8),
+    ("SM27-UECL", "UEFA Conference League", 6),
+)
+
+
+def create_uefa_league_phase_schedule(
+    conn: Connection, game_state_id: str, tournament_id: str, season: str,
+    start_date: date, matches_per_team: int,
+) -> int:
+    """Create a 36-club UEFA-style Swiss league phase with balanced home/away games."""
+    memberships = conn.execute(
+        """SELECT club_id FROM club_tournaments
+           WHERE game_state_id=%s AND tournament_id=%s AND season=%s
+           ORDER BY club_id""",
+        (game_state_id,tournament_id,season),
+    ).fetchall()
+    team_ids = [str(row["club_id"]) for row in memberships]
+    if len(team_ids) != 36:
+        raise ValueError(f"UEFA league phase requires 36 clubs, got {len(team_ids)}")
+    existing = conn.execute(
+        """SELECT count(*)::int AS n FROM fixtures
+           WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+        (game_state_id,tournament_id,season),
+    ).fetchone()
+    if int(existing["n"] or 0):
+        return 0
+
+    seed = int(hashlib.sha256(
+        f"{game_state_id}:{tournament_id}:{season}:uefa-draw".encode("utf-8")
+    ).hexdigest()[:8],16)
+    random.Random(seed).shuffle(team_ids)
+    rounds = round_robin(team_ids)[:matches_per_team]
+    edges: list[tuple[int,str,str]] = []
+    adjacency: dict[str,list[int]] = {team_id:[] for team_id in team_ids}
+    for round_index,games in enumerate(rounds):
+        for home_id,away_id in games:
+            edge_id=len(edges)
+            edges.append((round_index,home_id,away_id))
+            adjacency[home_id].append(edge_id)
+            adjacency[away_id].append(edge_id)
+
+    other_end: dict[int,dict[str,str]] = {
+        edge_id:{home_id:away_id,away_id:home_id}
+        for edge_id,(_,home_id,away_id) in enumerate(edges)
+    }
+    unused=set(range(len(edges)))
+    orientation: dict[int,tuple[str,str]]={}
+    while unused:
+        start=next(team_id for team_id in team_ids if any(edge in unused for edge in adjacency[team_id]))
+        stack=[start]
+        circuit=[]
+        while stack:
+            node=stack[-1]
+            edge_id=next((edge for edge in adjacency[node] if edge in unused),None)
+            if edge_id is None:
+                circuit.append(stack.pop())
+                continue
+            unused.remove(edge_id)
+            stack.append(other_end[edge_id][node])
+        circuit.reverse()
+        for left,right in zip(circuit,circuit[1:]):
+            edge_id=next(
+                edge for edge in adjacency[left]
+                if edge in unused or edge not in orientation
+                if other_end[edge][left]==right
+            )
+            orientation[edge_id]=(left,right)
+
+    # An Euler orientation gives every club exactly half of its games at home.
+    rows=[]
+    year=int(str(season)[:4])
+    first_date=date(year+1,9,15)
+    for round_index in range(matches_per_team):
+        match_date=first_date+timedelta(days=18*round_index)
+        game_index=0
+        for edge_id,(edge_round,_,_) in enumerate(edges):
+            if edge_round!=round_index:
+                continue
+            home_id,away_id=orientation[edge_id]
+            kickoff=datetime.combine(match_date,datetime.min.time()).replace(tzinfo=timezone.utc)+timedelta(hours=17+(game_index%3))
+            rows.append((
+                game_state_id,tournament_id,season,kickoff,round_index+1,
+                "League phase",1,home_id,away_id,
+            ))
+            game_index+=1
+    with conn.cursor() as cursor:
+        cursor.executemany(
+            """INSERT INTO fixtures (
+                   game_state_id,tournament_id,season,match_date,matchday,stage,leg,
+                   home_club_id,away_club_id,status
+               ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'scheduled')
+               ON CONFLICT (game_state_id,tournament_id,season,match_date,home_club_id,away_club_id)
+               DO NOTHING""",
+            rows,
+        )
+    return len(rows)
+
+
+def _ensure_career_world_rosters(
+    conn: Connection, game_state_id: str, pool_rows: list[dict], game_date: date,
+) -> tuple[dict[str,str],int]:
+    """Ensure club identities and import any missing real source players in one batch."""
+    club_ids: dict[str,str]={}
+    pool_by_source={str(row["source_id"]):dict(row) for row in pool_rows}
+    for source_id,pool_row in pool_by_source.items():
+        club_ids[source_id]=make_club(conn,game_state_id,pool_row)
+
+    source_ids=list(pool_by_source)
+    if not source_ids:
+        return club_ids,0
+    rows=conn.execute(
+        """SELECT b.source_id,b.club_source_id,b.name,b.nationality,b.date_of_birth,
+                  b.source_position,b.market_value_eur,b.market_value_as_of,b.source_name,b.source_url,
+                  b.fc27_player_id,b.fc27_position,b.fc27_overall,b.fc27_potential,b.fc27_attributes,
+                  b.baseline_age,b.baseline_position,b.baseline_overall,b.baseline_potential,
+                  b.baseline_market_value,b.baseline_market_value_as_of,b.baseline_market_value_source,
+                  b.baseline_weekly_wage,b.baseline_contract_end,b.baseline_attributes,
+                  b.baseline_profile_source,b.baseline_source_name,b.baseline_source_url,
+                  b.baseline_wage_source
+           FROM sm27_player_baseline_catalog b
+           WHERE b.club_source_id=ANY(%s)
+             AND NOT EXISTS (
+                 SELECT 1 FROM players p
+                 WHERE p.game_state_id=%s AND p.external_id=b.source_id
+             )
+           ORDER BY b.club_source_id,b.name""",
+        (source_ids,game_state_id),
+    ).fetchall()
+    inserts=[]
+    for raw in rows:
+        player=dict(raw)
+        pool=pool_by_source[str(player["club_source_id"])]
+        club_id=club_ids[str(player["club_source_id"])]
+        dob=player.get("date_of_birth")
+        age=int(player.get("baseline_age") or (
+            max(16,min(43,int((game_date-dob).days/365.2425))) if dob else 24
+        ))
+        position=normalise_player_position(
+            player.get("baseline_position") or player.get("fc27_position")
+            or player.get("source_position") or "CM",
+            str(player["source_id"]),
+        )
+        overall=int(player.get("baseline_overall") or player.get("fc27_overall") or overall_from_market_value(
+            int(player.get("market_value_eur") or 0),age,int(pool.get("team_strength") or 50),
+            int(hashlib.sha1(str(player["source_id"]).encode()).hexdigest()[:8],16),
+        ))
+        potential=int(player.get("baseline_potential") or player.get("fc27_potential") or max(
+            overall,potential_from_overall(overall,age,int(hashlib.sha1(str(player["source_id"]).encode()).hexdigest()[:8],16))
+        ))
+        attributes=dict(player.get("baseline_attributes") or player.get("fc27_attributes") or {})
+        if not attributes:
+            attributes=player_attributes(overall,position,str(player["source_id"]))
+        market_value=int(player.get("baseline_market_value") or player.get("market_value_eur") or 0)
+        market_source=player.get("baseline_market_value_source") or (
+            "Transfermarkt" if int(player.get("market_value_eur") or 0)>0 else "SM27 estimate"
+        )
+        if market_value<=0:
+            market_value=estimated_market_value(
+                overall,potential,age,pool.get("league_name") or "",pool.get("country") or "",attributes
+            )
+        wage=int(player.get("baseline_weekly_wage") or estimated_weekly_wage(
+            overall,age,int(pool.get("team_strength") or 50),str(player["name"])
+        ))
+        contract_end=player.get("baseline_contract_end") or estimated_contract_end(age,str(player["source_id"]))
+        active_club_id=None if contract_end<game_date else club_id
+        profile_source=player.get("baseline_profile_source") or (
+            "EA SPORTS FC 27 official ratings database" if player.get("fc27_player_id")
+            else "SM27 estimate — player not matched in FC 27 ratings database"
+        )
+        source_name=player.get("baseline_source_name") or player.get("source_name") or "OpenFootballBase"
+        source_url=player.get("baseline_source_url") or player.get("source_url")
+        wage_source=player.get("baseline_wage_source") or "SM27 career wage model"
+        original_data={
+            "sm27_baseline":player_baseline_snapshot(overall,potential,market_value,attributes),
+            "market_value_source":market_source,
+            "market_value_as_of":_json_safe_date(player.get("baseline_market_value_as_of") or player.get("market_value_as_of")),
+            "market_value_model":"league-age-ovr-potential-attributes-v1" if market_source=="SM27 estimate" else None,
+            "game_rating_type":"EA SPORTS FC 27" if player.get("fc27_player_id") else "SM27 estimate",
+            "wage_source":wage_source,
+        }
+        inserts.append((
+            game_state_id,active_club_id,str(player["source_id"]),player["name"],player.get("nationality"),
+            dob,age,position,overall,potential,market_value,wage,contract_end,
+            Jsonb(attributes),Jsonb(original_data),source_name,source_url,
+            flag_for_nationality(player.get("nationality")),profile_source,player.get("fc27_player_id"),
+            market_source,
+        ))
+    if inserts:
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """INSERT INTO players (
+                       game_state_id,club_id,external_id,name,nationality,birth_date,age,position,
+                       secondary_positions,overall,potential,market_value,weekly_wage,contract_end,
+                       attributes,original_data,source_name,source_url,form,morale,sharpness,
+                       nationality_flag,profile_source,fc27_player_id,market_value_source
+                   ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,ARRAY[]::text[],%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                             50,70,85,%s,%s,%s,%s)
+                   ON CONFLICT (game_state_id,external_id) DO NOTHING""",
+                inserts,
+            )
+    return club_ids,len(inserts)
+
+
+def ensure_world_career_competitions(
+    conn: Connection, game_state_id: str, season: str, start_date: date,
+    selected_league_code: str | None = None, create_schedules: bool = True,
+) -> dict:
+    """Add the four fully sourced target leagues and three UEFA competitions to a save."""
+    game_date=start_date
+    league_rows=conn.execute(
+        """SELECT source_id,club_name,country,country_iso,league_name,league_code,league_level,
+                  division,stadium,stadium_capacity,colors_hex,logo_url,continent,fifa_stars,team_strength
+           FROM sm27_club_pool
+           WHERE league_code=ANY(%s) AND has_squad=true AND squad_count>=16
+           ORDER BY league_code,sort_rank,club_name""",
+        [list(CORE_EUROPEAN_LEAGUES)],
+    ).fetchall()
+    pool_rows=[dict(row) for row in league_rows]
+    leagues_by_code: dict[str,list[dict]]={}
+    for row in pool_rows:
+        leagues_by_code.setdefault(str(row["league_code"]),[]).append(row)
+    for code in CORE_EUROPEAN_LEAGUES:
+        if code==selected_league_code:
+            continue
+        rows=leagues_by_code.get(code,[])
+        if len(rows)<16:
+            LOGGER.warning("Skipping incomplete career league %s: only %s clubs with verified squads",code,len(rows))
+            continue
+        league=rows[0]
+        tournament=conn.execute(
+            """INSERT INTO tournaments (code,name,country,continent,tournament_type,tier,format,active,logo_url)
+               VALUES (%s,%s,%s,'UEFA','league',%s,%s,true,%s)
+               ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,country=EXCLUDED.country,
+                 continent='UEFA',tournament_type='league',tier=EXCLUDED.tier,format=EXCLUDED.format,
+                 active=true,logo_url=coalesce(tournaments.logo_url,EXCLUDED.logo_url)
+               RETURNING id""",
+            (
+                "SM27-"+code,league["league_name"],league["country"],league["league_level"] or 1,
+                Jsonb({"points_win":3,"points_draw":1,"season":season,"calendar_year":False}),
+                tournament_logo_url(league["league_name"],league["country"]),
+            ),
+        ).fetchone()
+        club_ids,_=_ensure_career_world_rosters(conn,game_state_id,rows,game_date)
+        teams=[]
+        for row in rows:
+            source_id=str(row["source_id"])
+            teams.append({
+                "id":club_ids[source_id],"name":row["club_name"],
+                "reputation":int(row.get("team_strength") or round(float(row.get("fifa_stars") or 2.5)*20)),
+            })
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season)
+                   VALUES (%s,%s,%s,%s) ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
+                [(game_state_id,tournament["id"],team["id"],season) for team in teams],
+            )
+        existing=conn.execute(
+            """SELECT count(*)::int AS n FROM fixtures
+               WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+            (game_state_id,tournament["id"],season),
+        ).fetchone()
+        if create_schedules and int(existing["n"] or 0)==0:
+            create_schedule(conn,game_state_id,str(tournament["id"]),teams,season=season,start_date=start_date)
+
+    # Seed 108 eligible European clubs, excluding Russian clubs while UEFA participation is suspended.
+    candidate_rows=conn.execute(
+        """SELECT source_id,club_name,country,country_iso,league_name,league_code,league_level,
+                  division,stadium,stadium_capacity,colors_hex,logo_url,continent,fifa_stars,team_strength,
+                  sort_rank,squad_count
+           FROM sm27_club_pool
+           WHERE continent='UEFA' AND has_squad=true AND squad_count>=16
+             AND league_code<>'RUS-L1'
+           ORDER BY coalesce(team_strength,0) DESC,coalesce(fifa_stars,0) DESC,
+                    league_level,sort_rank,club_name
+           LIMIT 108"""
+    ).fetchall()
+    candidates=[dict(row) for row in candidate_rows]
+    if len(candidates)!=108:
+        raise ValueError(f"UEFA competitions require 108 eligible clubs, found {len(candidates)}")
+    club_ids,_=_ensure_career_world_rosters(conn,game_state_id,candidates,game_date)
+    for index,(code,name,matches_per_team) in enumerate(UEFA_COMPETITIONS):
+        tournament=conn.execute(
+            """INSERT INTO tournaments (code,name,country,continent,tournament_type,tier,format,active,logo_url)
+               VALUES (%s,%s,'Europe','UEFA','league',%s,%s,true,%s)
+               ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,continent='UEFA',
+                 tournament_type='league',tier=EXCLUDED.tier,format=EXCLUDED.format,
+                 active=true,logo_url=coalesce(tournaments.logo_url,EXCLUDED.logo_url)
+               RETURNING id""",
+            (
+                code,name,index+1,
+                Jsonb({"competition_format":"uefa_swiss","matches_per_team":matches_per_team,
+                       "teams":36,"season":season,"draw_model":"strength-ranked-36-v1"}),
+                tournament_logo_url(name,"Europe"),
+            ),
+        ).fetchone()
+        tranche=candidates[index*36:(index+1)*36]
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season,group_name)
+                   VALUES (%s,%s,%s,%s,%s)
+                   ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
+                [
+                    (game_state_id,tournament["id"],club_ids[str(row["source_id"])],season,
+                     "Seed "+str(seed+1))
+                    for seed,row in enumerate(tranche)
+                ],
+            )
+        if create_schedules:
+            create_uefa_league_phase_schedule(
+                conn,game_state_id,str(tournament["id"]),season,start_date,matches_per_team
+            )
+    return {
+        "domestic_competitions":sum(1 for code in CORE_EUROPEAN_LEAGUES if code!=selected_league_code and len(leagues_by_code.get(code,[]))>=16),
+        "uefa_competitions":3,
+        "uefa_clubs":108,
+    }
+
+
+def _resolve_uefa_tie(
+    conn: Connection, game_state_id: str, tournament_id: str, season: str, tie_key: str,
+) -> tuple[str,str] | None:
+    fixtures=conn.execute(
+        """SELECT id,home_club_id,away_club_id,home_score,away_score,
+                  home_penalties,away_penalties,match_date
+           FROM fixtures
+           WHERE game_state_id=%s AND tournament_id=%s AND season=%s AND tie_key=%s
+             AND status='completed'
+           ORDER BY match_date,id""",
+        (game_state_id,tournament_id,season,tie_key),
+    ).fetchall()
+    if not fixtures:
+        return None
+    goals: dict[str,int]={}
+    for fixture in fixtures:
+        home=str(fixture["home_club_id"])
+        away=str(fixture["away_club_id"])
+        goals[home]=goals.get(home,0)+int(fixture["home_score"] or 0)
+        goals[away]=goals.get(away,0)+int(fixture["away_score"] or 0)
+    ranked=sorted(goals.items(),key=lambda item:item[1],reverse=True)
+    if len(ranked)<2:
+        return None
+    if ranked[0][1]!=ranked[1][1]:
+        return ranked[0][0],ranked[1][0]
+    latest=dict(fixtures[-1])
+    home=str(latest["home_club_id"])
+    away=str(latest["away_club_id"])
+    hp=latest.get("home_penalties")
+    ap=latest.get("away_penalties")
+    if hp is None or ap is None or hp==ap:
+        seed=int(hashlib.sha256(f"{tie_key}:penalties".encode()).hexdigest()[:8],16)
+        rng=random.Random(seed)
+        hp=4+rng.randint(0,3)
+        ap=3+rng.randint(0,2)
+        if hp==ap:
+            hp+=1
+        conn.execute(
+            """UPDATE fixtures SET home_penalties=%s,away_penalties=%s,
+                      went_to_penalties=true,extra_time=true
+               WHERE id=%s AND game_state_id=%s""",
+            (hp,ap,latest["id"],game_state_id),
+        )
+    winner,loser=(home,away) if int(hp)>int(ap) else (away,home)
+    return winner,loser
+
+
+def _create_uefa_ties(
+    conn: Connection, game_state_id: str, tournament_id: str, season: str,
+    stage: str, pairs: list[tuple[str,str]], start_date: date, matchday_base: int,
+    single_leg: bool=False,
+) -> int:
+    rows=[]
+    for index,(higher_seed,lower_seed) in enumerate(pairs,1):
+        tie_key=f"{season}:{stage}:{index}"
+        if single_leg:
+            rows.append((game_state_id,tournament_id,season,
+                datetime.combine(start_date,datetime.min.time()).replace(tzinfo=timezone.utc)+timedelta(hours=19),
+                matchday_base+1,stage,1,higher_seed,lower_seed,tie_key))
+        else:
+            first=start_date+timedelta(days=(index-1)%2)
+            second=start_date+timedelta(days=7+(index-1)%2)
+            rows.append((game_state_id,tournament_id,season,
+                datetime.combine(first,datetime.min.time()).replace(tzinfo=timezone.utc)+timedelta(hours=19),
+                matchday_base+1,stage,1,lower_seed,higher_seed,tie_key))
+            rows.append((game_state_id,tournament_id,season,
+                datetime.combine(second,datetime.min.time()).replace(tzinfo=timezone.utc)+timedelta(hours=19),
+                matchday_base+2,stage,2,higher_seed,lower_seed,tie_key))
+    with conn.cursor() as cursor:
+        cursor.executemany(
+            """INSERT INTO fixtures (
+                   game_state_id,tournament_id,season,match_date,matchday,stage,leg,
+                   home_club_id,away_club_id,tie_key,status
+               ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'scheduled')
+               ON CONFLICT(game_state_id,tournament_id,season,match_date,home_club_id,away_club_id)
+               DO NOTHING""",
+            rows,
+        )
+    return len(rows)
+
+
+def advance_uefa_bracket_stage(
+    conn: Connection, game_state_id: str, tournament_id: str, season: str,
+) -> dict:
+    """Advance a completed Swiss table into two-leg play-offs and UEFA-style knockouts."""
+    ranked_rows=conn.execute(
+        """SELECT ct.club_id,c.name,ct.points,ct.goal_difference,ct.goals_for
+           FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
+           WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+           ORDER BY ct.points DESC,ct.goal_difference DESC,ct.goals_for DESC,c.name""",
+        (game_state_id,tournament_id,season),
+    ).fetchall()
+    ranked=[dict(row) for row in ranked_rows]
+    if len(ranked)!=36:
+        return {"created":False,"winner":None}
+    stage_rows=conn.execute(
+        """SELECT DISTINCT stage FROM fixtures
+           WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+        (game_state_id,tournament_id,season),
+    ).fetchall()
+    stages={str(row["stage"] or "") for row in stage_rows}
+    latest=conn.execute(
+        """SELECT coalesce(max(match_date::date),%s::date) AS last_date
+           FROM fixtures WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+        (date(int(season[:4])+1,1,1),game_state_id,tournament_id,season),
+    ).fetchone()
+    next_date=latest["last_date"]+timedelta(days=14)
+
+    if "Play-off" not in stages:
+        pairs=[(str(ranked[8+i]["club_id"]),str(ranked[23-i]["club_id"])) for i in range(8)]
+        return {"created":_create_uefa_ties(
+            conn,game_state_id,tournament_id,season,"Play-off",pairs,next_date,8
+        )>0,"winner":None}
+
+    if "Round of 16" not in stages:
+        pairs=[]
+        for index in range(8):
+            higher=str(ranked[index]["club_id"])
+            seed_a=16-index
+            seed_b=17+index
+            resolved=_resolve_uefa_tie(
+                conn,game_state_id,tournament_id,season,f"{season}:Play-off:{index+1}"
+            )
+            if not resolved:
+                return {"created":False,"winner":None}
+            # UEFA's seeded R16 bracket matches each top-eight club to one play-off winner.
+            pairs.append((higher,resolved[0]))
+        return {"created":_create_uefa_ties(
+            conn,game_state_id,tournament_id,season,"Round of 16",pairs,next_date,10
+        )>0,"winner":None}
+
+    if "Quarter-final" not in stages:
+        winners=[]
+        for index in range(8):
+            resolved=_resolve_uefa_tie(
+                conn,game_state_id,tournament_id,season,f"{season}:Round of 16:{index+1}"
+            )
+            if not resolved:
+                return {"created":False,"winner":None}
+            winners.append(resolved[0])
+        pairs=[(winners[i],winners[i+1]) for i in range(0,8,2)]
+        return {"created":_create_uefa_ties(
+            conn,game_state_id,tournament_id,season,"Quarter-final",pairs,next_date,12
+        )>0,"winner":None}
+
+    if "Semi-final" not in stages:
+        winners=[]
+        for index in range(4):
+            resolved=_resolve_uefa_tie(
+                conn,game_state_id,tournament_id,season,f"{season}:Quarter-final:{index+1}"
+            )
+            if not resolved:
+                return {"created":False,"winner":None}
+            winners.append(resolved[0])
+        pairs=[(winners[0],winners[1]),(winners[2],winners[3])]
+        return {"created":_create_uefa_ties(
+            conn,game_state_id,tournament_id,season,"Semi-final",pairs,next_date,14
+        )>0,"winner":None}
+
+    if "Final" not in stages:
+        winners=[]
+        for index in range(2):
+            resolved=_resolve_uefa_tie(
+                conn,game_state_id,tournament_id,season,f"{season}:Semi-final:{index+1}"
+            )
+            if not resolved:
+                return {"created":False,"winner":None}
+            winners.append(resolved[0])
+        return {"created":_create_uefa_ties(
+            conn,game_state_id,tournament_id,season,"Final",[(winners[0],winners[1])],next_date,16,True
+        )>0,"winner":None}
+
+    final_winner=_resolve_uefa_tie(
+        conn,game_state_id,tournament_id,season,f"{season}:Final:1"
+    )
+    if not final_winner:
+        return {"created":False,"winner":None}
+    winner=conn.execute(
+        "SELECT id,name FROM clubs WHERE id=%s AND game_state_id=%s",
+        (final_winner[0],game_state_id),
+    ).fetchone()
+    return {"created":False,"winner":dict(winner) if winner else None}
+
+
+
 def refresh_ai_lineups() -> int:
     """Rebuild AI club XIs after official player matches change; preserve each manager's XI."""
     refreshed = 0
@@ -3601,7 +4109,14 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
     )
     conn.execute("UPDATE game_states SET managed_club_id=%s WHERE id=%s", (selected_game_club, game_state_id))
     create_schedule(conn, game_state_id, str(tournament["id"]), team_records, season=season_label, start_date=career_start_date)
-    log_stage(f"schedule created clubs={len(team_records)}")
+    log_stage(f"primary league schedule created clubs={len(team_records)}")
+    world_competitions = ensure_world_career_competitions(
+        conn,game_state_id,season_label,career_start_date,selected_league_code=league_code,create_schedules=True,
+    )
+    log_stage(
+        "world competitions created domestic=%s UEFA=%s UEFA clubs=%s"
+        % (world_competitions["domestic_competitions"],world_competitions["uefa_competitions"],world_competitions["uefa_clubs"])
+    )
     LOGGER.info("Career creation completed total=%.3fs", time.perf_counter() - started_at)
     return {
         "ok": True,
@@ -4092,9 +4607,10 @@ def set_individual_training(
         raise HTTPException(status_code=422, detail="Эта характеристика не подходит для тренировки выбранной позиции")
     progress = int(player.get("training_progress") or 0) if player.get("training_focus") == focus else 0
     conn.execute(
-        """UPDATE players SET training_focus=%s,training_progress=%s,training_last_date=NULL,updated_at=now()
+        """UPDATE players SET training_focus=%s,training_progress=%s,training_last_date=%s,updated_at=now()
            WHERE id=%s AND game_state_id=%s AND club_id=%s""",
-        (focus, progress, player_id, save["id"], save["managed_club_id"]),
+        (focus, progress, save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"],
+         player_id, save["id"], save["managed_club_id"]),
     )
     return {"ok": True, "focus": focus, "progress": progress, "message": "Индивидуальная тренировка назначена"}
 
@@ -4320,17 +4836,18 @@ def update_player_condition(
 
 
 def advance_individual_training(
-    conn: Connection, game_state_id: str, club_id: str, training_date: date
+    conn: Connection, game_state_id: str, club_id: str | None, training_date: date
 ) -> int:
-    """Apply one individual training session no more often than once per seven days."""
+    """Apply +12 training progress for each elapsed in-game week, including empty weeks."""
     rows = conn.execute(
-        """SELECT id,position,overall,potential,age,attributes,market_value,market_value_source,
+        """SELECT id,club_id,position,overall,potential,age,attributes,market_value,
                   original_data,training_focus,training_progress,training_last_date
            FROM players
-           WHERE game_state_id=%s AND club_id=%s AND training_focus IS NOT NULL
+           WHERE game_state_id=%s AND (%s::uuid IS NULL OR club_id=%s)
+             AND training_focus IS NOT NULL
              AND coalesce(original_data->>'roster_excluded','false')<>'true'
-           ORDER BY id""",
-        (game_state_id, club_id),
+           ORDER BY club_id,id""",
+        (game_state_id,club_id,club_id),
     ).fetchall()
     changed = 0
     field_codes = {
@@ -4346,7 +4863,8 @@ def advance_individual_training(
         last_date = player.get("training_last_date")
         if isinstance(last_date, datetime):
             last_date = last_date.date()
-        if last_date and (training_date - last_date).days < 7:
+        sessions = 1 if not last_date else max(0,(training_date-last_date).days//7)
+        if sessions<=0:
             continue
         position = str(player.get("position") or "CM").upper()
         focus = str(player.get("training_focus") or "")
@@ -4354,52 +4872,54 @@ def advance_individual_training(
         if not code:
             continue
         attributes = dict(player.get("attributes") or {})
-        current_value = max(1, min(99, int(attributes.get(code) or player.get("overall") or 50)))
-        progress = max(0, int(player.get("training_progress") or 0)) + 12
-        if progress >= 100:
-            attributes[code] = min(99, current_value + 1)
-            progress -= 100
-        overall = max(40, min(99, int(player.get("overall") or 50)))
-        new_overall = overall
-        original_data = dict(player.get("original_data") or {})
-        baseline = dict(original_data.get("sm27_baseline") or {})
-        baseline_overall = max(40, min(99, int(baseline.get("overall") or overall)))
-        baseline_attributes = dict(baseline.get("attributes") or attributes)
-        baseline.setdefault("overall", baseline_overall)
-        baseline.setdefault("attributes", baseline_attributes)
-        original_data["sm27_baseline"] = baseline
-        if attributes.get(code) != current_value:
-            new_overall = max(
-                overall,
-                int(overall_from_attribute_delta(position, baseline_overall, baseline_attributes, attributes)),
+        current_value = max(1,min(99,int(attributes.get(code) or player.get("overall") or 50)))
+        progress = max(0,int(player.get("training_progress") or 0))+12*sessions
+        attribute_increases=progress//100
+        progress%=100
+        if attribute_increases:
+            attributes[code]=min(99,current_value+attribute_increases)
+        overall=max(40,min(99,int(player.get("overall") or 50)))
+        new_overall=overall
+        original_data=dict(player.get("original_data") or {})
+        baseline=dict(original_data.get("sm27_baseline") or {})
+        baseline_overall=max(40,min(99,int(baseline.get("overall") or overall)))
+        baseline_attributes=dict(baseline.get("attributes") or attributes)
+        baseline.setdefault("overall",baseline_overall)
+        baseline.setdefault("attributes",baseline_attributes)
+        original_data["sm27_baseline"]=baseline
+        if attribute_increases:
+            potential=max(overall,int(player.get("potential") or overall))
+            new_overall=min(
+                potential,
+                max(overall,int(overall_from_attribute_delta(position,baseline_overall,baseline_attributes,attributes))),
             )
-        market_value = int(player.get("market_value") or 0)
-        if new_overall > overall and market_value > 0:
-            old_estimate = estimated_market_value(
-                overall, int(player.get("potential") or overall), int(player.get("age") or 24),
-                "", "", dict(player.get("attributes") or {}),
+        market_value=int(player.get("market_value") or 0)
+        if new_overall>overall and market_value>0:
+            old_estimate=estimated_market_value(
+                overall,int(player.get("potential") or overall),int(player.get("age") or 24),
+                "","",dict(player.get("attributes") or {}),
             )
-            new_estimate = estimated_market_value(
-                new_overall, int(player.get("potential") or overall), int(player.get("age") or 24),
-                "", "", attributes,
+            new_estimate=estimated_market_value(
+                new_overall,int(player.get("potential") or overall),int(player.get("age") or 24),
+                "","",attributes,
             )
-            market_value = int(max(10_000, min(200_000_000,
-                round(market_value * new_estimate / max(1, old_estimate)))))
-        original_data["sm27_individual_training"] = {
-            "focus": focus, "attribute": code, "last_session": training_date.isoformat(),
-            "progress": progress, "attribute_value": int(attributes.get(code) or current_value),
+            market_value=int(max(10_000,min(200_000_000,round(
+                market_value*new_estimate/max(1,old_estimate)
+            ))))
+        applied_through=training_date if not last_date else last_date+timedelta(days=7*sessions)
+        original_data["sm27_individual_training"]={
+            "focus":focus,"attribute":code,"last_session":applied_through.isoformat(),
+            "sessions":sessions,"progress":progress,"attribute_value":int(attributes.get(code) or current_value),
         }
         conn.execute(
             """UPDATE players SET attributes=%s,overall=%s,market_value=%s,
                       training_progress=%s,training_last_date=%s,original_data=%s,updated_at=now()
-               WHERE id=%s AND game_state_id=%s AND club_id=%s""",
-            (Jsonb(attributes), new_overall, market_value, progress, training_date,
-             Jsonb(original_data), player["id"], game_state_id, club_id),
+               WHERE id=%s AND game_state_id=%s""",
+            (Jsonb(attributes),new_overall,market_value,progress,applied_through,
+             Jsonb(original_data),player["id"],game_state_id),
         )
-        changed += 1
+        changed+=1
     return changed
-
-
 def advance_position_training(conn: Connection, game_state_id: str, club_id: str) -> None:
     conn.execute(
         """UPDATE players
@@ -6756,8 +7276,7 @@ def simulate_matchday(
         update_player_condition(conn, str(save["id"]), str(fixture["away_club_id"]), str(fixture["id"]), away_condition)
         advance_position_training(conn, str(save["id"]), str(fixture["home_club_id"]))
         advance_position_training(conn, str(save["id"]), str(fixture["away_club_id"]))
-        advance_individual_training(conn, str(save["id"]), str(fixture["home_club_id"]), fixture_date)
-        advance_individual_training(conn, str(save["id"]), str(fixture["away_club_id"]), fixture_date)
+        # Training is applied once per processed game date below, even without a fixture.
         match_result = {
             "fixture_id": str(fixture["id"]),
             "home": fixture["home_name"],
@@ -6793,13 +7312,23 @@ def simulate_matchday(
             if int(remaining["scheduled"] or 0) > 0:
                 continue
             tournament = conn.execute(
-                "SELECT name,tournament_type FROM tournaments WHERE id=%s",
+                "SELECT name,tournament_type,format FROM tournaments WHERE id=%s",
                 (tournament_id_value,),
             ).fetchone()
             if not tournament:
                 continue
             winner = None
-            if tournament["tournament_type"] == "league":
+            tournament_format=dict(tournament.get("format") or {})
+            if tournament_format.get("competition_format")=="uefa_swiss":
+                bracket=advance_uefa_bracket_stage(
+                    conn,str(save["id"]),tournament_id_value,tournament_season
+                )
+                if bracket.get("created"):
+                    continue
+                winner=bracket.get("winner")
+                if not winner:
+                    continue
+            elif tournament["tournament_type"] == "league":
                 winner = conn.execute(
                     """SELECT c.id,c.name,ct.points,ct.goal_difference
                        FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
@@ -6859,7 +7388,7 @@ def simulate_matchday(
 def finalize_season_awards(conn: Connection, game_state_id: str, season: str) -> list[dict]:
     """Record annual player awards once per save and season from completed match statistics."""
     rows = conn.execute(
-        """SELECT p.id,p.name,p.position,
+        """SELECT p.id,p.name,p.position,max(p.age)::int AS age,
                   (array_agg(s.club_id ORDER BY f.match_date DESC,f.id DESC))[1] AS club_id,
                   coalesce(sum(s.minutes_played),0)::int AS minutes_played,
                   coalesce(sum(s.goals),0)::int AS goals,
@@ -6918,6 +7447,26 @@ def finalize_season_awards(conn: Connection, game_state_id: str, season: str) ->
         )
         score=float(winner.get("average_rating") or 0)*10+int(winner.get("clean_sheets") or 0)*0.35+int(winner.get("saves") or 0)*0.025
         awards.append(("goalkeeper_of_the_season","Лучший вратарь",winner,score))
+    young_players=[
+        p for p in played
+        if int(p.get("age") or 99)<=21
+    ]
+    if young_players:
+        winner=max(
+            young_players,
+            key=lambda p:(
+                float(p.get("average_rating") or 0)*10
+                + int(p.get("goals") or 0)*0.28
+                + int(p.get("assists") or 0)*0.18,
+                int(p.get("minutes_played") or 0),
+            ),
+        )
+        awards.append((
+            "young_player_of_the_season","Лучший молодой игрок",winner,
+            float(winner.get("average_rating") or 0)*10
+            + int(winner.get("goals") or 0)*0.28
+            + int(winner.get("assists") or 0)*0.18,
+        ))
 
     saved=[]
     for code,label,winner,score in awards:
@@ -6977,7 +7526,7 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
         current_season=str(save.get("season") or "2026/27")
         next_season=str(next_year) if calendar_year_season else f"{next_year}/{(next_year+1)%100:02d}"
         competitions=conn.execute(
-            """SELECT DISTINCT t.id AS tournament_id,t.name,t.tournament_type
+            """SELECT DISTINCT t.id AS tournament_id,t.name,t.tournament_type,t.format
                FROM club_tournaments ct JOIN tournaments t ON t.id=ct.tournament_id
                WHERE ct.game_state_id=%s AND ct.season=%s
                ORDER BY t.tournament_type,t.name""",
@@ -7003,10 +7552,29 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
             else date(next_year,1,1) if calendar_year_season
             else date(next_year,7,1)
         )
+        ensure_world_career_competitions(
+            conn,str(save["id"]),next_season,first_day,
+            selected_league_code=(save.get("game_settings") or {}).get("calendar_league_code"),
+            create_schedules=False,
+        )
+        next_competitions=conn.execute(
+            """SELECT DISTINCT t.id AS tournament_id,t.name,t.tournament_type,t.format
+               FROM club_tournaments ct JOIN tournaments t ON t.id=ct.tournament_id
+               WHERE ct.game_state_id=%s AND ct.season=%s
+               ORDER BY t.tournament_type,t.name""",
+            (save["id"],next_season),
+        ).fetchall()
         created_competitions=0
-        for competition in competitions:
+        for competition in next_competitions:
             if str(competition.get("tournament_type") or "").lower()!="league":
-                # Cup/knockout competition schedules are created by their dedicated bracket builder.
+                continue
+            comp_format=dict(competition.get("format") or {})
+            if comp_format.get("competition_format")=="uefa_swiss":
+                created=create_uefa_league_phase_schedule(
+                    conn,str(save["id"]),str(competition["tournament_id"]),next_season,
+                    first_day,int(comp_format.get("matches_per_team") or 8),
+                )
+                created_competitions+=1 if created else 0
                 continue
             clubs=conn.execute(
                 """SELECT c.id,c.name,c.reputation
@@ -7089,6 +7657,7 @@ def advance_game_to_date(
         )
         matches_simulated += len(completed)
         manager_results.extend(own_results)
+    training_changes=advance_individual_training(conn,str(save["id"]),None,target_date)
     conn.execute(
         """UPDATE game_states SET game_date=%s,simulation_cursor=%s,
                   last_autosave_at=now(),updated_at=now() WHERE id=%s""",
@@ -7102,6 +7671,7 @@ def advance_game_to_date(
         "game_date": target_date.isoformat(),
         "matchdays_simulated": len(rounds),
         "matches_simulated": matches_simulated,
+        "players_trained": training_changes,
         "results": manager_results,
         "manager_result": manager_results[-1] if manager_results else None,
     }
