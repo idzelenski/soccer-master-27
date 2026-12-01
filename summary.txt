@@ -570,3 +570,7 @@
 - Added persistent rejection detection in permanent negotiation and loan endpoints: when the seller club has a recorded definitive refusal for that player, both paths are blocked. The player profile flags and disables both buttons as well.
 - CSS and JS cache keys updated.
 - Simulation speed and club/logo repairs remain unfinished; this patch does not claim them solved.
+
+
+## 121. SM27 — UPDATE CI CUP VIEW ASSERTION — 2026-12-01
+- Run 46704830753 had 240 passing tests and one stale assertion requiring the old renderCupBracket(detail.matches) call. Updated that expectation to the new tournament-scoped call renderCupBracket(detail.matches,t.id). This is a test-only adjustment, pending CI rerun.

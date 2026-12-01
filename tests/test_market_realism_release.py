@@ -479,7 +479,7 @@ def test_domestic_cup_schedules_and_knockout_progression_are_complete():
     assert 'elif tournament["tournament_type"] == "domestic_cup"' in main
     assert "group_name='BYE'" in main
     assert "winners.extend(str(row[\"club_id\"]) for row in byes)" in main
-    assert "renderCupBracket(detail.matches)" in js
+    assert "renderCupBracket(detail.matches,t.id)" in js
     assert "t.tournament_type === 'domestic_cup'" in js
 
 
