@@ -464,3 +464,13 @@
 - Match strength source is currently 80% selected XI / 20% reputation (supersedes the earlier 65/35 trial noted in section 73). The selected XI's attributes, position suitability, condition and actual formation drive the team score.
 - Still not complete: UEFA Champions League/Europa League/Conference League participant qualification, 36-team league-phase match schedules, playoff/bracket simulation and next-season cup rollover. Neon currently contains only eight domestic UEFA league records and no continental tournament records; inventing participants would be misleading. Full RPL source rosters are also still absent for seven clubs noted in sections 70–71.
 - Tests and Render deployment must be verified from the latest workflow/deploy after these commits; no green status is asserted in this section.
+
+
+
+## 110. SM27 — TRANSFER MARKET BUYER CAPS AND TERMINATION UI GUARD — 2026-12-01
+- Added country- and division-aware budget ceilings for AI clubs, including explicit United Kingdom mapping so Premier League budgets are treated as top-tier rather than as an unclassified country.
+- Added missing league-tier comparison helper used by cross-league transfer searches. Lower-tier bidders now have a very low chance to target high-OVR/high-potential players from a stronger league, and their effective budgets are capped to the calibrated financial ceiling before accepting or making bids.
+- AI clubs can recruit free agents outside windows; daily market processing limits this to a small number of signings and checks squad size, positional depth, wage and signing bonus.
+- The player-profile termination warning now also catches clubs with no goalkeeper remaining after existing outgoing deals, even when the user is attempting to terminate an outfield player's contract.
+- Awards are exposed in the career UI through /api/season/awards; RPL club star tiers remain explicitly calibrated in the catalog importer.
+- Remaining incomplete: full UCL/UEL/UECL 2026/27 qualification, 36-team league-phase fixtures/tables, knockout playoffs and continental cup rollover. Neon still contains no continental tournament records. Latest CI/deploy still needs verification.
