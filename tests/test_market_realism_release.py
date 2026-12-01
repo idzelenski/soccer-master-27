@@ -207,7 +207,7 @@ def test_ai_free_agents_are_processed_outside_transfer_windows():
 
 def test_every_managed_club_exit_uses_the_same_roster_and_goalkeeper_guard():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
-    accept = main.split('@app.post("/api/market/incoming-offers/{offer_id}/accept")',1)[1].split(
+    accept = main.split('@app.post("/api/market/incoming-offers/{offer_id}")',1)[1].split(
         '@app.patch("/api/market/incoming-offers/{offer_id}")',1
     )[0]
     counter = main.split('@app.patch("/api/market/incoming-offers/{offer_id}")',1)[1].split(
