@@ -531,7 +531,7 @@ def main() -> None:
             )
             conn.execute(
                 """WITH club_values AS (
-                     SELECT p.source_id,p.league_level,
+                     SELECT p.source_id,p.league_level,p.league_code,p.club_name,
                             coalesce(sum(w.market_value_eur),0)::bigint AS squad_value
                      FROM sm27_club_pool p
                      LEFT JOIN world_player_catalog w ON w.club_source_id=p.source_id
@@ -539,6 +539,13 @@ def main() -> None:
                    ), rated AS (
                      SELECT source_id,
                        CASE
+                         WHEN league_code='RUS-L1' THEN
+                           CASE
+                             WHEN regexp_replace(lower(club_name),'[^a-z]','','g') IN ('fckrasnodar','krasnodar','fczenitsaintpetersburg','zenitsaintpetersburg') THEN 4.0
+                             WHEN regexp_replace(lower(club_name),'[^a-z]','','g') IN ('fcspartakmoscow','spartakmoscow','fcdynamomoscow','dynamomoscow','pfcskamoscow','cskamoscow','fcbaltikakaliningrad','baltikakaliningrad','fclokomotivmoscow','lokomotivmoscow') THEN 3.5
+                             WHEN regexp_replace(lower(club_name),'[^a-z]','','g') IN ('fcrostov','rostov','fcrubinkazan','rubinkazan','pfckryliasovetov','kryliasovetov') THEN 3.0
+                             ELSE 2.5
+                           END
                          WHEN squad_value >= 1000000000 THEN 5.0
                          WHEN squad_value >= 650000000 THEN 4.5
                          WHEN squad_value >= 400000000 THEN 4.0
@@ -557,8 +564,9 @@ def main() -> None:
                    UPDATE sm27_club_pool p
                    SET fifa_stars=r.stars,
                        team_strength=round(37 + (r.stars-0.5)*14)::smallint,
-                       rating_basis=CASE WHEN r.has_market_value
-                         THEN 'SM27 estimate from available Transfermarkt squad values'
+                       rating_basis=CASE
+                         WHEN p.league_code='RUS-L1' THEN 'SM27 manually calibrated RPL 2026/27 club star tier'
+                         WHEN r.has_market_value THEN 'SM27 estimate from available Transfermarkt squad values'
                          ELSE 'SM27 estimate from league level; no sourced squad values' END,
                        updated_at=now()
                    FROM rated r WHERE r.source_id=p.source_id""",
