@@ -409,7 +409,13 @@ def test_all_twelve_requested_leagues_are_simulated_and_complete_lower_tiers_are
     assert "WHERE league_code='FRA-L2' AND country='France'" in main
     assert "if len(ligue2_pool)==18" in main
     assert "SM27-FRA-L2" in main
+    for lower_code,expected_count in (("DEU-B2",18),("ITA-SB",19)):
+        assert f'league_code="{lower_code}"' in main
+        assert f'"{lower_code}"' in main
+        assert str(expected_count) in main
     assert '("FRA-L1","FRA-L2",2,18,18)' in main
+    assert '("DEU-BL","DEU-B2",2,18,18)' in main
+    assert '("ITA-SA","ITA-SB",3,20,19)' in main
     movement=main.split("def apply_promotion_relegation(",1)[1].split(
         '@app.post("/api/game/advance")',1
     )[0]
@@ -425,6 +431,9 @@ def test_cup_setup_is_cached_after_all_current_season_competitions_exist():
     assert "required_codes.issubset(existing_codes)" in setup
     assert "if english_top:" in setup and 'required_codes.add("SM27-ENG-CH")' in setup
     assert "if french_top:" in setup and 'required_codes.add("SM27-FRA-L2")' in setup
+    assert "if german_top:" in setup and 'required_codes.add("SM27-DEU-B2")' in setup
+    assert "if italian_top:" in setup and 'required_codes.add("SM27-ITA-SB")' in setup
+    assert "ensure_secondary_league_from_catalog(" in setup
     assert 'current_clubs.update({str(item["id"]):dict(item) for item in secondary_rows})' in setup
 
 
@@ -464,7 +473,12 @@ def test_no_relegation_without_a_second_division_in_the_active_save():
     assert "JOIN club_tournaments lower_ct" in endpoint
     assert "lower_ct.game_state_id=ct.game_state_id" in endpoint
     assert "lower_ct.season=ct.season" in endpoint
-    assert "HAVING count(DISTINCT lower_ct.club_id)>=2" in endpoint
+    assert "lower.code=CASE t.code" in endpoint
+    assert "HAVING count(DISTINCT lower_ct.club_id)=CASE t.code" in endpoint
+    assert "'SM27-ENG-CH'" in endpoint
+    assert "'SM27-FRA-L2'" in endpoint
+    assert "'SM27-DEU-B2'" in endpoint
+    assert "'SM27-ITA-SB'" in endpoint
 
 
 def test_personal_transfer_bonus_terms_are_saved_and_applied():
