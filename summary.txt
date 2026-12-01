@@ -400,3 +400,11 @@
 - Added a per-matchday mathematical-clinch detector for league titles. It compares the leader against every rival's maximum possible points and publishes the champion news as soon as no rival can overtake; the final-match path shares the same idempotent event key.
 - Standings rows are now updated only for the exact fixture tournament and season; this prevents future simultaneous domestic/UEFA results from contaminating one another's tables.
 - Updated development tests to match the softer OVR penalties and added tests for editable bids, five monthly bids, transfer tier logic, specialist stats, title clinch and tournament-scoped standings.
+
+
+## 105. SM27 — CONTRACT MANAGEMENT AND TRANSFER LISTING — 2026-12-01
+- The first-team player profile now supports contract renewal (weekly wage, 1–5 year duration, signing bonus, appearance bonus and goal bonus), transfer listing/removal, and contract termination.
+- Signing bonuses are paid immediately; appearance and goal bonuses are charged after the corresponding recorded match.
+- Transfer-listed players are prioritized by the AI incoming-bid search and their minimum asking fee is respected.
+- Termination pays the full remaining salary obligation (weekly wage × 52 × remaining contract days ÷ 365.25), deducts that amount from club budget, closes pending offers, removes the player from squad/tactics and makes them a free agent. Loaned players cannot be released.
+- Added additive migration 023 and a contract-event ledger. No player baseline, OVR, attributes or market values are rewritten.

@@ -36,6 +36,19 @@ class PositionTrainingIn(BaseModel):
     position: str = Field(min_length=2, max_length=3, pattern=r"^(?:GK|RB|CB|LB|RWB|LWB|CDM|CM|CAM|RM|LM|RW|LW|ST|CF)$")
 
 
+class ContractRenewalIn(BaseModel):
+    weekly_wage: int = Field(ge=0, le=5_000_000)
+    signing_bonus: int = Field(default=0, ge=0, le=100_000_000)
+    appearance_bonus: int = Field(default=0, ge=0, le=5_000_000)
+    goal_bonus: int = Field(default=0, ge=0, le=10_000_000)
+    contract_years: int = Field(ge=1, le=5)
+
+
+class TransferListingIn(BaseModel):
+    listed: bool = True
+    minimum_fee: int = Field(default=0, ge=0, le=500_000_000)
+
+
 class TacticIn(BaseModel):
     formation: str = Field(
         default="4-3-3",

@@ -543,6 +543,9 @@ function renderSquad(players) {
         : '',
       Number(player.suspension_matches || 0) > 0
         ? '<span class="player-status suspension-status">Дисквалификация</span>'
+        : '',
+      player.transfer_listed
+        ? '<span class="player-status transfer-listed-status">На трансфере</span>'
         : ''
     ].filter(Boolean).join('');
     const currentOverall = Number(player.dynamic_overall ?? player.overall);
@@ -597,6 +600,32 @@ function showPlayerDetails(playerId) {
       ? `<div class="position-training-controls"><label>Осваивать позицию<select id="position-training-target" class="select-input">${trainOptions.map(position => `<option value="${position}">${position}</option>`).join('')}</select></label><button id="start-position-training" class="btn-secondary">Начать тренировку</button></div><small class="training-help">Одна новая позиция за раз. До освоения игрок получает позиционный штраф.</small>`
       : '<small class="training-help">Для этой позиции нет доступных соседних ролей.</small>';
     const hasVerifiedValue = Number(player.market_value || 0) > 0;
+  const contractMarkup = `      <section class='contract-management-panel panel'>
+        <div class='panel-head'><h3>Управление контрактом</h3><span>${player.transfer_listed ? 'ВЫСТАВЛЕН НА ТРАНСФЕР' : 'КОНТРАКТ И ТРАНСФЕРЫ'}</span></div>
+        <div class='contract-summary-grid'>
+          <div><small>Годовая зарплата</small><b>${money(Number(player.weekly_wage || 0)*52)}</b></div>
+          <div><small>Бонус за матч</small><b>${money(player.appearance_bonus || 0)}</b></div>
+          <div><small>Бонус за гол</small><b>${money(player.goal_bonus || 0)}</b></div>
+          <div><small>Подписной бонус</small><b>${money(player.contract_signing_bonus || 0)}</b></div>
+        </div>
+        <div class='contract-action-buttons'>
+          <button type='button' class='btn-primary' id='renew-contract-toggle'>Переподписать контракт</button>
+          <button type='button' class='btn-secondary' id='transfer-list-toggle'>${player.transfer_listed ? 'Снять с трансфера' : 'Выставить на трансфер'}</button>
+          <button type='button' class='btn-danger' id='terminate-contract' ${player.loan_parent_club_id ? 'disabled' : ''}>Расторгнуть контракт</button>
+        </div>
+        <div id='renew-contract-form' class='contract-renew-form' style='display:none'>
+          <div class='contract-form-grid'>
+            <label><span>Зарплата в неделю (€)</span><input id='contract-weekly-wage' class='text-input' type='number' min='0' step='100' value='${Number(player.weekly_wage || 0)}'></label>
+            <label><span>Срок нового контракта</span><select id='contract-years' class='select-input'>${[1,2,3,4,5].map(years => "<option value='"+years+"' "+(years===3?'selected':'')+">"+years+" лет</option>").join('')}</select></label>
+            <label><span>Подписной бонус (€)</span><input id='contract-signing-bonus' class='text-input' type='number' min='0' step='1000' value='0'></label>
+            <label><span>Бонус за матч (€)</span><input id='contract-appearance-bonus' class='text-input' type='number' min='0' step='100' value='${Number(player.appearance_bonus || 0)}'></label>
+            <label><span>Бонус за гол (€)</span><input id='contract-goal-bonus' class='text-input' type='number' min='0' step='100' value='${Number(player.goal_bonus || 0)}'></label>
+          </div>
+          <small>Подписной бонус выплачивается сразу. Бонус за матч и гол начисляется после соответствующего матча.</small>
+          <div class='contract-action-buttons'><button type='button' class='btn-primary' id='contract-renew-submit'>Подписать новый контракт</button><button type='button' class='btn-quiet' id='contract-renew-cancel'>Отмена</button></div>
+        </div>
+        <small class='contract-buyout-note'>При расторжении клуб выплатит всю оставшуюся зарплату до конца контракта: <b>${money(player.termination_cost || 0)}</b>.</small>
+      </section>`;
   const modal = document.createElement('div');
   modal.id = 'player-detail-modal';
   modal.className = 'player-modal-backdrop';
@@ -645,6 +674,7 @@ function showPlayerDetails(playerId) {
       </div>
       <div class="panel-head"><h3>Характеристики ${keeper ? 'вратаря' : 'полевого игрока'}</h3><span>ШКАЛА 1–99</span></div>
       <div class="attribute-grid">${bars}</div>
+       ${contractMarkup}
     </section>`;
   document.body.appendChild(modal);
   document.getElementById('close-player-modal').addEventListener('click', () => modal.remove());

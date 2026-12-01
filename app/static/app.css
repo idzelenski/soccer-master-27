@@ -1763,3 +1763,22 @@ body {
 .match-player-table .gk-row .field-only{display:none}
 .match-player-table .field-row .keeper-only{display:none}
 @media(max-width:640px){.match-key-moments{grid-template-columns:1fr}.standings-form{gap:3px}.standings-form .form-square{width:10px;height:10px;flex-basis:10px}}
+
+
+/* Player contract management */
+.contract-management-panel{margin-top:20px;padding:17px;border:1px solid var(--line);background:rgba(255,255,255,.025);border-radius:15px}
+.contract-summary-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
+.contract-summary-grid>div{padding:10px;background:rgba(255,255,255,.035);border-radius:10px;min-width:0}
+.contract-summary-grid small,.contract-form-grid label>span{display:block;color:var(--muted);font-size:10px;margin-bottom:5px}
+.contract-summary-grid b{font-size:13px;overflow-wrap:anywhere}
+.contract-action-buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.contract-renew-form{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.contract-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.contract-form-grid input,.contract-form-grid select{width:100%;min-width:0}
+.contract-buyout-note{display:block;margin-top:12px;color:var(--muted);line-height:1.55}
+.transfer-listed-status{color:#ffc56f;border-color:rgba(255,197,111,.35);background:rgba(255,197,111,.08)}
+@media(max-width:600px){
+ .contract-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .contract-form-grid{grid-template-columns:1fr}
+ .contract-action-buttons>*{flex:1 1 100%;width:100%}
+}
