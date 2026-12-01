@@ -1832,3 +1832,17 @@ body {
  .negotiation-actions{position:sticky;bottom:-22px;background:#0a1712;padding:14px 0 calc(14px + env(safe-area-inset-bottom))}
 }
 
+
+/* Domestic cup knockout bracket */
+.cup-bracket{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;align-items:start}
+.cup-round{display:grid;gap:10px;min-width:0}
+.cup-round-title{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 2px;color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+.cup-round-title b{color:var(--text-primary);font-size:12px}
+.cup-round-title span,.cup-penalties{color:var(--text-muted);font-size:11px}
+.cup-tie{padding:11px 12px;border:1px solid var(--border-subtle);border-radius:12px;background:var(--surface-raised);display:grid;gap:8px}
+.cup-tie-date{font-size:11px;color:var(--text-muted)}
+.cup-tie-team{display:grid;grid-template-columns:22px minmax(0,1fr) 24px;align-items:center;gap:8px;font-size:13px}
+.cup-tie-team span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cup-tie-team b{text-align:right;font-variant-numeric:tabular-nums}
+.cup-tie .cup-penalties{padding-top:3px;border-top:1px solid var(--border-subtle)}
+@media(max-width:600px){.cup-bracket{grid-template-columns:1fr}.cup-tie{padding:10px}.cup-tie-team{font-size:12px}}
