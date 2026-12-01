@@ -8544,6 +8544,7 @@ def publish_2026_ballondor_news(
 ) -> int:
     """Publish all official 2026 Ballon d'Or ceremony awards on 30 October in-game."""
     ceremony_date=date(2026,10,30)
+    event_date=date(2026,10,26)
     if str(season)!="2026/27" or game_date<ceremony_date:
         return 0
     winners = [
@@ -8566,7 +8567,7 @@ def publish_2026_ballondor_news(
             game_state_id,"ballondor-2026:"+code,"tournament",
             f"Ballon d'Or 2026 — {label}: {winner}",
             f"{label}: {winner} ({club}). Награда вручена на церемонии 26 октября 2026 года.",
-            ceremony_date,None,
+            event_date,None,
         )
         for code,label,winner,club in winners
     ]
