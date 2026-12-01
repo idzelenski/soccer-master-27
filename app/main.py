@@ -4889,10 +4889,22 @@ def advance_individual_training(
         original_data["sm27_baseline"]=baseline
         if attribute_increases:
             potential=max(overall,int(player.get("potential") or overall))
-            new_overall=min(
-                potential,
-                max(overall,int(overall_from_attribute_delta(position,baseline_overall,baseline_attributes,attributes))),
+            weights=(
+                {"DIV":0.22,"HAN":0.18,"KIC":0.08,"REF":0.24,"POS":0.28}
+                if position=="GK"
+                else (
+                    {"PAC":0.12,"SHO":0.08,"PAS":0.10,"DRI":0.08,"DEF":0.32,"PHY":0.30}
+                    if position in {"CB","LB","RB","LWB","RWB"}
+                    else {"PAC":0.12,"SHO":0.28,"PAS":0.12,"DRI":0.22,"DEF":0.08,"PHY":0.18}
+                    if position in {"ST","CF","LW","RW"}
+                    else {"PAC":0.10,"SHO":0.16,"PAS":0.26,"DRI":0.22,"DEF":0.12,"PHY":0.14}
+                )
             )
+            rating_delta=sum(
+                (int(attributes.get(key) or 0)-int(baseline_attributes.get(key) or 0))*weight
+                for key,weight in weights.items()
+            )
+            new_overall=min(potential,max(overall,baseline_overall+int(round(rating_delta))))
         market_value=int(player.get("market_value") or 0)
         if new_overall>overall and market_value>0:
             old_estimate=estimated_market_value(
