@@ -2006,6 +2006,64 @@ def ensure_world_domestic_cups(
 ) -> int:
     """Create each supported national cup, plus England's FA Cup and EFL Cup."""
     created=0
+    # The complete 24-club Championship catalog is available and is required
+    # for English relegation/promotion rules and both English domestic cups.
+    championship_rows=conn.execute(
+        """SELECT source_id,club_name,country,league_name,league_code,league_level,
+                  division,stadium,stadium_capacity,colors_hex,logo_url,continent,
+                  fifa_stars,team_strength,sort_rank,squad_count
+           FROM sm27_club_pool
+           WHERE league_code='ENG-CH' AND has_squad=true AND squad_count>=16
+           ORDER BY sort_rank,club_name"""
+    ).fetchall()
+    if len(championship_rows)==24:
+        championship_tournament=conn.execute(
+            """SELECT id FROM tournaments WHERE code=ANY(%s)
+               ORDER BY CASE WHEN code='ENG-CH' THEN 0 ELSE 1 END LIMIT 1""",
+            (["ENG-CH","SM27-ENG-CH"],),
+        ).fetchone()
+        if not championship_tournament:
+            championship_tournament=conn.execute(
+                """INSERT INTO tournaments
+                   (code,name,country,continent,tournament_type,tier,format,active,logo_url)
+                   VALUES ('SM27-ENG-CH','EFL Championship','England','UEFA','league',2,
+                           %s,true,%s)
+                   ON CONFLICT(code) DO UPDATE SET active=true,tier=2,format=EXCLUDED.format
+                   RETURNING id""",
+                (
+                    Jsonb({"points_win":3,"points_draw":1,"season":season,"calendar_year":False}),
+                    tournament_logo_url("EFL Championship","England"),
+                ),
+            ).fetchone()
+        championship_club_ids,_=_ensure_career_world_rosters(
+            conn,game_state_id,[dict(row) for row in championship_rows],start_date
+        )
+        championship_teams=[
+            {"id":championship_club_ids[str(row["source_id"])],
+             "name":row["club_name"],"reputation":int(row.get("team_strength") or 50)}
+            for row in championship_rows
+        ]
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season)
+                   VALUES (%s,%s,%s,%s)
+                   ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
+                [(game_state_id,championship_tournament["id"],team["id"],season)
+                 for team in championship_teams],
+            )
+        if create_schedules:
+            existing_schedule=conn.execute(
+                """SELECT count(*)::int AS n FROM fixtures
+                   WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+                (game_state_id,championship_tournament["id"],season),
+            ).fetchone()
+            if not int(existing_schedule["n"] or 0):
+                create_schedule(
+                    conn,game_state_id,str(championship_tournament["id"]),
+                    championship_teams,season=season,start_date=start_date,
+                )
+                created+=1
+
     for league_code,cup_rules in DOMESTIC_CUP_RULES.items():
         for cup_code,cup_name,tier,entry_leagues in cup_rules:
             teams_by_id={}
