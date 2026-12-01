@@ -6065,12 +6065,19 @@ def advance_individual_training(
            FROM players
            WHERE game_state_id=%s AND (%s::uuid IS NULL OR club_id=%s)
              AND (
-                 training_focus IS NOT NULL
-                 OR (club_id IS NOT NULL AND %s::uuid IS NOT NULL AND club_id<>%s::uuid)
+                 (
+                     training_focus IS NOT NULL
+                     AND (training_last_date IS NULL
+                          OR training_last_date<=%s::date-interval '7 days')
+                 )
+                 OR (
+                     club_id IS NOT NULL AND %s::uuid IS NOT NULL
+                     AND club_id<>%s::uuid AND training_focus IS NULL
+                 )
              )
              AND coalesce(original_data->>'roster_excluded','false')<>'true'
            ORDER BY club_id,id""",
-        (game_state_id,club_id,club_id,managed_club_id,managed_club_id),
+        (game_state_id,club_id,club_id,training_date,managed_club_id,managed_club_id),
     ).fetchall()
     updates: list[tuple] = []
     field_focuses = ("pace","shooting","passing","dribbling","defending","physical")
