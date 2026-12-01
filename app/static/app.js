@@ -605,7 +605,9 @@ function showPlayerDetails(playerId) {
         <div class='contract-summary-grid'>
           <div><small>Годовая зарплата</small><b>${money(Number(player.weekly_wage || 0)*52)}</b></div>
           <div><small>Бонус за матч</small><b>${money(player.appearance_bonus || 0)}</b></div>
-          <div><small>Бонус за гол</small><b>${money(player.goal_bonus || 0)}</b></div>
+          ${keeper
+            ? `<div><small>Бонус за сухой матч</small><b>${money(player.clean_sheet_bonus || 0)}</b></div>`
+            : `<div><small>Бонус за гол</small><b>${money(player.goal_bonus || 0)}</b></div>`}
           <div><small>Подписной бонус</small><b>${money(player.contract_signing_bonus || 0)}</b></div>
         </div>
         <div class='contract-action-buttons'>
@@ -619,9 +621,12 @@ function showPlayerDetails(playerId) {
             <label><span>Срок нового контракта</span><select id='contract-years' class='select-input'>${[1,2,3,4,5].map(years => "<option value='"+years+"' "+(years===3?'selected':'')+">"+years+" лет</option>").join('')}</select></label>
             <label><span>Подписной бонус (€)</span><input id='contract-signing-bonus' class='text-input' type='number' min='0' step='1000' value='0'></label>
             <label><span>Бонус за матч (€)</span><input id='contract-appearance-bonus' class='text-input' type='number' min='0' step='100' value='${Number(player.appearance_bonus || 0)}'></label>
-            <label><span>Бонус за гол (€)</span><input id='contract-goal-bonus' class='text-input' type='number' min='0' step='100' value='${Number(player.goal_bonus || 0)}'></label>
+${keeper
+              ? `<label><span>Бонус за сухой матч (€)</span><input id='contract-clean-sheet-bonus' class='text-input' type='number' min='0' step='100' value='${Number(player.clean_sheet_bonus || 0)}'></label>`
+              : `<label><span>Бонус за гол (€)</span><input id='contract-goal-bonus' class='text-input' type='number' min='0' step='100' value='${Number(player.goal_bonus || 0)}'></label>`}
+            <label><span>Отступные (€), 0 — не устанавливать</span><input id='contract-release-clause' class='text-input' type='number' min='0' step='100000' value='${Number(player.release_clause || 0)}'></label>
           </div>
-          <small>Подписной бонус выплачивается сразу. Бонус за матч и гол начисляется после соответствующего матча.</small>
+          <small>Подписной бонус выплачивается сразу. Вратарю начисляется бонус за сухой матч, полевому игроку — за гол.</small>
           <div class='contract-action-buttons'><button type='button' class='btn-primary' id='contract-renew-submit'>Подписать новый контракт</button><button type='button' class='btn-quiet' id='contract-renew-cancel'>Отмена</button></div>
         </div>
         <small class='contract-buyout-note'>При расторжении клуб выплатит всю оставшуюся зарплату до конца контракта: <b>${money(player.termination_cost || 0)}</b>.</small>
@@ -642,6 +647,7 @@ function showPlayerDetails(playerId) {
         <div class="player-metric"><small>Рыночная стоимость</small><b>${hasVerifiedValue ? money(player.market_value) : 'Нет оценки'}</b></div>
         <div class="player-metric"><small>Контракт до</small><b>${player.contract_end ? dateLabel(player.contract_end) : 'Не указано'}</b></div>
         <div class="player-metric"><small>Зарплата в неделю</small><b>${money(player.weekly_wage)}</b></div>
+        <div class="player-metric"><small>Отступные</small><b>${Number(player.release_clause || 0) > 0 ? money(player.release_clause) : 'Не установлены'}</b></div>
       </div>
       <div class="dynamic-ovr-breakdown">
         <div><small>Базовый OVR</small><b>${player.overall}</b></div>
@@ -689,26 +695,42 @@ function showPlayerDetails(playerId) {
   document.getElementById('contract-renew-submit')?.addEventListener('click',async()=>{
     const read=id=>Number(document.getElementById(id)?.value||0);
     const payload={weekly_wage:read('contract-weekly-wage'),contract_years:read('contract-years'),
-      signing_bonus:read('contract-signing-bonus'),appearance_bonus:read('contract-appearance-bonus'),goal_bonus:read('contract-goal-bonus')};
-    if(Object.values(payload).some(value=>!Number.isSafeInteger(value)||value<0)){toast('Проверь значения зарплаты и бонусов',true);return;}
+      signing_bonus:read('contract-signing-bonus'),appearance_bonus:read('contract-appearance-bonus'),
+      goal_bonus:keeper?0:read('contract-goal-bonus'),clean_sheet_bonus:keeper?read('contract-clean-sheet-bonus'):0,
+      release_clause:read('contract-release-clause'),accept_counter:false};
+    const values=Object.entries(payload).filter(([key])=>key!=='accept_counter').map(([,value])=>value);
+    if(values.some(value=>!Number.isSafeInteger(value)||value<0)){toast('Проверь зарплату, бонусы и отступные',true);return;}
     const button=document.getElementById('contract-renew-submit');
-    if(button){button.disabled=true;button.textContent='Подписываем…';}
+    if(button){button.disabled=true;button.textContent='Переговоры…';}
     try{
-      const result=await api('/api/players/'+encodeURIComponent(player.id)+'/contract',{method:'PUT',body:JSON.stringify(payload)});
+      let result=await api('/api/players/'+encodeURIComponent(player.id)+'/contract',{method:'PUT',body:JSON.stringify(payload)});
+      if(result.stage==='rejected'){
+        toast(result.message||'Игрок не хочет переподписывать контракт',true);
+        if(button){button.disabled=false;button.textContent='Попробовать снова';}
+        return;
+      }
+      if(result.stage==='counter'){
+        const terms=result.counter_terms||{};
+        const question='Игрок предлагает новые условия:\\nЗарплата: '+money(terms.weekly_wage)+' в неделю\\nПодписной бонус: '+money(terms.signing_bonus)+'\\nСрок: '+terms.contract_years+' лет.\\nПринять?';
+        if(!window.confirm(question)){
+          toast('Ты отклонил встречные условия игрока');
+          if(button){button.disabled=false;button.textContent='Подписать новый контракт';}
+          return;
+        }
+        result=await api('/api/players/'+encodeURIComponent(player.id)+'/contract',{method:'PUT',body:JSON.stringify({...terms,accept_counter:true})});
+      }
       state.squad=await api('/api/squad');showPlayerDetails(player.id);toast(result.message||'Контракт обновлён');
     }catch(error){toast(error.message,true);if(button){button.disabled=false;button.textContent='Подписать новый контракт';}}
   });
   document.getElementById('transfer-list-toggle')?.addEventListener('click',async()=>{
-    let minimumFee=0;
-    if(!player.transfer_listed){
-      const raw=window.prompt('Минимальная сумма трансфера (€). 0 — без минимума:',String(Number(player.market_value||0)));
-      if(raw===null)return;
-      minimumFee=Number(String(raw).replace(/[\s,€]/g,''));
-      if(!Number.isSafeInteger(minimumFee)||minimumFee<0){toast('Введи корректную сумму',true);return;}
-    }
     try{
-      const result=await api('/api/players/'+encodeURIComponent(player.id)+'/transfer-list',{method:'PUT',body:JSON.stringify({listed:!player.transfer_listed,minimum_fee:minimumFee})});
-      state.squad=await api('/api/squad');showPlayerDetails(player.id);toast(result.message||'Статус трансфера изменён');
+      const result=await api('/api/players/'+encodeURIComponent(player.id)+'/transfer-list',{
+        method:'PUT',body:JSON.stringify({listed:!player.transfer_listed})
+      });
+      state.squad=await api('/api/squad');
+      await renderCurrent();
+      showPlayerDetails(player.id);
+      toast(result.message||'Статус трансфера изменён');
     }catch(error){toast(error.message,true);}
   });
   document.getElementById('terminate-contract')?.addEventListener('click',async()=>{
@@ -2033,7 +2055,10 @@ function renderMarketPlayerDetails(player) {
   const agentPending = Boolean(agent && !player.agent_report_ready);
   const report = player.agent_report_ready;
   const attrs = player.report_attributes || {};
-  const labels = [['PAC','Темп'],['SHO','Удар'],['PAS','Пас'],['DRI','Дриблинг'],['DEF','Защита'],['PHY','Физика'],['DIV','Отражение'],['HAN','Игра руками'],['REF','Реакция'],['POS','Позиционирование']];
+  const keeper = player.position === 'GK';
+  const labels = keeper
+    ? [['DIV','Отражение'],['HAN','Игра руками'],['KIC','Удар'],['REF','Реакция'],['SPE','Скорость'],['POS','Позиционирование']]
+    : [['PAC','Темп'],['SHO','Удар'],['PAS','Пас'],['DRI','Дриблинг'],['DEF','Защита'],['PHY','Физика']];
   const attributeRows = labels.filter(function(pair){return attrs[pair[0]] != null;}).map(function(pair){
     const value = Math.max(1,Math.min(99,Number(attrs[pair[0]])));
     return '<div class="market-attribute"><span>' + pair[1] + '</span><b>' + value + '</b><i><em style="width:' + value + '%"></em></i></div>';
