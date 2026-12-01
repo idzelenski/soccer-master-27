@@ -533,16 +533,27 @@ def test_fixture_rest_scheduler_is_not_repeated_on_every_matchday():
     assert "reschedule_fixtures_with_rest(" in date_advance
 
 
-def test_exchange_finalization_updates_all_four_tactical_set_piece_roles():
+def test_exchange_finalization_updates_tactics_for_multi_player_exchanges():
     main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
     exchange=main.split(
-        'if deal.get("exchange_player_id") and deal.get("selling_club_id"):',1
-    )[1].split('"""UPDATE sm27_transfer_deals SET stage=',1)[0]
+        'exchange_values=list(deal.get("exchange_player_ids") or [])',1
+    )[1].split(
+        '        conn.execute(\n            """UPDATE sm27_transfer_deals SET stage=',1
+    )[0]
+    assert "if exchange_values and deal.get(\"selling_club_id\"):" in exchange
+    assert "for idx,value in enumerate(exchange_values):" in exchange
     assert "starting_xi=CASE WHEN club_id=%s" in exchange
     assert "bench=CASE WHEN club_id=%s" in exchange
-    assert exchange.count("exchange_id,received_player_id,received_player_id,exchange_id")==4
+    assert "captain_id=CASE" in exchange
+    assert "penalty_taker_id=CASE" in exchange
+    assert "free_kick_taker_id=CASE" in exchange
     assert "corner_taker_id=CASE" in exchange
+    assert exchange.count("exchange_id,received_id,received_id,exchange_id")==6
+    assert "starting_xi=array_remove(starting_xi,%s)" in exchange
+    assert "bench=array_remove(bench,%s)" in exchange
+    assert "array_append(bench,%s)" in exchange
     assert "WHERE game_state_id=%s AND club_id IN (%s,%s)" in exchange
+    assert "WHERE game_state_id=%s AND club_id=%s" in exchange
 
 
 def test_knockout_bracket_creation_rechecks_cross_competition_rest():

@@ -615,4 +615,4 @@
 - Additive migration ledger `sm27_schema_migrations` records successfully applied SQL filenames so existing migrations are not replayed on every restart. Migration execution remains ordered and transactional.
 - Added tests for migration ledger idempotency and startup-lock release/rollback.
 - Render service remains on the existing Free plan; Git push uses the configured automatic deployment.
-
+- CI follow-up: replaced an outdated one-player-exchange source assertion with checks for the current multi-player arrival logic, including all four set-piece roles and lineup/bench cleanup.
