@@ -472,3 +472,56 @@ def test_knockout_bracket_creation_rechecks_cross_competition_rest():
     assert "if bracket_schedule_changed:" in simulation
     assert "last_match_date+timedelta(days=1)" in simulation
     assert "reschedule_fixtures_with_rest(" in simulation
+
+
+def test_domestic_cups_use_one_bracket_engine_and_include_the_full_championship():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    assert main.count("def create_domestic_cup_schedule(")==1
+    assert main.count("def advance_domestic_cup_bracket(")==1
+    assert "SM27-ENG-FA-CUP" in main and "SM27-ENG-EFL-CUP" in main
+    cups=main.split("def ensure_domestic_cups(",1)[1].split(
+        "def advance_domestic_cup_bracket(",1
+    )[0]
+    assert "WHERE league_code='ENG-CH' AND has_squad=true AND squad_count>=16" in cups
+    assert "if len(championship_pool)==24" in cups
+    assert "SM27-ENG-CH" in cups
+    assert "championship_rows" in cups
+    assert "not has_existing_fixtures" in cups
+    assert "if not int(championship_fixtures[\"n\"] or 0)" in cups
+    bracket=main.split("def advance_domestic_cup_bracket(",1)[1].split(
+        "CORE_EUROPEAN_LEAGUES = (",1
+    )[0]
+    assert "timedelta(days=10)" in bracket
+    assert "reschedule_fixtures_with_rest(" in bracket
+    assert "home_penalties" in bracket and "away_penalties" in bracket
+
+
+def test_future_uefa_cup_winner_can_replace_any_uel_wildcard():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    allocator=main.split("def _future_uefa_participant_ids(",1)[1].split(
+        "def uefa_league_phase_start_date(",1
+    )[0]
+    assert "WHERE t.tournament_type='cup'" in allocator
+    assert "eligible=conn.execute(" in allocator
+    assert "source_id in already_selected" in allocator
+    assert 'wildcard_by_code["SM27-UEL"].pop()' in allocator
+    assert 'participants["SM27-UEL"].append(source_id)' in allocator
+    assert "source_id not in {str(row[\"source_id\"]) for row in wildcard_rows}" not in allocator
+
+
+def test_fixture_rest_is_checked_without_rescheduling_every_advance():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    check=main.split("def has_scheduled_fixture_rest_violations(",1)[1].split(
+        "def reschedule_fixtures_with_rest(",1
+    )[0]
+    assert "lag(match_date::date)" in check
+    assert "match_day-previous_day<3" in check
+    assert check.count("FROM fixtures") == 2
+    advance=main.split('@app.post("/api/game/advance")',1)[1].split(
+        '@app.post("/api/game/advance-to-date")',1
+    )[0]
+    date_advance=main.split('@app.post("/api/game/advance-to-date")',1)[1].split(
+        '@app.get("/api/season/awards")',1
+    )[0]
+    assert "has_scheduled_fixture_rest_violations(" in advance
+    assert "has_scheduled_fixture_rest_violations(" in date_advance
