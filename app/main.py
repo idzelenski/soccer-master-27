@@ -2325,6 +2325,9 @@ def ensure_world_career_competitions(
         if create_schedules and int(existing["n"] or 0)==0:
             create_schedule(conn,game_state_id,str(tournament["id"]),teams,season=season,start_date=start_date)
 
+    domestic_cups_created=ensure_world_domestic_cups(
+        conn,game_state_id,season,start_date,create_schedules
+    )
     if str(season) == "2026/27":
         participant_source_ids = {
             code:list(source_ids) for code,source_ids in UEFA_2026_SOURCE_IDS.items()
@@ -2399,6 +2402,7 @@ def ensure_world_career_competitions(
         ),
         "uefa_competitions":3,
         "uefa_clubs":108,
+        "domestic_cups":domestic_cups_created,
     }
 
 
@@ -8920,7 +8924,23 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
         ).fetchall()
         created_competitions=0
         for competition in next_competitions:
-            if str(competition.get("tournament_type") or "").lower()!="league":
+            competition_type=str(competition.get("tournament_type") or "").lower()
+            if competition_type=="cup":
+                cup_teams=conn.execute(
+                    """SELECT c.id,c.name,c.reputation
+                       FROM clubs c JOIN club_tournaments ct
+                         ON ct.game_state_id=c.game_state_id AND ct.club_id=c.id
+                       WHERE ct.game_state_id=%s AND ct.season=%s AND ct.tournament_id=%s
+                       ORDER BY c.reputation DESC,c.name""",
+                    (save["id"],next_season,competition["tournament_id"]),
+                ).fetchall()
+                created=create_domestic_cup_schedule(
+                    conn,str(save["id"]),str(competition["tournament_id"]),
+                    next_season,first_day,[dict(team) for team in cup_teams],
+                )
+                created_competitions+=1 if created or len(cup_teams)>=2 else 0
+                continue
+            if competition_type!="league":
                 continue
             comp_format=dict(competition.get("format") or {})
             if comp_format.get("competition_format")=="uefa_swiss":
