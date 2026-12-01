@@ -679,6 +679,51 @@ function showPlayerDetails(playerId) {
   document.body.appendChild(modal);
   document.getElementById('close-player-modal').addEventListener('click', () => modal.remove());
   modal.addEventListener('click', event => { if (event.target === modal) modal.remove(); });
+  document.getElementById('renew-contract-toggle')?.addEventListener('click',()=>{
+    const form=document.getElementById('renew-contract-form');
+    if(form)form.style.display=form.style.display==='none'?'block':'none';
+  });
+  document.getElementById('contract-renew-cancel')?.addEventListener('click',()=>{
+    const form=document.getElementById('renew-contract-form');if(form)form.style.display='none';
+  });
+  document.getElementById('contract-renew-submit')?.addEventListener('click',async()=>{
+    const read=id=>Number(document.getElementById(id)?.value||0);
+    const payload={weekly_wage:read('contract-weekly-wage'),contract_years:read('contract-years'),
+      signing_bonus:read('contract-signing-bonus'),appearance_bonus:read('contract-appearance-bonus'),goal_bonus:read('contract-goal-bonus')};
+    if(Object.values(payload).some(value=>!Number.isSafeInteger(value)||value<0)){toast('Проверь значения зарплаты и бонусов',true);return;}
+    const button=document.getElementById('contract-renew-submit');
+    if(button){button.disabled=true;button.textContent='Подписываем…';}
+    try{
+      const result=await api('/api/players/'+encodeURIComponent(player.id)+'/contract',{method:'PUT',body:JSON.stringify(payload)});
+      state.squad=await api('/api/squad');showPlayerDetails(player.id);toast(result.message||'Контракт обновлён');
+    }catch(error){toast(error.message,true);if(button){button.disabled=false;button.textContent='Подписать новый контракт';}}
+  });
+  document.getElementById('transfer-list-toggle')?.addEventListener('click',async()=>{
+    let minimumFee=0;
+    if(!player.transfer_listed){
+      const raw=window.prompt('Минимальная сумма трансфера (€). 0 — без минимума:',String(Number(player.market_value||0)));
+      if(raw===null)return;
+      minimumFee=Number(String(raw).replace(/[\s,€]/g,''));
+      if(!Number.isSafeInteger(minimumFee)||minimumFee<0){toast('Введи корректную сумму',true);return;}
+    }
+    try{
+      const result=await api('/api/players/'+encodeURIComponent(player.id)+'/transfer-list',{method:'PUT',body:JSON.stringify({listed:!player.transfer_listed,minimum_fee:minimumFee})});
+      state.squad=await api('/api/squad');showPlayerDetails(player.id);toast(result.message||'Статус трансфера изменён');
+    }catch(error){toast(error.message,true);}
+  });
+  document.getElementById('terminate-contract')?.addEventListener('click',async()=>{
+    const payout=Number(player.termination_cost||0);
+    const message='Расторгнуть контракт с '+player.name+'?\n\nКлуб выплатит всю оставшуюся зарплату: '+money(payout)+'. Игрок станет свободным агентом.';
+    if(!window.confirm(message))return;
+    const button=document.getElementById('terminate-contract');
+    if(button){button.disabled=true;button.textContent='Расторгаем…';}
+    try{
+      const result=await api('/api/players/'+encodeURIComponent(player.id)+'/terminate-contract',{method:'POST'});
+      state.squad=await api('/api/squad');
+      document.getElementById('player-detail-modal')?.remove();
+      await renderCurrent();toast(result.message||'Контракт расторгнут');
+    }catch(error){toast(error.message,true);if(button){button.disabled=false;button.textContent='Расторгнуть контракт';}}
+  });
   document.getElementById('start-position-training')?.addEventListener('click', async () => {
     const position = document.getElementById('position-training-target')?.value;
     if (!position) return;

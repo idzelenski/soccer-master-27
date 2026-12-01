@@ -37,14 +37,16 @@ def test_world_transfer_screen_shows_every_arrival_and_future_moves_in_transit()
     assert "Мои трансферы" in market
 
 
-def test_player_statistics_show_all_five_values_for_outfielders_and_goalkeepers():
+def test_player_statistics_are_filtered_by_position():
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     match = js.split("const playerRows = players.map(player => {", 1)[1].split(
         "const keyMoments", 1
     )[0]
-    for label in ("Удары:", "Отборы:", "Перехваты:", "Сейвы:", "Сухие матчи:"):
+    for label in ("Удары:", "Отборы:", "Перехваты:"):
         assert label in match
-    assert "const goalkeeper =" not in match
+    assert "const specialStats = isGoalkeeper" in match
+    assert "Сейвы:" in match
+    assert "Сухие матчи:" not in match
 
 
 def test_turkish_nationality_variants_always_resolve_to_iso_tr():

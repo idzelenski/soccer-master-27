@@ -418,3 +418,8 @@
 ## 107. SM27 — REMOVE DUPLICATED MAIN.PY TAIL — 2026-12-01
 - Removed the accidental duplicate block appended after the first /api/data-status endpoint. The app now has one copy of match simulation, game advance, tournament and standings routes.
 - Completed the retained incoming transfer query fields for the transfer-list state/minimum fee and the buyer's league tier. This makes the minimum asking price and division filters operate on actual selected data.
+
+
+## 108. SM27 — CONTRACT ACTION BUTTONS AND UPDATED STAT TESTS — 2026-12-01
+- Connected the player-profile contract panel to the three contract APIs. Renewal saves the requested wage/bonuses/duration, transfer listing can set or clear the asking price, and termination asks for confirmation with the exact full remaining-salary payment.
+- Updated regression assertions for goalkeeper-only saves/clean sheets, outfield-only specialist stats and the in-game monthly transfer-date counter.

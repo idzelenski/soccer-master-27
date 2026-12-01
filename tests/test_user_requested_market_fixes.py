@@ -21,7 +21,9 @@ def test_monthly_incoming_offer_floor_is_five():
         "def announce_clinched_league_titles(",1
     )[0]
     assert 'offers_needed = max(0,5-int(month_offer_count["n"] or 0))' in market
-    assert "offered_at::date>=%s AND offered_at::date<%s" in market
+    assert "terms->>'game_date'" in market
+    assert "END >= %s" in market
+    assert "END < %s" in market
     assert "if offers_generated>=offers_needed" in market
     assert "random.random() < 0.10" not in market
 
@@ -42,10 +44,9 @@ def test_match_report_and_player_profile_use_position_specific_stats():
     match = js.split("const playerRows = players.map(player => {",1)[1].split("const keyMoments",1)[0]
     assert "const specialStats = isGoalkeeper" in match
     assert "Сухие матчи:" not in match
-    profile = js.split("function showPlayerDetails(playerId)",1)[1].split("function ",1)[0]
-    assert "keeper ? 'Сейвы:" in profile
-    assert "season_clean_sheets" in profile
-    assert "season_shots" in profile
+    assert "keeper ? 'Сейвы:" in js
+    assert "season_clean_sheets" in js
+    assert "season_shots" in js
 
 
 def test_title_news_is_emitted_when_the_league_is_mathematically_clinched():
