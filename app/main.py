@@ -1412,6 +1412,7 @@ def ensure_domestic_cups(
     ).fetchall()
     if not league_rows:
         return 0
+    created=0
     # Import the complete 24-club Championship where the source has full squads.
     # Without a second-tier schedule we deliberately do not apply EPL relegation.
     english_top = any(str(row["code"]).removeprefix("SM27-")=="ENG-PL" for row in league_rows)
@@ -1462,6 +1463,7 @@ def ensure_domestic_cups(
                     conn,game_state_id,str(championship["id"]),championship_teams,
                     season=season,start_date=start_date,
                 )
+                created+=1
 
     required_codes=set()
     for raw in league_rows:
@@ -1478,7 +1480,6 @@ def ensure_domestic_cups(
         (game_state_id,season,sorted(required_codes)),
     ).fetchall()
     existing_codes={str(row["code"]) for row in existing_rows}
-    created=0
     for raw in league_rows:
         league=dict(raw)
         league_code=str(league["code"]).removeprefix("SM27-")
