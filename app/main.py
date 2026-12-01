@@ -9162,6 +9162,13 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
                 )
                 created_competitions+=1 if created else 0
                 continue
+            existing_fixtures=conn.execute(
+                """SELECT count(*)::int AS n FROM fixtures
+                   WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+                (save["id"],competition["tournament_id"],next_season),
+            ).fetchone()
+            if int(existing_fixtures["n"] or 0)>0:
+                continue
             clubs=conn.execute(
                 """SELECT c.id,c.name,c.reputation
                    FROM clubs c JOIN club_tournaments ct
@@ -9361,9 +9368,19 @@ def tournaments(manager: dict = Depends(manager_dep), conn: Connection = Depends
                       AND lower.tier>t.tier
                       AND lower_ct.game_state_id=ct.game_state_id
                       AND lower_ct.season=ct.season
-                      AND split_part(lower.code,'-',2)=split_part(t.code,'-',2)
+                      AND lower.code=CASE t.code
+                        WHEN 'SM27-ENG-PL' THEN 'SM27-ENG-CH'
+                        WHEN 'SM27-FRA-L1' THEN 'SM27-FRA-L2'
+                        WHEN 'SM27-DEU-BL' THEN 'SM27-DEU-B2'
+                        WHEN 'SM27-ITA-SA' THEN 'SM27-ITA-SB'
+                        ELSE NULL END
                     GROUP BY lower.id
-                    HAVING count(DISTINCT lower_ct.club_id)>=2
+                    HAVING count(DISTINCT lower_ct.club_id)=CASE t.code
+                      WHEN 'SM27-ENG-PL' THEN 24
+                      WHEN 'SM27-FRA-L1' THEN 18
+                      WHEN 'SM27-DEU-BL' THEN 18
+                      WHEN 'SM27-ITA-SA' THEN 19
+                      ELSE 0 END
                   ) AS has_lower_division
            FROM club_tournaments ct
            JOIN tournaments t ON t.id=ct.tournament_id
