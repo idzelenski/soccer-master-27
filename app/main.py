@@ -6698,7 +6698,7 @@ def process_ai_contract_renewals(
            FROM players p
            JOIN clubs c ON c.id=p.club_id AND c.game_state_id=p.game_state_id
            WHERE p.game_state_id=%s AND p.club_id<>%s
-             AND p.contract_end>%s AND p.contract_end<=%s
+             AND p.contract_end>=%s AND p.contract_end<=%s
              AND (p.loan_until IS NULL OR p.loan_until<=%s)
              AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
              AND (p.original_data->'sm27_ai_contract_decision'->>'contract_end')
@@ -6710,7 +6710,8 @@ def process_ai_contract_renewals(
              )
            ORDER BY p.contract_end,p.id
            FOR UPDATE OF p""",
-        (game_state_id,managed_club_id,game_date,game_date+timedelta(days=120),game_date),
+        (game_state_id,managed_club_id,game_date-timedelta(days=120),
+         game_date+timedelta(days=120),game_date),
     ).fetchall()
     renewed = 0
     declined = 0
@@ -6724,6 +6725,7 @@ def process_ai_contract_renewals(
         )
         keep = ai_contract_renewal_roll(game_state_id,str(player["id"]),old_end) < probability
         original_data = dict(player.get("original_data") or {})
+        decision_date = min(game_date,old_end-timedelta(days=90))
         new_end = None
         old_wage = int(player.get("weekly_wage") or 0)
         new_wage = old_wage
@@ -6742,7 +6744,7 @@ def process_ai_contract_renewals(
             new_wage = int(max(old_wage,round(old_wage*wage_factor/100)*100))
             original_data["sm27_ai_contract_decision"] = {
                 "contract_end":old_end.isoformat(),"decision":"renewed",
-                "decided_on":game_date.isoformat(),"new_contract_end":new_end.isoformat(),
+                "decided_on":decision_date.isoformat(),"new_contract_end":new_end.isoformat(),
                 "previous_weekly_wage":old_wage,"new_weekly_wage":new_wage,
                 "retention_probability":round(probability,4),
             }
@@ -6775,7 +6777,7 @@ def process_ai_contract_renewals(
         else:
             original_data["sm27_ai_contract_decision"] = {
                 "contract_end":old_end.isoformat(),"decision":"not_renewed",
-                "decided_on":game_date.isoformat(),"retention_probability":round(probability,4),
+                "decided_on":decision_date.isoformat(),"retention_probability":round(probability,4),
             }
             conn.execute(
                 """UPDATE players SET original_data=%s,updated_at=now()
