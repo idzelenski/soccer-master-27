@@ -144,7 +144,7 @@ def test_annual_awards_and_multi_league_season_rollover_are_wired():
     assert "goalkeeper_of_the_season" in main
     rollover = main.split('@app.post("/api/game/advance")',1)[1].split('@app.post("/api/game/advance-to-date")',1)[0]
     assert "SELECT DISTINCT t.id AS tournament_id" in rollover
-    assert "for competition in competitions" in rollover
+    assert "for competition in next_competitions" in rollover
     assert "created_competitions" in rollover
 
 
@@ -152,9 +152,10 @@ def test_individual_training_has_weekly_progress_and_role_specific_attributes():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert "def advance_individual_training(" in main
-    assert "(training_date - last_date).days < 7" in main
-    assert "progress = max(0, int(player.get(\"training_progress\") or 0)) + 12" in main
-    assert "advance_individual_training(conn" in main
+    assert "sessions = max(0,(training_date-last_date).days//7)" in main
+    assert "progress = max(0,int(player.get(\"training_progress\") or 0))+12*sessions" in main
+    assert "advance_individual_training(" in main
+    assert "managed_club_id" in main
     assert "save-individual-training" in js
 
 
@@ -275,3 +276,39 @@ def test_ai_transfer_departures_preserve_sixteen_players_and_a_goalkeeper():
     assert "if remaining_squad <= 16:" in market
     assert "remaining_goalkeepers = int(candidate.get(\"goalkeeper_count\") or 0) - int(candidate.get(\"pending_goalkeeper_departures\") or 0)" in market
     assert 'if str(candidate.get("position") or "").upper() == "GK" and remaining_goalkeepers <= 1:' in market
+
+
+
+def test_ai_clubs_evolve_and_make_contract_renewal_decisions():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    renewals = main.split("def process_ai_contract_renewals(", 1)[1].split(
+        "def process_career_transfer_market(", 1
+    )[0]
+    assert "ai_contract_renewal_probability(" in renewals
+    assert "ai_contract_renewal_roll(" in renewals
+    assert "sm27_ai_contract_decision" in renewals
+    assert "IS DISTINCT FROM p.contract_end::text" in renewals
+    assert "sm27_contract_events" in renewals
+    assert "'renewal'" in renewals
+    assert "new_contract_end" in renewals
+    market = main.split("def process_career_transfer_market(", 1)[1].split(
+        "def ", 1
+    )[0]
+    assert "process_ai_contract_renewals(conn,game_state_id,game_date,managed_club_id)" in market
+
+
+def test_world_domestic_leagues_and_uefa_match_dates_are_complete():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    assert '"ENG-PL", "ESP-LL", "ITA-SA", "DEU-BL", "FRA-L1"' in main
+    assert '"PRT-PL", "TUR-SL", "NLD-ED", "BEL-PL", "RUS-L1"' in main
+    assert '"RUS-L1": 16' in main
+    assert 'def uefa_league_phase_start_date(' in main
+    assert 'date(int(str(season)[:4]),9,15)' in main
+    assert 'uefa_league_phase_start_date(season,start_date)' in main
+    assert 'str(fixture.get("stage") or "") == "League phase"' in main
+    training = main.split("def advance_individual_training(", 1)[1].split(
+        "def advance_position_training(", 1
+    )[0]
+    assert "club_id<>%s::uuid" in training
+    assert 'choices = ("diving","handling","reflexes","positioning","kicking")' in training
+    assert 'UPDATE players SET training_focus=%s,training_last_date=%s' in training
