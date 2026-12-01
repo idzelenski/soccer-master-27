@@ -291,6 +291,8 @@ def test_ai_clubs_evolve_and_make_contract_renewal_decisions():
     assert "sm27_contract_events" in renewals
     assert "'renewal'" in renewals
     assert "new_contract_end" in renewals
+    assert "p.contract_end>=%s AND p.contract_end<=%s" in renewals
+    assert "decision_date = min(game_date,old_end-timedelta(days=90))" in renewals
     market = main.split("def process_career_transfer_market(", 1)[1].split(
         "def ", 1
     )[0]
