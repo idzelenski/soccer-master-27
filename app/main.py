@@ -3875,10 +3875,21 @@ def terminate_player_contract(player_id: str, manager: dict = Depends(manager_de
         raise HTTPException(status_code=404,detail="Игрок не найден в твоём составе")
     if player.get("loan_parent_club_id"):
         raise HTTPException(status_code=409,detail="Игрок находится в аренде: расторгнуть контракт нельзя")
+    roster = conn.execute(
+        """SELECT count(*)::int AS n,count(*) FILTER (WHERE position='GK')::int AS gk
+           FROM players WHERE game_state_id=%s AND club_id=%s
+             AND coalesce(original_data->>'roster_excluded','false')<>'true'""",
+        (save["id"],save["managed_club_id"]),
+    ).fetchone()
+    if int(roster["n"] or 0)<=16 or (player.get("position")=="GK" and int(roster["gk"] or 0)<=1):
+        raise HTTPException(status_code=409,detail="Нельзя расторгнуть контракт: в составе должно оставаться минимум 16 игроков и хотя бы один вратарь")
     old_wage=int(player["weekly_wage"] or 0)
     old_end=player.get("contract_end")
     payout=remaining_contract_salary(old_wage,old_end,game_date)
-    conn.execute("UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+    club_budget=conn.execute("SELECT budget FROM clubs WHERE id=%s AND game_state_id=%s FOR UPDATE",(save["managed_club_id"],save["id"])).fetchone()
+    if int(club_budget["budget"] or 0)<payout:
+        raise HTTPException(status_code=409,detail="Недостаточно средств для расторжения контракта: требуется €"+f"{payout:,}".replace(",", " "))
+    conn.execute("UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s,
                  (payout,save["managed_club_id"],save["id"]))
     conn.execute(
         """UPDATE players SET club_id=NULL,weekly_wage=0,contract_end=%s,
