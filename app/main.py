@@ -8723,7 +8723,13 @@ def simulate_matchday(
                 continue
             winner = None
             tournament_format = dict(tournament.get("format") or {})
-            if tournament_format.get("competition_format") == "uefa_swiss":
+            if tournament_format.get("competition_format") == "promotion_playoff":
+                winner=resolve_domestic_promotion_playoff(
+                    conn,str(save["id"]),tournament_id_value,tournament_season
+                )
+                if not winner:
+                    continue
+            elif tournament_format.get("competition_format") == "uefa_swiss":
                 bracket = advance_uefa_bracket_stage(
                     conn,str(save["id"]),tournament_id_value,tournament_season
                 )
@@ -8788,6 +8794,14 @@ def simulate_matchday(
                         last_match_date,
                     ),
                 )
+        finished_tournament_ids={
+            tournament_id_value for tournament_id_value,tournament_season in competition_pairs
+            if remaining_by_comp.get((tournament_id_value,tournament_season),0)==0
+        }
+        if ensure_domestic_promotion_playoffs(
+            conn,str(save["id"]),str(save.get("season") or ""),finished_tournament_ids
+        ):
+            bracket_schedule_changed=True
         if bracket_schedule_changed:
             reschedule_fixtures_with_rest(
                 conn,str(save["id"]),last_match_date+timedelta(days=1),
@@ -9113,16 +9127,14 @@ def resolve_domestic_promotion_playoff(
     """Resolve a completed two-leg promotion tie by aggregate score, then penalties."""
     fixtures=conn.execute(
         """SELECT id,home_club_id,away_club_id,home_score,away_score,
-                  home_penalties,away_penalties,leg,tie_key
+                  home_penalties,away_penalties,leg,tie_key,status
            FROM fixtures
            WHERE game_state_id=%s AND tournament_id=%s AND season=%s
            ORDER BY leg,match_date,id""",
         (game_state_id,tournament_id,season),
     ).fetchall()
     if len(fixtures)!=2 or any(row.get("status")!="completed" for row in fixtures):
-        # status is selected separately so incomplete ties are never resolved.
-        if len(fixtures)!=2:
-            return None
+        return None
     goals: dict[str,int]={}
     for fixture in fixtures:
         home=str(fixture["home_club_id"])
@@ -9207,6 +9219,28 @@ def apply_promotion_relegation(
             continue
         relegated=[str(row["club_id"]) for row in top_rows[-move_count:]]
         promoted=[str(row["club_id"]) for row in lower_rows[:move_count]]
+        # The 16th-placed Bundesliga/Ligue 1 club and third-placed lower-tier club
+        # contest a two-leg play-off. Only its winner is placed in the top division.
+        playoff_settings={
+            "DEU-BL":("SM27-DEU-PROMOTION-PLAYOFF",16,3),
+            "FRA-L1":("SM27-FRA-PROMOTION-PLAYOFF",16,3),
+        }
+        playoff=playoff_settings.get(top_code)
+        if playoff:
+            playoff_code,top_position,lower_position=playoff
+            playoff_tournament=conn.execute(
+                "SELECT id FROM tournaments WHERE code=%s",(playoff_code,)
+            ).fetchone()
+            if playoff_tournament:
+                playoff_winner=resolve_domestic_promotion_playoff(
+                    conn,game_state_id,str(playoff_tournament["id"]),previous_season
+                )
+                if playoff_winner:
+                    top_candidate=str(top_rows[-(top_size-move_count+1)]["club_id"])
+                    lower_candidate=str(lower_rows[lower_position-1]["club_id"])
+                    if str(playoff_winner["id"])==lower_candidate:
+                        relegated.append(top_candidate)
+                        promoted.append(lower_candidate)
         if len(set(relegated+promoted)) != len(relegated)+len(promoted):
             raise ValueError("A club cannot be promoted and relegated in the same season")
 
