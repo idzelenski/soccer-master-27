@@ -171,6 +171,8 @@ def test_termination_guard_and_ui_cover_squad_size_goalkeeper_and_budget():
     assert "club_budget" in js
     assert "Недостаточно средств" in js
     assert "contract-action-warning" in js and ".contract-action-warning" in css
+    assert "noGoalkeeperAfterDeparture" in js
+    assert "goalkeepersAfterAgreedDepartures - (keeper ? 1 : 0) < 1" in js
 
 
 def test_liverpool_crest_uses_verified_api_football_logo():
@@ -234,3 +236,16 @@ def test_rpl_star_tiers_are_not_replaced_by_generic_catalog_value_bands():
     importer = (ROOT / "scripts" / "import_catalog.py").read_text(encoding="utf-8")
     assert "WHEN league_code='RUS-L1' THEN" in importer
     assert "SM27 manually calibrated RPL 2026/27 club star tier" in importer
+
+
+
+def test_ai_market_buyer_budgets_use_country_division_ceiling_and_league_tier():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    assert "def _league_country_factor(" in main
+    assert "def estimate_club_budget(" in main
+    assert "def league_market_tier(" in main
+    assert "def cap_ai_club_budget(" in main
+    assert "target_budget=estimate_club_budget(" in main
+    assert "buyer_budget=cap_ai_club_budget(" in main
+    assert "coalesce(target.team_strength,50)::numeric" in main
+    assert "united kingdom" in main
