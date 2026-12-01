@@ -63,3 +63,8 @@ def test_scouting_controls_are_aligned_with_consistent_heights_and_mobile_column
     css=(ROOT/"app"/"static"/"app.css").read_text(encoding="utf-8")
     assert "grid-template-columns:repeat(5,minmax(0,1fr))" in css
     assert "height:42px; min-height:42px; width:100%" in css
+
+
+def test_contract_extension_checkbox_is_not_treated_as_a_numeric_field():
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    assert "!['accept_counter','contract_extension_option'].includes(key)" in js

@@ -633,3 +633,5 @@
 - CI follow-up: updated the existing reset/simulation lock regression test to distinguish locked save-create/reset operations from the nonblocking simulation endpoints. The guaranteed-acceptance UI now uses the server's 78% minimum acceptance floor, avoiding an underquoted amount.
 
 - UI syntax correction: restored the concatenation operator in the exchange-player option markup. GitHub Actions confirmed 254/254 Python tests pass; the Node syntax check will be rerun against this corrected bundle.
+
+- UI validation follow-up: the contract-extension checkbox is excluded from numeric validation so the boolean option can be submitted normally.

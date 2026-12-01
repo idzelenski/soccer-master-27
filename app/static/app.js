@@ -741,7 +741,7 @@ ${keeper
       clean_sheet_bonus_threshold:keeper?read('contract-clean-sheet-threshold'):0,
       contract_extension_option:Boolean(document.getElementById('contract-extension-option')?.checked),
       release_clause:read('contract-release-clause'),accept_counter:false};
-    const values=Object.entries(payload).filter(([key])=>key!=='accept_counter').map(([,value])=>value);
+    const values=Object.entries(payload).filter(([key])=>!['accept_counter','contract_extension_option'].includes(key)).map(([,value])=>value);
     if(values.some(value=>!Number.isSafeInteger(value)||value<0)){toast('Проверь зарплату, бонусы и отступные',true);return;}
     if((payload.appearance_bonus>0&&payload.appearance_bonus_threshold<1)||(payload.goal_bonus>0&&payload.goal_bonus_threshold<1)||(payload.clean_sheet_bonus>0&&payload.clean_sheet_bonus_threshold<1)){toast('Для каждого бонуса укажи порог матчей, голов или сухих матчей',true);return;}
     const button=document.getElementById('contract-renew-submit');
