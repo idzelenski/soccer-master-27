@@ -1312,6 +1312,166 @@ UEFA_COMPETITIONS = (
     ("SM27-UECL", "UEFA Conference League", 6),
 )
 
+UEFA_2026_SOURCE_IDS = {
+    "SM27-UCL": (
+        "Q201584","Q9617","Q18711","Q8701","Q7156","Q15789","Q478167","Q41420",
+        "Q190916","Q1120838","Q6601875","Q134241","Q495299","Q631","Q392310","Q702455",
+        "Q191843","Q19516","Q1130849","Q50602","Q18656","Q2641","Q483020","Q128446",
+        "Q11938","Q8723","Q8682","Q2739","Q43082535","Q172969","Q194393","Q192253",
+        "Q75729","Q4512","Q211177","Q12297",
+    ),
+    "SM27-UEL": (
+        "Q187528","Q39056364","Q191264","Q131499","Q172567","Q19568","Q31533","Q8749",
+        "Q19593","Q19467","Q208396","Q172803","Q986529","Q22707","Q189170","Q1422",
+        "Q52942","Q104761","Q144190","Q214374","Q704","Q132885","Q1543","Q318348",
+        "Q931704","Q19628","Q240783","Q10315","Q19509","Q994811","Q193481","Q124007617",
+        "Q18739","Q1853273","Q196160","Q206838",
+    ),
+    "SM27-UECL": (
+        "Q301431","Q81888","Q1886","Q128897","Q75684","Q205685","Q19453","Q188430",
+        "Q173009","Q136433","Q1302027","Q106394","Q18232","Q8806","Q181216","Q202093",
+        "Q16374651","Q729512","Q425599","Q420594","Q12654411","Q382324","Q3241301","Q633521",
+        "Q618520","Q749138","Q180305","Q210025","Q17442894","Q4122219","Q19963391","Q138248",
+        "Q464775","Q192641","Q19603","Q16838020",
+    ),
+}
+UEFA_QUALIFICATION_RULES = {
+    # UCL, UEL, UECL, relegation play-off, relegation
+    "ENG-PL": (4,2,1,0,3), "ESP-LL": (4,2,1,0,3), "ITA-SA": (4,2,1,0,3),
+    "DEU-BL": (4,2,1,1,2), "FRA-L1": (3,2,1,1,2), "PRT-PL": (2,2,1,1,2),
+    "NLD-ED": (1,2,1,1,2), "RUS-L1": (2,2,2,1,2), "TUR-SL": (1,1,2,0,3),
+    "UKR-L1": (1,1,1,2,2), "BEL-PL": (1,1,2,0,2), "GRC-L1": (1,1,2,0,0),
+}
+
+
+def _future_uefa_participant_ids(
+    conn: Connection, game_state_id: str, previous_season: str, next_season: str,
+) -> dict[str,list[str]]:
+    """Use previous-season league positions plus varied, country-balanced wildcards."""
+    participants: dict[str,list[str]] = {code:[] for code,_,_ in UEFA_COMPETITIONS}
+    already_selected: set[str] = set()
+    for league_code,slots in UEFA_QUALIFICATION_RULES.items():
+        league_tournament = conn.execute(
+            "SELECT id FROM tournaments WHERE code=%s",
+            ("SM27-"+league_code,),
+        ).fetchone()
+        if league_tournament:
+            league_rows = conn.execute(
+                """SELECT c.external_id,ct.points,ct.goal_difference,ct.goals_for
+                   FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
+                   WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+                   ORDER BY ct.points DESC,coalesce(ct.goal_difference,0) DESC,
+                            ct.goals_for DESC,c.name""",
+                (game_state_id,league_tournament["id"],previous_season),
+            ).fetchall()
+            source_ids=[str(row["external_id"]) for row in league_rows if row.get("external_id")]
+        else:
+            source_ids=[]
+        if not source_ids:
+            source_rows=conn.execute(
+                """SELECT source_id FROM sm27_club_pool
+                   WHERE league_code=%s AND has_squad=true AND squad_count>=16
+                   ORDER BY team_strength DESC,sort_rank,club_name""",
+                (league_code,),
+            ).fetchall()
+            source_ids=[str(row["source_id"]) for row in source_rows]
+        ucl,uel,uecl,_,_=slots
+        for competition_code,count in (
+            ("SM27-UCL",ucl),("SM27-UEL",uel),("SM27-UECL",uecl)
+        ):
+            for source_id in source_ids:
+                if len(participants[competition_code])>=sum(
+                    item[0] for item in []
+                )+0:
+                    pass
+                if source_id in already_selected:
+                    continue
+                if len([item for item in source_ids[:source_ids.index(source_id)] if item not in already_selected])<0:
+                    continue
+                if count<=0:
+                    break
+                participants[competition_code].append(source_id)
+                already_selected.add(source_id)
+                count-=1
+                if count<=0:
+                    break
+
+    wildcard_rows=conn.execute(
+        """SELECT source_id,country,coalesce(team_strength,0)::int AS team_strength,
+                  coalesce(fifa_stars,0)::float AS fifa_stars,league_code
+           FROM sm27_club_pool
+           WHERE continent='UEFA' AND has_squad=true AND squad_count>=16
+             AND league_code<>ALL(%s)
+           ORDER BY country,club_name""",
+        [list(UEFA_QUALIFICATION_RULES)],
+    ).fetchall()
+    wildcard_by_code: dict[str,list[str]]={code:[] for code,_,_ in UEFA_COMPETITIONS}
+    for competition_code,_,_ in UEFA_COMPETITIONS:
+        country_counts: dict[str,int]={}
+        pool=[]
+        for raw in wildcard_rows:
+            item=dict(raw)
+            source_id=str(item["source_id"])
+            if source_id in already_selected:
+                continue
+            country=str(item.get("country") or "")
+            digest=hashlib.sha256(
+                f"{game_state_id}:{next_season}:{competition_code}:{source_id}:wildcard".encode("utf-8")
+            ).hexdigest()
+            variation=(int(digest[:8],16)%1000)/1000*4.0
+            score=int(item.get("team_strength") or 0)+variation
+            pool.append((score,country,source_id))
+        pool.sort(key=lambda item:(item[0],item[2]),reverse=True)
+        for _,country,source_id in pool:
+            if country_counts.get(country,0)>=2:
+                continue
+            wildcard_by_code[competition_code].append(source_id)
+            country_counts[country]=country_counts.get(country,0)+1
+            already_selected.add(source_id)
+            if len(participants[competition_code])+len(wildcard_by_code[competition_code])>=36:
+                break
+        participants[competition_code].extend(wildcard_by_code[competition_code])
+        if len(participants[competition_code])!=36:
+            raise ValueError(
+                f"Не удалось сформировать 36 участников {competition_code} для сезона {next_season}: "
+                f"{len(participants[competition_code])}"
+            )
+
+    # Cup winners replace the lowest small-league UEL wildcard, never a top-league qualifier.
+    cup_winners=conn.execute(
+        """SELECT DISTINCT ON (t.id) winner.external_id AS source_id
+           FROM tournaments t
+           JOIN fixtures f ON f.tournament_id=t.id AND f.game_state_id=%s AND f.season=%s
+           JOIN clubs winner ON winner.id=CASE
+             WHEN coalesce(f.home_score,0)>coalesce(f.away_score,0) THEN f.home_club_id
+             WHEN coalesce(f.away_score,0)>coalesce(f.home_score,0) THEN f.away_club_id
+             WHEN coalesce(f.home_penalties,0)>coalesce(f.away_penalties,0) THEN f.home_club_id
+             ELSE f.away_club_id END
+           WHERE t.tournament_type='cup' AND f.status='completed'
+             AND f.matchday=(
+                 SELECT max(last_fixture.matchday) FROM fixtures last_fixture
+                 WHERE last_fixture.game_state_id=f.game_state_id
+                   AND last_fixture.tournament_id=f.tournament_id AND last_fixture.season=f.season
+             )
+           ORDER BY t.id,f.match_date DESC""",
+        (game_state_id,previous_season),
+    ).fetchall()
+    for raw in cup_winners:
+        source_id=str(raw.get("source_id") or "")
+        if not source_id or source_id in already_selected:
+            continue
+        if source_id not in {str(row["source_id"]) for row in wildcard_rows}:
+            continue
+        if wildcard_by_code["SM27-UEL"]:
+            dropped=wildcard_by_code["SM27-UEL"].pop()
+            participants["SM27-UEL"].remove(dropped)
+            already_selected.discard(dropped)
+        participants["SM27-UEL"].append(source_id)
+        already_selected.add(source_id)
+    return participants
+
+
+
 
 def uefa_league_phase_start_date(season: str, season_start: date) -> date:
     """Keep European matchdays inside the stated career season."""
@@ -1581,22 +1741,38 @@ def ensure_world_career_competitions(
         if create_schedules and int(existing["n"] or 0)==0:
             create_schedule(conn,game_state_id,str(tournament["id"]),teams,season=season,start_date=start_date)
 
-    # Seed 108 eligible European clubs, excluding Russian clubs while UEFA participation is suspended.
-    candidate_rows=conn.execute(
+    if str(season) == "2026/27":
+        participant_source_ids = {
+            code:list(source_ids) for code,source_ids in UEFA_2026_SOURCE_IDS.items()
+        }
+    else:
+        previous_season = f"{int(str(season)[:4])-1}/{int(str(season)[:4])%100:02d}"
+        participant_source_ids = _future_uefa_participant_ids(
+            conn,game_state_id,previous_season,season
+        )
+    all_participant_ids = list(dict.fromkeys(
+        source_id for code,_,_ in UEFA_COMPETITIONS
+        for source_id in participant_source_ids.get(code,[])
+    ))
+    if len(all_participant_ids) != 108:
+        raise ValueError(
+            f"UEFA entries must be 108 distinct club identities, got {len(all_participant_ids)}"
+        )
+    participant_rows = conn.execute(
         """SELECT source_id,club_name,country,country_iso,league_name,league_code,league_level,
-                  division,stadium,stadium_capacity,colors_hex,logo_url,continent,fifa_stars,team_strength,
-                  sort_rank,squad_count
+                  division,stadium,stadium_capacity,colors_hex,logo_url,continent,fifa_stars,
+                  team_strength,sort_rank,squad_count
            FROM sm27_club_pool
-           WHERE continent='UEFA' AND has_squad=true AND squad_count>=16
-             AND league_code<>'RUS-L1'
-           ORDER BY coalesce(team_strength,0) DESC,coalesce(fifa_stars,0) DESC,
-                    league_level,sort_rank,club_name
-           LIMIT 108"""
+           WHERE source_id=ANY(%s) AND has_squad=true AND squad_count>=16""",
+        (all_participant_ids,),
     ).fetchall()
-    candidates=[dict(row) for row in candidate_rows]
-    if len(candidates)!=108:
-        raise ValueError(f"UEFA competitions require 108 eligible clubs, found {len(candidates)}")
-    club_ids,_=_ensure_career_world_rosters(conn,game_state_id,candidates,game_date)
+    pool_by_id={str(row["source_id"]):dict(row) for row in participant_rows}
+    missing=[source_id for source_id in all_participant_ids if source_id not in pool_by_id]
+    if missing:
+        raise ValueError("Missing real UEFA club records in catalog: "+", ".join(missing))
+    club_ids,_=_ensure_career_world_rosters(
+        conn,game_state_id,[pool_by_id[source_id] for source_id in all_participant_ids],game_date
+    )
     for index,(code,name,matches_per_team) in enumerate(UEFA_COMPETITIONS):
         tournament=conn.execute(
             """INSERT INTO tournaments (code,name,country,continent,tournament_type,tier,format,active,logo_url)
@@ -1608,11 +1784,14 @@ def ensure_world_career_competitions(
             (
                 code,name,index+1,
                 Jsonb({"competition_format":"uefa_swiss","matches_per_team":matches_per_team,
-                       "teams":36,"season":season,"draw_model":"strength-ranked-36-v1"}),
+                       "teams":36,"season":season,
+                       "draw_model":"official-2026-access-list" if str(season)=="2026/27" else "league-qualification+country-balanced-wildcards-v1"}),
                 tournament_logo_url(name,"Europe"),
             ),
         ).fetchone()
-        tranche=candidates[index*36:(index+1)*36]
+        tranche=[pool_by_id[source_id] for source_id in participant_source_ids[code]]
+        if len(tranche)!=36 or len(set(participant_source_ids[code]))!=36:
+            raise ValueError(f"{code} must contain 36 unique real clubs for {season}")
         with conn.cursor() as cursor:
             cursor.executemany(
                 """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season,group_name)
