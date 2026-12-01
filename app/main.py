@@ -1961,7 +1961,7 @@ def advance_domestic_cup_bracket_stage(
         ).fetchone()
         return {"created":False,"winner":dict(winner) if winner else None}
 
-    rounds={32:"Round of 16",16:"Round of 8",8:"Quarter-finals",4:"Semi-finals",2:"Final"}
+    rounds={32:"Round of 32",16:"Round of 16",8:"Quarter-finals",4:"Semi-finals",2:"Final"}
     stage=rounds.get(len(winners))
     if not stage:
         # Some small competitions have an odd number after late withdrawals.
@@ -5625,6 +5625,8 @@ def update_matchday_tables(conn: Connection, fixtures: list[dict]) -> None:
     values: list[tuple] = []
     for fixture in fixtures:
         tournament_format = dict(fixture.get("tournament_format") or {})
+        if str(fixture.get("tournament_type") or "") != "league":
+            continue
         if tournament_format.get("competition_format") == "uefa_swiss" and str(fixture.get("stage") or "") != "League phase":
             continue
         if not fixture.get("tournament_id"):
