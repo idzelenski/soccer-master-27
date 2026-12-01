@@ -372,7 +372,16 @@ def test_2026_ballon_dor_fixed_winners_and_future_seasons_simulated():
     assert '"Vicky López"' in fixed
     assert "ON CONFLICT (game_state_id,event_key) DO NOTHING" in fixed
     final=main.split("def finalize_season_awards(",1)[1].split("def advance_game(",1)[0]
-    assert '("ballon_dor","Золотой мяч",player_of_season,ballon_score)' in final
+    assert 'if str(season)!="2026/27":' in final
+    assert 'awards.insert(0,("ballon_dor","Золотой мяч",player_of_season,ballon_score))' in final
+    advance=main.split('@app.post("/api/game/advance")',1)[1].split(
+        '@app.post("/api/game/advance-to-date")',1
+    )[0]
+    assert "publish_2026_ballondor_news(" in advance
+    date_advance=main.split('@app.post("/api/game/advance-to-date")',1)[1].split(
+        '@app.get("/api/season/awards")',1
+    )[0]
+    assert "publish_2026_ballondor_news(" in date_advance
 
 
 def test_standings_are_set_based_and_other_tournament_tab_is_separate():
@@ -385,6 +394,48 @@ def test_standings_are_set_based_and_other_tournament_tab_is_separate():
     assert "allRows.filter(item => item.is_participant)" in js
     assert "allRows.filter(item => !item.is_participant)" in js
     assert "Плей-офф" in js and "Стыковые матчи" in js
+
+
+def test_all_twelve_requested_leagues_are_simulated_and_complete_lower_tiers_are_used():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    core=main.split("CORE_EUROPEAN_LEAGUES = (",1)[1].split(")",1)[0]
+    assert all(code in core for code in (
+        "ENG-PL","ESP-LL","ITA-SA","DEU-BL","FRA-L1","PRT-PL",
+        "TUR-SL","NLD-ED","BEL-PL","RUS-L1","GRC-L1","UKR-L1"
+    ))
+    expected=main.split("EXPECTED_CLUBS_BY_LEAGUE = {",1)[1].split("}",1)[0]
+    assert '"GRC-L1": 8' in expected
+    assert '"UKR-L1": 6' in expected
+    assert "WHERE league_code='FRA-L2' AND country='France'" in main
+    assert "if len(ligue2_pool)==18" in main
+    assert "SM27-FRA-L2" in main
+    assert '("FRA-L1","FRA-L2",2,18,18)' in main
+    movement=main.split("def apply_promotion_relegation(",1)[1].split(
+        '@app.post("/api/game/advance")',1
+    )[0]
+    assert "if len(top_rows)!=expected_top or len(lower_rows)!=expected_lower:" in movement
+    assert "continue" in movement
+
+
+def test_cup_setup_is_cached_after_all_current_season_competitions_exist():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    setup=main.split("def ensure_domestic_cups(",1)[1].split(
+        "def advance_domestic_cup_bracket(",1
+    )[0]
+    assert "required_codes.issubset(existing_codes)" in setup
+    assert "if english_top:" in setup and 'required_codes.add("SM27-ENG-CH")' in setup
+    assert "if french_top:" in setup and 'required_codes.add("SM27-FRA-L2")' in setup
+    assert "current_clubs.update({str(item['id']):dict(item) for item in secondary_rows})" in setup
+
+
+def test_match_simulation_records_runtime_for_actual_latency_verification():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    simulation=main.split("def simulate_matchday(",1)[1].split(
+        "def publish_2026_ballondor_news(",1
+    )[0]
+    assert "simulation_started=time.perf_counter()" in simulation
+    assert "duration_ms=%.1f" in simulation
+    assert "update_players_after_matchday(conn,str(save[\"id\"]),fixture_ids)" in simulation
 
 
 def test_domestic_cup_schedules_and_knockout_progression_are_complete():
