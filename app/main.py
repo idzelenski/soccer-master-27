@@ -3056,6 +3056,7 @@ def start_market_negotiations(
         player["club_id"] is not None
         and not (player["contract_end"] is not None and player["contract_end"] < game_date)
         and int(player["seller_squad_size"] or 0) <= 16
+        and not body.get("exchange_player_id")
     ):
         raise HTTPException(status_code=409, detail="Клуб не может отпустить игрока: в составе должно остаться не менее 16 футболистов")
     window_open = (game_date.month in (6, 7, 8)) or game_date.month == 1
@@ -3101,7 +3102,8 @@ def start_market_negotiations(
         if exchange_player["loan_until"] and exchange_player["loan_until"]>game_date:
             raise HTTPException(status_code=409,detail="Игрок для обмена находится в аренде")
         ensure_player_can_leave_club(
-            conn,str(save["id"]),str(save["managed_club_id"]),exchange_player_id
+            conn,str(save["id"]),str(save["managed_club_id"]),exchange_player_id,
+            incoming_player_position=str(player.get("position") or ""),
         )
         active_exchange = conn.execute(
             """SELECT 1 FROM sm27_transfer_deals
@@ -3112,8 +3114,6 @@ def start_market_negotiations(
         ).fetchone()
         if active_exchange:
             raise HTTPException(status_code=409,detail="По игроку для обмена уже идут переговоры")
-        if int(player["seller_squad_size"] or 0)>=32:
-            raise HTTPException(status_code=409,detail="Клуб соперника не сможет принять ещё одного игрока: лимит состава 32 футболиста")
         if str(player["position"] or "").upper()=="GK" and str(exchange_player["position"] or "").upper()!="GK":
             seller_gks=conn.execute(
                 """SELECT count(*)::int AS n FROM players
@@ -3229,8 +3229,10 @@ def start_market_negotiations(
     market_value = max(1, int(player["market_value"] or 1))
     if free_agent and not pay_release_clause:
         amount = 0
-    if amount <= 0 and not free_agent:
-        raise HTTPException(status_code=422, detail="Укажи сумму предложения")
+    if amount <= 0 and not free_agent and exchange_player_id is None:
+        raise HTTPException(status_code=422, detail="Укажи сумму предложения или игрока для обмена")
+    exchange_value = int(exchange_player.get("market_value") or 0) if exchange_player_id else 0
+    effective_offer_value = amount+exchange_value
     if free_agent or pay_release_clause:
         accepted_by_club = True
         counter_amount = amount
@@ -3238,7 +3240,7 @@ def start_market_negotiations(
         minimum_acceptable = market_value * (
             0.72 + max(0, int(player["seller_reputation"] or 50) - int(player["buyer_reputation"] or 50)) / 400
         )
-        ratio = amount / market_value
+        ratio = effective_offer_value / market_value
         accepted_by_club = ratio >= minimum_acceptable / market_value or (
             ratio >= 0.88 and random.random() < 0.65
         )
@@ -3268,7 +3270,7 @@ def start_market_negotiations(
                 (save["id"], source_id),
             )
             return {"ok": True, "stage": "rejected", "message": "Клуб окончательно отказался от переговоров."}
-        counter_amount = max(amount, int(max(minimum_acceptable, market_value * 0.98)))
+        counter_amount = max(0,int(max(minimum_acceptable,market_value*0.98))-exchange_value)
     next_stage = "player" if accepted_by_club else "club"
     message = (
         "Клуб согласился. Теперь согласуй зарплату и срок личного контракта."
@@ -4774,7 +4776,8 @@ def update_player_transfer_listing(player_id: str, body: TransferListingIn, mana
 
 
 def ensure_player_can_leave_club(
-    conn: Connection, game_state_id: str, club_id: str, player_id: str
+    conn: Connection, game_state_id: str, club_id: str, player_id: str,
+    incoming_player_position: str | None = None,
 ) -> None:
     """Keep 16 active squad places and one goalkeeper after pending departures."""
     player = conn.execute(
@@ -4804,11 +4807,16 @@ def ensure_player_can_leave_club(
              AND coalesce(p.original_data->>'roster_excluded','false')<>'true'""",
         (game_state_id, club_id),
     ).fetchone()
-    remaining = int(counts["squad_size"] or 0) - int(counts["pending_departures"] or 0) - 1
+    incoming_count = 1 if incoming_player_position else 0
+    remaining = (
+        int(counts["squad_size"] or 0)-int(counts["pending_departures"] or 0)-1
+        +incoming_count
+    )
     remaining_gk = (
         int(counts["goalkeeper_count"] or 0)
-        - int(counts["pending_goalkeeper_departures"] or 0)
-        - (1 if player["position"] == "GK" else 0)
+        -int(counts["pending_goalkeeper_departures"] or 0)
+        -(1 if player["position"] == "GK" else 0)
+        +(1 if str(incoming_player_position or "").upper()=="GK" else 0)
     )
     if remaining < 16:
         raise HTTPException(
