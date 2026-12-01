@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -322,7 +323,7 @@ def test_world_domestic_leagues_and_uefa_match_dates_are_complete():
         "def advance_position_training(", 1
     )[0]
     assert "club_id<>%s::uuid" in training
-    assert 'choices = ("diving","handling","reflexes","positioning","kicking")' in training
+    assert 'keeper_focuses = ("diving","handling","kicking","reflexes","positioning")' in training
     assert 'UPDATE players SET training_focus=%s,training_last_date=%s' in training
 
 
