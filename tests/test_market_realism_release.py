@@ -249,3 +249,29 @@ def test_ai_market_buyer_budgets_use_country_division_ceiling_and_league_tier():
     assert "buyer_budget=cap_ai_club_budget(" in main
     assert "coalesce(target.team_strength,50)::numeric" in main
     assert "united kingdom" in main
+
+
+def test_transfer_market_sql_does_not_pass_raw_like_wildcards_to_psycopg():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    market = main.split("def process_career_transfer_market(", 1)[1].split(
+        "def announce_clinched_league_titles(", 1
+    )[0]
+    # Psycopg treats an unescaped percent in a parameterized query as a placeholder.
+    # Keep wildcard checks parameter-free (position/strpos) or bind the pattern.
+    assert "LIKE '%" not in market
+    assert 'LIKE "%' not in market
+    assert "ILIKE '%" not in market
+    assert 'ILIKE "%' not in market
+    for term in ("premier league", "championship", "scottish", "segunda", "serie b", "ligue 2", "2. bundesliga"):
+        assert f"position('{term}' IN lower(coalesce(target.league_name,'')))>0" in market
+
+
+def test_ai_transfer_departures_preserve_sixteen_players_and_a_goalkeeper():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    market = main.split("def process_career_transfer_market(", 1)[1].split(
+        "def announce_clinched_league_titles(", 1
+    )[0]
+    assert "remaining_squad = int(candidate[\"squad_size\"] or 0) - int(candidate.get(\"pending_departures\") or 0)" in market
+    assert "if remaining_squad <= 16:" in market
+    assert "remaining_goalkeepers = int(candidate.get(\"goalkeeper_count\") or 0) - int(candidate.get(\"pending_goalkeeper_departures\") or 0)" in market
+    assert 'if str(candidate.get("position") or "").upper() == "GK" and remaining_goalkeepers <= 1:' in market
