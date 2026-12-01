@@ -1796,10 +1796,11 @@ function renderMarketTransfers(payload) {
   const offerCards = incoming.map(function(offer) {
     return '<article class="incoming-offer-card">' +
       '<div class="incoming-offer-club">' + crest(offer.buyer_name,offer.buyer_logo) +
-      '<span><b>' + esc(offer.buyer_name) + '</b><small>Предложение за ' + esc(offer.player_name) + ' · OVR ' + Number(offer.overall||0) + (offer.expires_on ? ' · Ответить до ' + dateLabel(offer.expires_on) : '') + '</small></span></div>' +
+      '<span><b>' + esc(offer.buyer_name) + '</b><small>' + esc(offer.buyer_league || 'Лига не указана') + '</small><small>Предложение за ' + esc(offer.player_name) + ' · OVR ' + Number(offer.overall||0) + (offer.expires_on ? ' · Ответить до ' + dateLabel(offer.expires_on) : '') + '</small></span></div>' +
       '<strong class="incoming-offer-value">' + money(offer.offer_amount) + '</strong>' +
       '<div class="incoming-offer-actions">' +
-      '<button type="button" class="btn-primary" data-offer-decision="accept" data-offer-id="' + esc(offer.offer_id) + '">Принять</button>' +
+      '<button type="button" class="btn-secondary" data-offer-edit-id="' + esc(offer.offer_id) + '" data-offer-amount="' + Number(offer.offer_amount||0) + '">Изменить сумму</button>' +
+       '<button type="button" class="btn-primary" data-offer-decision="accept" data-offer-id="' + esc(offer.offer_id) + '">Принять</button>' +
       '<button type="button" class="btn-quiet" data-offer-decision="reject" data-offer-id="' + esc(offer.offer_id) + '">Отклонить</button>' +
       '</div></article>';
   }).join('');
@@ -2498,6 +2499,20 @@ async function renderCurrent() {
         const current=careerWindowKeys.indexOf(state.selectedCareerWindow);
         if(current>0){state.selectedCareerWindow=careerWindowKeys[current-1];renderCurrent();}
       });
+      document.querySelectorAll('[data-offer-edit-id]').forEach(button=>button.addEventListener('click',async event=>{
+        event.preventDefault();
+        const raw=prompt('Твоя встречная сумма предложения (€):',String(Number(button.dataset.offerAmount||0)));
+        if(raw===null)return;
+        const amount=Number(String(raw).replace(/[\\s,€]/g,''));
+        if(!Number.isFinite(amount)||amount<=0){toast('Введи корректную сумму',true);return;}
+        try{
+          const result=await api('/api/market/incoming-offers/'+encodeURIComponent(button.dataset.offerEditId),{
+            method:'PATCH',body:JSON.stringify({offer_amount:Math.round(amount)})
+          });
+          toast(result.message || 'Сумма предложения изменена');
+          await renderCurrent();
+        }catch(error){toast(error.message,true);}
+      }));
       document.querySelectorAll('[data-offer-decision]').forEach(button=>button.addEventListener('click',async event=>{
         event.preventDefault();
         const id=button.dataset.offerId, decision=button.dataset.offerDecision;

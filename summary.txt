@@ -385,3 +385,9 @@
 - The latest Render deployment record still reports live commit `208d16bd54cf25506264e26609d6e7818f2dae34`; the service is configured for auto-deploy, but the new SHA is not yet confirmed live. Do not claim the web app has been updated until a matching successful Render deploy is visible.
 - Added a final UI safeguard so that after formation changes, any set-piece assignment no longer in the starting XI is automatically reassigned to a player who is in the new XI.
 - Not yet implemented from the broader feature brief: full multi-league/cup/European/FIFA competition simulation and "Other World" tournament browser; complete 1 July season rollover with prize money and contract handling; the full multi-stage transfer negotiation workspace (exchange players, resale percentage, bonuses, contract role/term); own-player sale listing flow; 30 October annual award ceremony; five individual training choices per player; further profiling/optimization of standings, scouting, and transfer page load.
+
+
+## 99. SM27 — INCOMING OFFER EDITING, MONTHLY BID FLOOR, LOWER-DIVISION GUARD — 2026-12-01
+- Incoming offer cards now show the buying club's league, and managers can edit the offered fee through a PATCH endpoint. It updates the existing pending offer; no false transfer and no budget charge is triggered before acceptance.
+- Replaced the 10%-per-day offer lottery with a monthly target of at least five distinct incoming bids per active transfer window month, constrained by actual club budgets, player availability and roster rules.
+- Incoming bids are prevented from targeting a lower-tier destination for good players (OVR >=70 or POT >=75). Weaker top-tier players are only eligible for a down-division approach at 0.5% probability; upward-tier approaches remain more likely.

@@ -2651,7 +2651,7 @@ def market_transfer_history(
     incoming_rows = conn.execute(
         """SELECT o.id AS offer_id,o.offer_amount,o.offered_at,o.expires_at,o.expires_on,
                   p.external_id AS source_id,p.name AS player_name,p.overall,p.position,p.contract_end,
-                  buyer.id AS buyer_club_id,buyer.name AS buyer_name,buyer.logo_url AS buyer_logo
+                  buyer.id AS buyer_club_id,buyer.name AS buyer_name,buyer.logo_url AS buyer_logo,buyer.league AS buyer_league
            FROM transfer_offers o
            JOIN players p ON p.id=o.player_id
            JOIN clubs buyer ON buyer.id=o.buying_club_id
@@ -2766,6 +2766,46 @@ def respond_to_incoming_offer(
         "ok": True, "status": "accepted", "arrival_on": arrival_on,
         "message": "Предложение принято. Игрок покинет клуб через 2–3 игровых дня.",
     }
+
+
+@app.patch("/api/market/incoming-offers/{offer_id}")
+def amend_incoming_offer(offer_id: str, body: dict, manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
+    save = require_save(conn, str(manager["id"]))
+    game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
+    if _transfer_window_name(game_date) is None:
+        raise HTTPException(status_code=409, detail="Изменять предложение можно только во время трансферного окна")
+    offer = conn.execute(
+        """SELECT o.*,buyer.budget AS buyer_budget
+           FROM transfer_offers o JOIN clubs buyer ON buyer.id=o.buying_club_id
+           WHERE o.id=%s AND o.game_state_id=%s AND o.selling_club_id=%s
+           FOR UPDATE OF o""",
+        (offer_id,save["id"],save["managed_club_id"]),
+    ).fetchone()
+    if not offer or offer["status"] != "pending":
+        raise HTTPException(status_code=404,detail="Предложение больше не активно")
+    if offer.get("expires_on") and offer["expires_on"] < game_date:
+        conn.execute("UPDATE transfer_offers SET status='withdrawn' WHERE id=%s AND game_state_id=%s",(offer_id,save["id"]))
+        raise HTTPException(status_code=409,detail="Срок ответа на предложение истёк")
+    try:
+        amount = int(body.get("offer_amount") or 0)
+    except (TypeError,ValueError):
+        amount = 0
+    if amount <= 0:
+        raise HTTPException(status_code=422,detail="Сумма предложения должна быть больше нуля")
+    if amount > int(offer["buyer_budget"] or 0):
+        raise HTTPException(status_code=409,detail="У клуба-покупателя недостаточно бюджета для этой суммы")
+    terms = dict(offer.get("terms") or {})
+    terms.setdefault("original_offer_amount",int(offer["offer_amount"] or 0))
+    terms["counter_amount"] = amount
+    terms["countered_on"] = game_date.isoformat()
+    terms["countered_by_manager"] = True
+    conn.execute(
+        """UPDATE transfer_offers SET offer_amount=%s,terms=coalesce(terms,'{}'::jsonb)||%s
+           WHERE id=%s AND game_state_id=%s AND status='pending'""",
+        (amount,Jsonb(terms),offer_id,save["id"]),
+    )
+    return {"ok":True,"status":"pending","offer_amount":amount,
+            "message":"Сумма предложения изменена. Теперь можно принять или отклонить обновлённую заявку."}
 
 
 @app.get("/api/news")
@@ -4965,7 +5005,8 @@ def process_world_transfer_market(
                        ) movement GROUP BY club_source_id
                    )
                    SELECT target.source_id,target.club_name,target.league_name,target.country,target.continent,
-                          coalesce(target.team_strength,50)::int AS strength,
+                          coalesce(target.league_level,1)::int AS buyer_league_level,
+                           coalesce(target.team_strength,50)::int AS strength,
                           (SELECT count(*) FROM world_player_catalog positional
                            WHERE positional.club_source_id=target.source_id
                              AND positional.position=%s)::int AS position_depth
@@ -5404,12 +5445,22 @@ def process_career_transfer_market(
             break
 
     # Incoming offers are based on squad need and player upside, not an OVR-only shortlist.
-    if random.random() < 0.10:
+    month_start = game_date.replace(day=1)
+    month_next = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+    month_offer_count = conn.execute(
+        """SELECT count(*)::int AS n FROM transfer_offers
+           WHERE game_state_id=%s AND selling_club_id=%s
+             AND offered_at::date>=%s AND offered_at::date<%s""",
+        (game_state_id,managed_club_id,month_start,month_next),
+    ).fetchone()
+    offers_needed = max(0,5-int(month_offer_count["n"] or 0))
+    if offers_needed:
         managed_players = conn.execute(
             """SELECT p.id,p.external_id,p.name,p.overall,p.potential,p.age,p.position,
                       p.market_value,p.weekly_wage,c.reputation,c.name AS seller_name,
                       c.external_id AS seller_source_id,
-                      coalesce(pool.continent,'UEFA') AS seller_continent
+                      coalesce(pool.continent,'UEFA') AS seller_continent,
+                       coalesce(pool.league_level,1)::int AS seller_league_level
                FROM players p
                JOIN clubs c ON c.id=p.club_id
                LEFT JOIN sm27_club_pool pool ON pool.source_id=c.external_id
@@ -5458,6 +5509,13 @@ def process_career_transfer_market(
             for target in bidders:
                 if clubs_are_historic_rivals(managed["seller_name"],target["club_name"]) and random.random()>=0.01:
                     continue
+                seller_tier=int(managed.get("seller_league_level") or 1)
+                buyer_tier=int(target.get("buyer_league_level") or 1)
+                if buyer_tier>seller_tier:
+                    if int(managed["overall"] or 0)>=70 or int(managed["potential"] or 0)>=75 or random.random()>=0.005:
+                        continue
+                elif buyer_tier<seller_tier and random.random()>=0.48:
+                    continue
                 target_amount=amount
                 if str(managed["seller_continent"] or "").upper()=="UEFA" and str(target["continent"] or "").upper()!="UEFA":
                     if int(managed["age"] or 24)<=23:
@@ -5501,7 +5559,7 @@ def process_career_transfer_market(
                 )
                 bidder_created=True
                 break
-            if bidder_created:
+            if bidder_created and offers_generated>=offers_needed:
                 break
     conn.execute(
         """INSERT INTO sm27_transfer_window_runs
