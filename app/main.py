@@ -1810,7 +1810,7 @@ def _future_uefa_participant_ids(
                 f"{len(participants[competition_code])}"
             )
 
-    # Cup winners replace the lowest small-league UEL wildcard, never a top-league qualifier.
+    # Any eligible national cup winner replaces the lowest UEL wildcard, including winners from top leagues.
     cup_winners=conn.execute(
         """SELECT DISTINCT ON (t.id) winner.external_id AS source_id
            FROM tournaments t
@@ -1833,10 +1833,16 @@ def _future_uefa_participant_ids(
         source_id=str(raw.get("source_id") or "")
         if not source_id or source_id in already_selected:
             continue
-        if wildcard_by_code["SM27-UEL"]:
-            dropped=wildcard_by_code["SM27-UEL"].pop()
-            participants["SM27-UEL"].remove(dropped)
-            already_selected.discard(dropped)
+        eligible=conn.execute(
+            """SELECT 1 FROM sm27_club_pool
+               WHERE source_id=%s AND continent='UEFA' AND has_squad=true AND squad_count>=16""",
+            (source_id,),
+        ).fetchone()
+        if not eligible or not wildcard_by_code["SM27-UEL"]:
+            continue
+        dropped=wildcard_by_code["SM27-UEL"].pop()
+        participants["SM27-UEL"].remove(dropped)
+        already_selected.discard(dropped)
         participants["SM27-UEL"].append(source_id)
         already_selected.add(source_id)
     return participants
