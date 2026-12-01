@@ -4380,6 +4380,7 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
         "world competitions created domestic=%s UEFA=%s UEFA clubs=%s"
         % (world_competitions["domestic_competitions"],world_competitions["uefa_competitions"],world_competitions["uefa_clubs"])
     )
+    reschedule_fixtures_with_rest(conn,game_state_id,career_start_date,season_label)
     LOGGER.info("Career creation completed total=%.3fs", time.perf_counter() - started_at)
     return {
         "ok": True,
@@ -8208,6 +8209,7 @@ def finalize_season_awards(conn: Connection, game_state_id: str, season: str) ->
 def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     save = require_save(conn, str(manager["id"]))
     current_date = save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
+    reschedule_fixtures_with_rest(conn,str(save["id"]),current_date,str(save.get("season") or ""))
     next_round = conn.execute(
         """SELECT coalesce(
                  (SELECT min(f.match_date::date) FROM fixtures f
@@ -8297,6 +8299,7 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
             created_competitions+=1
         if created_competitions==0:
             raise HTTPException(status_code=409,detail="Не удалось создать расписание ни для одной лиги следующего сезона")
+        reschedule_fixtures_with_rest(conn,str(save["id"]),first_day,next_season)
         conn.execute(
             """UPDATE game_states SET season=%s,game_date=%s,simulation_cursor=%s,
                       last_autosave_at=now(),updated_at=now() WHERE id=%s""",
@@ -8340,6 +8343,7 @@ def advance_game_to_date(
     current_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     if target_date < current_date:
         raise HTTPException(status_code=409, detail="Нельзя перемотать карьеру назад")
+    reschedule_fixtures_with_rest(conn,str(save["id"]),current_date,str(save.get("season") or ""))
     calendar_year_season = bool((save.get("game_settings") or {}).get("calendar_year_season"))
     season_start_year = int(str(save.get("season") or "2026/27")[:4])
     season_end = date(season_start_year, 12, 31) if calendar_year_season else date(season_start_year + 1, 6, 30)
