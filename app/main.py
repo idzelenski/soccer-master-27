@@ -3889,7 +3889,7 @@ def terminate_player_contract(player_id: str, manager: dict = Depends(manager_de
     club_budget=conn.execute("SELECT budget FROM clubs WHERE id=%s AND game_state_id=%s FOR UPDATE",(save["managed_club_id"],save["id"])).fetchone()
     if int(club_budget["budget"] or 0)<payout:
         raise HTTPException(status_code=409,detail="Недостаточно средств для расторжения контракта: требуется €"+f"{payout:,}".replace(",", " "))
-    conn.execute("UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s,
+    conn.execute("UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
                  (payout,save["managed_club_id"],save["id"]))
     conn.execute(
         """UPDATE players SET club_id=NULL,weekly_wage=0,contract_end=%s,
