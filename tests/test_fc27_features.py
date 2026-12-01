@@ -294,13 +294,16 @@ def test_calendar_context_menu_simulates_only_fixtures_through_target_date():
         '@app.get("/api/matches/', 1
     )[0]
     frontend = Path("app/static/app.js").read_text(encoding="utf-8")
-    assert "status='scheduled'" in endpoint
-    assert "GROUP BY tournament_id,matchday" in endpoint
-    assert "HAVING min(match_date::date)<=%s" in endpoint
+    simulation = backend.split("def simulate_matchday(", 1)[1].split(
+        "def finalize_season_awards(", 1
+    )[0]
+    assert "status='scheduled'" in simulation
+    assert "f.match_date >= %s::date" in simulation
+    assert "f.match_date < %s::date + interval '1 day'" in simulation
+    assert "through_date" in simulation
+    assert "simulate_matchday(" in endpoint
     assert "through_date=target_date" in endpoint
-    assert "f.match_date::date<=%s" in backend
-    assert 'simulate_matchday(' in endpoint
-    assert 'row["match_date"], int(row["matchday"]), str(row["tournament_id"])' in endpoint
+    assert "len(completed)" in endpoint
     assert "game_date=%s,simulation_cursor=%s" in endpoint
     assert "contextmenu" in frontend
     assert "/api/game/advance-to-date?target_date=" in frontend
