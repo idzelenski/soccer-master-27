@@ -635,3 +635,10 @@
 - UI syntax correction: restored the concatenation operator in the exchange-player option markup. GitHub Actions confirmed 254/254 Python tests pass; the Node syntax check will be rerun against this corrected bundle.
 
 - UI validation follow-up: the contract-extension checkbox is excluded from numeric validation so the boolean option can be submitted normally.
+
+
+## 2026-12-01 — FINAL VERIFICATION FOR NEGOTIATION/SIMULATION FOLLOW-UP
+- Final code commit: 2960512497870be7c0816268e8edea85dee91ca5.
+- GitHub Actions run 46733524192 completed successfully: Python compileall passed, 255 pytest tests passed, and Node `node --check app/static/app.js` passed.
+- No database migration or destructive SQL was executed in this follow-up. Existing career and catalog rows were preserved; the duplicate player is excluded at application level only.
+- Render service `soccer-master-27` remains on Free, with autoDeploy reported as enabled for main. At final verification the newest live deployment was still commit 3b84d7a4f63251d16f0e5e13233902e4a38c5a5c (deploy dep-dc7hc4mi0phs73bls0lg); no Render deployment for commit 2960512497870be7c0816268e8edea85dee91ca5 or its parent was listed. Production is therefore not confirmed to contain these latest changes; do not claim a live deploy.
