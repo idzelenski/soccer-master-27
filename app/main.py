@@ -2817,39 +2817,148 @@ def amend_incoming_offer(offer_id: str, body: dict, manager: dict = Depends(mana
     save = require_save(conn, str(manager["id"]))
     game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     if _transfer_window_name(game_date) is None:
-        raise HTTPException(status_code=409, detail="Изменять предложение можно только во время трансферного окна")
+        raise HTTPException(status_code=409, detail="Изменять предложения можно только во время трансферного окна")
     offer = conn.execute(
-        """SELECT o.*,buyer.budget AS buyer_budget
-           FROM transfer_offers o JOIN clubs buyer ON buyer.id=o.buying_club_id
+        """SELECT o.*,buyer.id AS buyer_id,buyer.name AS buyer_name,buyer.budget AS buyer_budget,
+                  buyer.reputation AS buyer_reputation,p.id AS player_id,p.name AS player_name,
+                  p.external_id,p.overall,p.morale,p.club_id,seller.reputation AS seller_reputation
+           FROM transfer_offers o
+           JOIN clubs buyer ON buyer.id=o.buying_club_id
+           JOIN players p ON p.id=o.player_id
+           JOIN clubs seller ON seller.id=o.selling_club_id
            WHERE o.id=%s AND o.game_state_id=%s AND o.selling_club_id=%s
            FOR UPDATE OF o""",
-        (offer_id,save["id"],save["managed_club_id"]),
+        (offer_id, save["id"], save["managed_club_id"]),
     ).fetchone()
     if not offer or offer["status"] != "pending":
-        raise HTTPException(status_code=404,detail="Предложение больше не активно")
+        raise HTTPException(status_code=404, detail="Предложение больше не активно")
     if offer.get("expires_on") and offer["expires_on"] < game_date:
-        conn.execute("UPDATE transfer_offers SET status='withdrawn' WHERE id=%s AND game_state_id=%s",(offer_id,save["id"]))
-        raise HTTPException(status_code=409,detail="Срок ответа на предложение истёк")
+        conn.execute(
+            "UPDATE transfer_offers SET status='withdrawn' WHERE id=%s AND game_state_id=%s AND status='pending'",
+            (offer_id, save["id"]),
+        )
+        raise HTTPException(status_code=409, detail="Срок ответа на предложение истёк")
     try:
         amount = int(body.get("offer_amount") or 0)
-    except (TypeError,ValueError):
+    except (TypeError, ValueError):
         amount = 0
     if amount <= 0:
-        raise HTTPException(status_code=422,detail="Сумма предложения должна быть больше нуля")
+        raise HTTPException(status_code=422, detail="Сумма предложения должна быть больше нуля")
     if amount > int(offer["buyer_budget"] or 0):
-        raise HTTPException(status_code=409,detail="У клуба-покупателя недостаточно бюджета для этой суммы")
+        raise HTTPException(status_code=409, detail="У клуба-покупателя недостаточно бюджета для этой суммы")
+    original = max(1, int(offer.get("offer_amount") or 1))
+    ratio = amount / original
     terms = dict(offer.get("terms") or {})
-    terms.setdefault("original_offer_amount",int(offer["offer_amount"] or 0))
+    terms.setdefault("original_offer_amount", original)
     terms["counter_amount"] = amount
     terms["countered_on"] = game_date.isoformat()
     terms["countered_by_manager"] = True
+
+    if ratio > 1.30:
+        buyer_decision = "reject" if random.random() < 0.68 else "counter"
+    elif ratio > 1.12:
+        roll = random.random()
+        buyer_decision = "accept" if roll < 0.18 else "counter" if roll < 0.74 else "reject"
+    elif ratio > 1.0:
+        buyer_decision = "accept" if random.random() < 0.72 else "counter"
+    elif ratio < 0.82:
+        buyer_decision = "accept" if random.random() < 0.90 else "counter"
+    else:
+        buyer_decision = "accept" if random.random() < 0.96 else "counter"
+
+    if buyer_decision == "reject":
+        terms["buyer_decision"] = "rejected"
+        conn.execute(
+            "UPDATE transfer_offers SET status='rejected',terms=coalesce(terms,'{}'::jsonb)||%s WHERE id=%s AND game_state_id=%s",
+            (Jsonb(terms), offer_id, save["id"]),
+        )
+        return {"ok": True, "status": "rejected",
+                "message": offer["buyer_name"] + " отклонил встречное предложение."}
+
+    if buyer_decision == "counter":
+        buyer_amount = min(
+            int(offer["buyer_budget"] or 0),
+            max(original, int(round(amount * random.uniform(0.91, 0.97) / 100_000) * 100_000)),
+        )
+        terms["buyer_decision"] = "countered"
+        terms["buyer_counter_amount"] = buyer_amount
+        conn.execute(
+            """UPDATE transfer_offers SET offer_amount=%s,terms=coalesce(terms,'{}'::jsonb)||%s
+               WHERE id=%s AND game_state_id=%s AND status='pending'""",
+            (buyer_amount, Jsonb(terms), offer_id, save["id"]),
+        )
+        return {
+            "ok": True, "status": "countered", "offer_amount": buyer_amount,
+            "message": offer["buyer_name"] + " выдвинул встречную сумму: €" +
+                       f"{buyer_amount:,}".replace(",", " ") + ".",
+        }
+
+    if str(offer["club_id"]) != str(save["managed_club_id"]):
+        raise HTTPException(status_code=409, detail="Игрок больше не принадлежит твоему клубу")
+    squad_size = conn.execute(
+        """SELECT count(*) AS n FROM players
+           WHERE game_state_id=%s AND club_id=%s
+             AND coalesce(original_data->>'roster_excluded','false')<>'true'""",
+        (save["id"], save["managed_club_id"]),
+    ).fetchone()
+    if int(squad_size["n"] or 0) <= 16:
+        raise HTTPException(status_code=409, detail="Нельзя отпускать игрока: в составе должно остаться не менее 16 футболистов")
+    active = conn.execute(
+        """SELECT id FROM sm27_transfer_deals
+           WHERE game_state_id=%s AND player_source_id=%s
+             AND stage IN ('club','player','pending_arrival') LIMIT 1""",
+        (save["id"], offer["external_id"]),
+    ).fetchone()
+    if active:
+        raise HTTPException(status_code=409, detail="По этому футболисту уже идёт другой трансфер")
+    if not player_accepts_destination(
+        int(offer.get("overall") or 60), int(offer.get("morale") or 70),
+        int(offer.get("seller_reputation") or 50), int(offer.get("buyer_reputation") or 50),
+    ):
+        terms["buyer_decision"] = "accepted"
+        terms["player_decision"] = "rejected"
+        conn.execute(
+            "UPDATE transfer_offers SET status='rejected',terms=coalesce(terms,'{}'::jsonb)||%s WHERE id=%s AND game_state_id=%s",
+            (Jsonb(terms), offer_id, save["id"]),
+        )
+        return {"ok": True, "status": "player_rejected",
+                "message": "Клуб принял сумму, но игрок отказался переходить в " + offer["buyer_name"] + "."}
+
+    arrival_on = game_date + timedelta(days=random.randint(2, 3))
+    terms["buyer_decision"] = "accepted"
+    terms["player_decision"] = "accepted"
     conn.execute(
-        """UPDATE transfer_offers SET offer_amount=%s,terms=coalesce(terms,'{}'::jsonb)||%s
-           WHERE id=%s AND game_state_id=%s AND status='pending'""",
-        (amount,Jsonb(terms),offer_id,save["id"]),
+        """INSERT INTO sm27_transfer_deals
+           (game_state_id,player_id,player_source_id,selling_club_id,buying_club_id,
+            deal_type,stage,transfer_fee,weekly_wage_offer,proposed_on,accepted_on,
+            arrival_on,visible_on,last_message,is_ai)
+           VALUES (%s,%s,%s,%s,%s,'permanent','pending_arrival',%s,0,%s,%s,%s,%s,%s,true)""",
+        (save["id"], offer["player_id"], offer["external_id"], save["managed_club_id"],
+         offer["buyer_id"], amount, game_date, game_date, arrival_on, arrival_on,
+         offer["player_name"] + " согласовал переход в " + offer["buyer_name"]),
     )
-    return {"ok":True,"status":"pending","offer_amount":amount,
-            "message":"Сумма предложения изменена. Теперь можно принять или отклонить обновлённую заявку."}
+    conn.execute(
+        "UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+        (amount, offer["buyer_id"], save["id"]),
+    )
+    conn.execute(
+        """UPDATE transfer_offers SET offer_amount=%s,status='accepted',
+                  terms=coalesce(terms,'{}'::jsonb)||%s
+           WHERE id=%s AND game_state_id=%s""",
+        (amount, Jsonb(terms), offer_id, save["id"]),
+    )
+    conn.execute(
+        """INSERT INTO sm27_news_items(game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+           VALUES (%s,%s,'transfer',%s,%s,%s,%s)
+           ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+        (save["id"], "incoming-counter-accepted:" + str(offer_id),
+         offer["buyer_name"] + " и " + save.get("club_name", "твой клуб") + " согласовали трансфер " + offer["player_name"],
+         "Покупатель принял встречную сумму, игрок согласился. Сделка завершена за €" +
+         f"{amount:,}".replace(",", " ") + "; второго подтверждения не требуется.",
+         game_date, offer["external_id"]),
+    )
+    return {"ok": True, "status": "accepted", "arrival_on": arrival_on,
+            "message": "Клуб принял встречную сумму, игрок согласился. Повторное подтверждение не требуется."}
 
 
 @app.get("/api/news")
