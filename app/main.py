@@ -8565,9 +8565,16 @@ def tournaments(manager: dict = Depends(manager_dep), conn: Connection = Depends
                   count(DISTINCT f.id) FILTER (WHERE f.status='completed')::int AS played_fixtures,
                   bool_or(ct.club_id=%s::uuid) AS is_participant,
                   EXISTS (
-                    SELECT 1 FROM tournaments lower
-                    WHERE lower.tournament_type='league' AND lower.tier>t.tier
+                    SELECT 1
+                    FROM tournaments lower
+                    JOIN club_tournaments lower_ct ON lower_ct.tournament_id=lower.id
+                    WHERE lower.tournament_type='league'
+                      AND lower.tier>t.tier
+                      AND lower_ct.game_state_id=ct.game_state_id
+                      AND lower_ct.season=ct.season
                       AND split_part(lower.code,'-',2)=split_part(t.code,'-',2)
+                    GROUP BY lower.id
+                    HAVING count(DISTINCT lower_ct.club_id)>=2
                   ) AS has_lower_division
            FROM club_tournaments ct
            JOIN tournaments t ON t.id=ct.tournament_id
