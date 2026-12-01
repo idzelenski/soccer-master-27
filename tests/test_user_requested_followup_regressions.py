@@ -1,0 +1,64 @@
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+
+def test_duplicate_simulation_fails_fast_instead_of_waiting_for_a_neon_pool_connection():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    db=(ROOT/"app"/"db.py").read_text(encoding="utf-8")
+    for route in ('@app.post("/api/game/advance")','@app.post("/api/game/advance-to-date")'):
+        block=main.split(route,1)[1].split("@app.",1)[0]
+        assert "lock_manager_for_simulation(conn" in block
+    assert "FOR UPDATE NOWAIT" in main and "errors.LockNotAvailable" in main
+    assert "timeout=30" in db and "max_waiting=16" in db and "max_size=4" in db
+
+def test_duplicate_rodri_is_excluded_without_deleting_catalog_or_career_rows():
+    exclusions=(ROOT/"app"/"catalog_exclusions.py").read_text(encoding="utf-8")
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    assert '"Q113826249"' in exclusions
+    market=main.split("def market_players(",1)[1].split('@app.get("/api/market/players/{source_id}")',1)[0]
+    assert "NOT (w.source_id = ANY(%s))" in market and "INVALID_DUPLICATE_WORLD_PLAYER_SOURCE_IDS" in main
+
+def test_multi_player_exchange_and_guaranteed_acceptance_cash_are_visible():
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    assert 'id="negotiation-exchange-players"' in js and "exchange_player_ids:Array.from" in js
+    assert 'value="0">' in js and "minimum_acceptable_offer" in js
+    assert "data-market-value" in js and "Гарантированное согласие клуба" in js
+    assert "minimum_acceptable_offer" in main
+
+def test_negotiation_counteroffers_update_screen_without_silent_refresh():
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    assert "showNegotiationResponse" in js and "Отправить новое предложение" in js
+    assert "result.counter_offer" in js and "result.counter_wage" in js
+
+def test_contract_milestones_are_sent_for_new_signings_and_renewals():
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    for field in ("contract-appearance-threshold","contract-goal-threshold","contract-clean-sheet-threshold","contract-extension-option","showContractCounterOfferModal"):
+        assert field in js
+    assert "window.confirm(question)" not in js
+    assert "appearance_bonus_threshold=%s" in main and "contract_terms_start=%s" in main
+
+def test_loan_fee_has_market_value_floor_and_zero_wage_is_preserved():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    loan=main.split('@app.post("/api/market/players/{source_id}/loan")',1)[1].split('@app.get("/api/market/watchlist")',1)[0]
+    assert "minimum_loan_fee" in loan and "club_accepts = fee >= minimum_loan_fee" in loan
+    assert 'body.get("weekly_wage_offer") if body.get("weekly_wage_offer") is not None else 0' in loan
+
+def test_historic_rival_transfer_requires_premium_and_blocks_generic_random_acceptance():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    route=main.split('@app.post("/api/market/players/{source_id}/negotiations")',1)[1].split('@app.post("/api/market/players/{source_id}/loan")',1)[0]
+    assert 'clubs_are_historic_rivals(player["seller_name"], player["buyer_name"])' in route
+    assert "1.35 if historic_rivalry else 0.0" in route and "not historic_rivalry and ratio >= 0.88" in route
+
+def test_termination_shortfall_is_explained_when_the_action_is_clicked():
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    assert "Недостаточно средств для расторжения:" in js and "if(payout>clubBudget)" in js
+    assert "Недостаточно средств для расторжения:" in main
+    profile=js.split("const terminationCost",1)[1].split("const contractMarkup",1)[0]
+    assert "insufficientTerminationFunds" not in profile
+
+def test_scouting_controls_are_aligned_with_consistent_heights_and_mobile_columns():
+    css=(ROOT/"app"/"static"/"app.css").read_text(encoding="utf-8")
+    assert "grid-template-columns:repeat(5,minmax(0,1fr))" in css
+    assert "height:42px; min-height:42px; width:100%" in css

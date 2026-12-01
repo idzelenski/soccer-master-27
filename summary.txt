@@ -616,3 +616,16 @@
 - Added tests for migration ledger idempotency and startup-lock release/rollback.
 - Render service remains on the existing Free plan; Git push uses the configured automatic deployment.
 - CI follow-up: replaced an outdated one-player-exchange source assertion with checks for the current multi-player arrival logic, including all four set-piece roles and lineup/bench cleanup.
+
+
+## 2026-12-01 — SM27 simulation, market negotiation and contract follow-up
+- Duplicate same-manager simulation requests now use PostgreSQL FOR UPDATE NOWAIT and return a clear HTTP 409 instead of queuing multiple full simulation jobs against the four-connection Neon Free pool. Pool wait time/queue size are increased but remain bounded; max connections stays at four.
+- Excluded the confirmed duplicate world source Q113826249 (synthetic Moreirense Rodri carrying Barcelona Rodri's profile) from scouting and market-profile/negotiation lookup; no catalog or career rows are deleted or rewritten.
+- Market player details now include the guaranteed acceptance cash requirement. Negotiation amounts start at zero; the UI recalculates the guaranteed cash requirement as exchange players are selected, shows their value and counts the cash field as extra payment. Up to five outgoing players are sent as exchange_player_ids.
+- Negotiation counteroffers update the active modal in place with the requested fee/wage and response message; the user sees the changed terms instead of a silent screen refresh. Club acceptance transitions to the personal-contract stage.
+- Historic rivals require at least 135% of target market value and bypass the generic probabilistic low-offer acceptance path; exchange-player value reduces the cash required.
+- Loan offers now require a value-based positive fee threshold; setting salary to zero stays zero instead of falling back to the current wage.
+- Personal-contract UI submits appearance/goal/clean-sheet thresholds and the extension option, validates nonzero bonuses, and presents player counteroffers in an in-game modal. New signings store thresholds and apply them to the player on arrival so the existing once-only settlement can pay them.
+- Termination shortfall is no longer permanently displayed or used to disable the action. Clicking termination displays the purpose, required amount, current budget and shortfall.
+- Scouting filter fields now share consistent 42px heights and use five desktop columns plus responsive 3/2/1-column layouts. Static asset cache keys are updated.
+- Added regression coverage for simulation lock, duplicate exclusion, exchanges/acceptance amounts, counteroffers, contract milestones, loan fee rules, rival premium and termination message. CI/Render verification follows.

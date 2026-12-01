@@ -30,3 +30,7 @@ def is_historical_roster_excluded(club_source_id: str | None, player_source_id: 
     if not club_source_id or not player_source_id:
         return False
     return player_source_id in HISTORICAL_ROSTER_EXCLUSIONS.get(club_source_id, frozenset())
+
+
+# Verified duplicate: synthetic Moreirense Rodri row carries Barcelona Rodri's profile attributes.
+INVALID_DUPLICATE_WORLD_PLAYER_SOURCE_IDS: frozenset[str] = frozenset({"Q113826249"})

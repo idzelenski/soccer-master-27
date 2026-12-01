@@ -1460,10 +1460,13 @@ body {
 
 /* Scouting search, transfer hub, watchlist and career press feed */
 .crest-fallback[hidden], .tournament-mark span[hidden] { display:none !important; }
-.market-filter-form { display:grid; gap:18px; margin:4px 0 24px; }
-.market-filter-top { display:grid; grid-template-columns:repeat(4,minmax(150px,1fr)); gap:12px; align-items:start; }
+.market-filter-form { display:grid; gap:14px; margin:4px 0 18px; }
+.market-filter-top { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; align-items:stretch; }
 .market-field,.market-combo label { display:grid; gap:7px; color:#8199b7; font-size:8px; font-weight:900; letter-spacing:.12em; }
-.market-field .search-input,.market-combo .search-input,.market-field .select-input { min-height:42px; background:#0b1727; border-color:rgba(177,205,237,.16); border-radius:6px; }
+.market-field .search-input,.market-combo .search-input,.market-field .select-input { height:42px; min-height:42px; width:100%; background:#0b1727; border-color:rgba(177,205,237,.16); border-radius:6px; }
+.market-filter-control .search-input { padding-right:34px; }
+.market-filter-control > label { min-width:0; }
+.market-filter-control .market-clear-filter,.market-combo .market-clear-filter { top:28px; right:7px; border:0; background:transparent; width:24px; height:24px; min-width:24px; box-shadow:none; }
 .market-field-hint { color:#7186a4; font-size:8px; line-height:1.4; letter-spacing:0; font-weight:500; }
 .market-combo { position:relative; min-width:0; }
 .market-combo-menu { position:absolute; z-index:40; top:calc(100% + 5px); left:0; right:0; max-height:290px; overflow:auto; padding:5px; background:#0b1728; border:1px solid rgba(177,205,237,.22); border-radius:8px; box-shadow:0 18px 35px rgba(0,0,0,.42); }
@@ -1852,3 +1855,21 @@ body {
 .cup-stage-select .select-input{flex:1;min-width:0}
 .cup-tie-team{grid-template-columns:26px minmax(0,1fr) 24px;gap:7px;min-width:0}
 .cup-tie-team span{overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere;line-height:1.35;min-width:0}
+
+
+/* Negotiation responses and counter-offer details */
+.negotiation-acceptance,.negotiation-response{margin:8px 0 14px;padding:11px 13px;border:1px solid rgba(65,217,139,.22);border-radius:8px;background:rgba(65,217,139,.06);color:#bcebd1;font-size:11px;line-height:1.55}
+.negotiation-response.is-error{border-color:rgba(255,105,105,.32);background:rgba(255,85,85,.07);color:#ffb8b8}
+.contract-counter-backdrop{z-index:10200}
+.contract-counter-modal{position:relative;width:min(560px,100%);max-height:calc(100vh - 40px);overflow:auto;padding:24px;border:1px solid rgba(65,217,139,.25);background:linear-gradient(145deg,#10251d,#0a1712);box-shadow:0 28px 90px rgba(0,0,0,.62)}
+.contract-counter-modal h2{margin:8px 0;font:800 22px Manrope}
+.contract-counter-modal p{color:var(--muted);font-size:12px;line-height:1.55}
+.contract-counter-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0}
+.contract-counter-row{display:flex;justify-content:space-between;align-items:center;gap:10px;min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.025)}
+.contract-counter-row span{color:var(--muted);font-size:10px}
+.contract-counter-row b{font-size:11px;text-align:right}
+.contract-extension-option{display:flex;align-items:center;gap:9px;min-height:36px;color:var(--text);font-size:11px}
+.contract-extension-option input{width:16px;height:16px;accent-color:var(--green)}
+@media(max-width:1100px){.market-filter-top{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){.market-filter-top{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.market-filter-top{grid-template-columns:1fr}.contract-counter-grid{grid-template-columns:1fr}.contract-counter-modal{padding:18px}}

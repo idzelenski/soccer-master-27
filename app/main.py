@@ -27,7 +27,7 @@ from app.auth import (
     issue_session,
     verify_password,
 )
-from app.catalog_exclusions import HISTORICAL_ROSTER_EXCLUSIONS
+from app.catalog_exclusions import HISTORICAL_ROSTER_EXCLUSIONS, INVALID_DUPLICATE_WORLD_PLAYER_SOURCE_IDS
 from app.config import settings
 from app.db import close_pool, connection, migrate, startup_lock
 from app.engine import (
@@ -865,6 +865,14 @@ def lock_manager_for_career(conn: Connection, manager_id: str) -> None:
         "SELECT id FROM managers WHERE id=%s FOR UPDATE",
         (manager_id,),
     ).fetchone()
+
+
+def lock_manager_for_simulation(conn: Connection, manager_id: str) -> None:
+    """Fail fast on duplicate same-career advances before they fill the Neon pool."""
+    try:
+        conn.execute("SELECT id FROM managers WHERE id=%s FOR UPDATE NOWAIT", (manager_id,)).fetchone()
+    except errors.LockNotAvailable as exc:
+        raise HTTPException(status_code=409, detail="Симуляция уже выполняется. Дождись её завершения и повтори действие.") from exc
 
 
 def require_save(conn: Connection, manager_id: str) -> dict:
@@ -3115,8 +3123,8 @@ def market_players(
     value_min, value_max = sorted((max(0, min(1_000_000_000, value_min)), max(0, min(1_000_000_000, value_max))))
     overall_min, overall_max = sorted((max(40, min(99, overall_min)), max(40, min(99, overall_max))))
     potential_min, potential_max = sorted((max(40, min(99, potential_min)), max(40, min(99, potential_max))))
-    clauses = ["b.baseline_overall IS NOT NULL"]
-    params: list[Any] = []
+    clauses = ["b.baseline_overall IS NOT NULL", "NOT (w.source_id = ANY(%s))"]
+    params: list[Any] = [sorted(INVALID_DUPLICATE_WORLD_PLAYER_SOURCE_IDS)]
     if q.strip():
         clauses.append("translate(normalize(lower(w.name), NFD), %s, '') ILIKE %s")
         params.extend([SEARCH_COMBINING_MARKS, f"%{normalise_market_search(q).casefold()}%"])
@@ -3249,6 +3257,8 @@ def market_players(
 
 
 def _market_player_exists(conn: Connection, source_id: str) -> dict:
+    if source_id in INVALID_DUPLICATE_WORLD_PLAYER_SOURCE_IDS:
+        raise HTTPException(status_code=404, detail="Игрок исключён из каталога из-за подтверждённой дублирующей записи")
     row = conn.execute(
         """SELECT w.source_id,w.name
            FROM world_player_catalog w
@@ -3484,6 +3494,7 @@ def market_player_details(
     manager: dict = Depends(manager_dep),
     conn: Connection = Depends(db_dep),
 ) -> dict:
+    _market_player_exists(conn, source_id)
     save = require_save(conn, str(manager["id"]))
     player = conn.execute(
         """SELECT w.source_id,w.name,w.nationality,
@@ -3503,6 +3514,9 @@ def market_player_details(
                   CASE WHEN cp.id IS NOT NULL THEN coalesce(career_pool.league_name,career_club.league) ELSE c.league_name END AS league_name,
                   CASE WHEN cp.id IS NOT NULL THEN career_pool.league_code ELSE c.league_code END AS league_code,
                   t.logo_url AS league_logo_url,manager_club.budget AS club_budget,
+                  manager_club.reputation AS buyer_reputation,
+                  career_club.reputation AS career_seller_reputation,
+                  c.team_strength AS baseline_seller_reputation,
                   w.club_source_id AS baseline_club_source_id,
                   career_club.id AS current_club_id,
                   cp.id AS career_player_id,cp.form,cp.morale,cp.sharpness,cp.fatigue,
@@ -3621,6 +3635,15 @@ def market_player_details(
             or available_pool_club
         )
     )
+    seller_reputation=int(result.get("career_seller_reputation") or result.get("baseline_seller_reputation") or 50)
+    buyer_reputation=int(result.get("buyer_reputation") or 50)
+    minimum_ratio=0.72+max(0,seller_reputation-buyer_reputation)/400
+    if clubs_are_historic_rivals(result.get("club_name"),save.get("club_name")):
+        minimum_ratio=max(minimum_ratio,1.35)
+    result["minimum_acceptable_offer"]=int(math.ceil(max(0,int(result.get("market_value") or 0))*minimum_ratio))
+    result.pop("career_seller_reputation",None)
+    result.pop("baseline_seller_reputation",None)
+    result.pop("buyer_reputation",None)
     result["market_deal_unavailable_reason"] = (
         "Игрок уже выступает за твой клуб. Его переход возможен только по твоему решению."
         if result.get("career_player_id") is not None
@@ -3918,6 +3941,11 @@ def start_market_negotiations(
         goal_bonus = 0 if str(player.get("position") or "").upper()=="GK" else max(0,int(body.get("goal_bonus") or 0))
         clean_sheet_bonus = max(0,int(body.get("clean_sheet_bonus") or 0)) if str(player.get("position") or "").upper()=="GK" else 0
         release_clause_offer = max(0,int(body.get("release_clause_offer") or 0))
+        appearance_bonus_threshold = max(0, int(body.get("appearance_bonus_threshold") or 0))
+        goal_bonus_threshold = 0 if str(player.get("position") or "").upper()=="GK" else max(0, int(body.get("goal_bonus_threshold") or 0))
+        clean_sheet_bonus_threshold = max(0, int(body.get("clean_sheet_bonus_threshold") or 0)) if str(player.get("position") or "").upper()=="GK" else 0
+        if (appearance_bonus and appearance_bonus_threshold < 1) or (goal_bonus and goal_bonus_threshold < 1) or (clean_sheet_bonus and clean_sheet_bonus_threshold < 1):
+            raise HTTPException(status_code=422, detail="Для каждого бонуса укажи порог матчей, голов или сухих матчей.")
         if int(player["buyer_budget"] or 0) < first_installment + signing_bonus:
             raise HTTPException(status_code=409, detail="Недостаточно средств для первого платежа и подписного бонуса")
         arrival_on = game_date + timedelta(days=random.randint(2, 3))
@@ -3925,10 +3953,12 @@ def start_market_negotiations(
             """UPDATE sm27_transfer_deals
                SET stage='pending_arrival',weekly_wage_offer=%s,contract_years=%s,
                    signing_bonus=%s,appearance_bonus=%s,goal_bonus=%s,clean_sheet_bonus=%s,
+                   appearance_bonus_threshold=%s,goal_bonus_threshold=%s,clean_sheet_bonus_threshold=%s,
                    release_clause_offer=%s,accepted_on=%s,arrival_on=%s,visible_on=%s,
                    last_message=%s,updated_at=now()
                WHERE id=%s""",
             (weekly_wage,years,signing_bonus,appearance_bonus,goal_bonus,clean_sheet_bonus,
+             appearance_bonus_threshold,goal_bonus_threshold,clean_sheet_bonus_threshold,
              release_clause_offer or None,game_date,arrival_on,arrival_on,
              "Личный контракт согласован. Прибытие ожидается "+arrival_on.isoformat(),
              current_deal["id"]),
@@ -3995,12 +4025,15 @@ def start_market_negotiations(
         accepted_by_club = True
         counter_amount = amount
     else:
-        minimum_acceptable = market_value * (
-            0.72 + max(0, int(player["seller_reputation"] or 50) - int(player["buyer_reputation"] or 50)) / 400
+        historic_rivalry = clubs_are_historic_rivals(player["seller_name"], player["buyer_name"])
+        minimum_ratio = max(
+            0.72 + max(0, int(player["seller_reputation"] or 50) - int(player["buyer_reputation"] or 50)) / 400,
+            1.35 if historic_rivalry else 0.0,
         )
+        minimum_acceptable = market_value * minimum_ratio
         ratio = effective_offer_value / market_value
-        accepted_by_club = ratio >= minimum_acceptable / market_value or (
-            ratio >= 0.88 and random.random() < 0.65
+        accepted_by_club = ratio >= minimum_ratio or (
+            not historic_rivalry and ratio >= 0.88 and random.random() < 0.65
         )
         if ratio < 0.78:
             accepted_by_club = False
@@ -4028,7 +4061,8 @@ def start_market_negotiations(
                 (save["id"], source_id),
             )
             return {"ok": True, "stage": "rejected", "message": "Клуб окончательно отказался от переговоров."}
-        counter_amount = max(0,int(max(minimum_acceptable,market_value*0.98))-exchange_value)
+        counter_floor = max(minimum_acceptable, market_value * (1.45 if historic_rivalry else 0.98))
+        counter_amount = max(0, int(counter_floor) - exchange_value)
     next_stage = "player" if accepted_by_club else "club"
     message = (
         "Клуб согласился. Теперь согласуй зарплату и срок личного контракта."
@@ -4085,7 +4119,7 @@ def offer_market_player_loan(
         raise HTTPException(status_code=409, detail="Аренда доступна только в трансферные окна: июнь–август и январь.")
     player = conn.execute(
         """SELECT p.id,p.name,p.club_id,p.market_value,p.weekly_wage,p.overall,p.last_transfer_date,
-                  p.contract_end,p.loan_until,seller.name AS seller_name,
+                  p.contract_end,p.loan_until,seller.name AS seller_name,seller.reputation AS seller_reputation,
                   (SELECT count(*) FROM players squad WHERE squad.game_state_id=p.game_state_id
                      AND squad.club_id=p.club_id
                      AND coalesce(squad.original_data->>'roster_excluded','false')<>'true') AS seller_squad_size,
@@ -4128,11 +4162,19 @@ def offer_market_player_loan(
     if active:
         raise HTTPException(status_code=409, detail="По этому игроку уже идут переговоры")
     months = max(1, min(24, int(body.get("loan_months") or 12)))
-    wage_offer = max(0, int(body.get("weekly_wage_offer") or player["weekly_wage"] or 0))
-    fee = max(0, int(body.get("loan_fee") or 0))
+    wage_offer = max(0, int(body.get("weekly_wage_offer") if body.get("weekly_wage_offer") is not None else 0))
+    fee = max(0, int(body.get("loan_fee") if body.get("loan_fee") is not None else 0))
     if int(player["budget"] or 0) < fee:
         raise HTTPException(status_code=409, detail="Недостаточно средств для аренды")
-    club_accepts = random.random() < 0.72
+    market_value = max(100_000, int(player["market_value"] or 0))
+    importance_factor = 1.0 + max(0, int(player["overall"] or 0) - 75) * 0.05
+    if int(player["seller_squad_size"] or 16) <= 20:
+        importance_factor *= 1.5
+    minimum_loan_fee = max(50_000, int(market_value * 0.025 * months / 12 * importance_factor))
+    fee_ratio = fee / minimum_loan_fee
+    extra_depth = max(0, int(player["seller_squad_size"] or 16) - 18)
+    club_acceptance_chance = min(0.78, 0.15 + 0.32 * min(1.5, fee_ratio) + 0.02 * min(5, extra_depth))
+    club_accepts = fee >= minimum_loan_fee and random.random() < club_acceptance_chance
     player_accepts = wage_offer >= int(player["weekly_wage"] or 0) * 0.8
     if not club_accepts or not player_accepts:
         raise HTTPException(status_code=409, detail="Арендодатель или игрок отклонил условия аренды. Попробуй изменить срок, сумму и зарплату.")
@@ -5410,6 +5452,15 @@ def _add_contract_years(start_date: date, years: int) -> date:
         return start_date.replace(year=start_date.year + years, month=2, day=28)
 
 
+def format_eur_compact(amount: int) -> str:
+    value=max(0,int(amount))
+    if value>=1_000_000:
+        return "€"+f"{value/1_000_000:.1f}".replace(".",",")+" млн"
+    if value>=1_000:
+        return "€"+f"{value/1_000:.0f}"+" тыс."
+    return "€"+f"{value:,}".replace(","," ")
+
+
 def remaining_contract_salary(weekly_wage: int, contract_end: date | None, game_date: date) -> int:
     if not contract_end or contract_end <= game_date or weekly_wage <= 0:
         return 0
@@ -5654,7 +5705,7 @@ def terminate_player_contract(player_id: str, manager: dict = Depends(manager_de
     game_date=save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
     player=conn.execute(
         """SELECT p.id,p.name,p.external_id,p.weekly_wage,p.contract_end,p.loan_parent_club_id,
-                  c.name AS club_name FROM players p JOIN clubs c ON c.id=p.club_id AND c.game_state_id=p.game_state_id
+                  c.name AS club_name,c.budget AS club_budget FROM players p JOIN clubs c ON c.id=p.club_id AND c.game_state_id=p.game_state_id
            WHERE p.id=%s AND p.game_state_id=%s AND p.club_id=%s
              AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
            FOR UPDATE OF p,c""",
@@ -5670,7 +5721,13 @@ def terminate_player_contract(player_id: str, manager: dict = Depends(manager_de
     payout=remaining_contract_salary(old_wage,old_end,game_date)
     club_budget=conn.execute("SELECT budget FROM clubs WHERE id=%s AND game_state_id=%s FOR UPDATE",(save["managed_club_id"],save["id"])).fetchone()
     if int(club_budget["budget"] or 0)<payout:
-        raise HTTPException(status_code=409,detail="Недостаточно средств для расторжения контракта: требуется €"+f"{payout:,}".replace(",", " "))
+        available=int(club_budget["budget"] or 0)
+        raise HTTPException(
+            status_code=409,
+            detail=("Недостаточно средств для расторжения: нужно "
+                    +format_eur_compact(payout)+", доступно "+format_eur_compact(available)
+                    +", не хватает "+format_eur_compact(payout-available)+"."),
+        )
     conn.execute("UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
                  (payout,save["managed_club_id"],save["id"]))
     conn.execute(
@@ -8267,15 +8324,19 @@ def process_career_transfer_market(
                        contract_end=make_date(%s,6,30),last_transfer_date=%s,
                        contract_signing_bonus=%s,appearance_bonus=%s,goal_bonus=%s,
                        clean_sheet_bonus=%s,
-                       release_clause=NULLIF(%s,0),
+                       appearance_bonus_threshold=%s,appearance_bonus_paid=false,
+                       goal_bonus_threshold=%s,goal_bonus_paid=false,
+                       clean_sheet_bonus_threshold=%s,clean_sheet_bonus_paid=false,
+                       contract_terms_start=%s,release_clause=NULLIF(%s,0),
                        updated_at=now()
                    WHERE id=%s AND game_state_id=%s""",
                 (deal["buying_club_id"],deal["weekly_wage_offer"],deal["weekly_wage_offer"],
                  arrival_date.year+int(deal["contract_years"] or 3),arrival_date,
                  deal["signing_bonus"],deal.get("appearance_bonus") or 0,
                  deal.get("goal_bonus") or 0,deal.get("clean_sheet_bonus") or 0,
-                 deal.get("release_clause_offer") or 0,
-                 deal["player_id"],game_state_id),
+                 deal.get("appearance_bonus_threshold") or 0,deal.get("goal_bonus_threshold") or 0,
+                 deal.get("clean_sheet_bonus_threshold") or 0,arrival_date,
+                 deal.get("release_clause_offer") or 0,deal["player_id"],game_state_id),
             )
             if deal["selling_club_id"] and deal["is_ai"]:
                 conn.execute(
@@ -9559,7 +9620,7 @@ def apply_promotion_relegation(
 @app.post("/api/game/advance")
 def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     advance_started=time.perf_counter()
-    lock_manager_for_career(conn, str(manager["id"]))
+    lock_manager_for_simulation(conn, str(manager["id"]))
     save = require_save(conn, str(manager["id"]))
     current_date = save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
     publish_2026_ballondor_news(
@@ -9727,7 +9788,7 @@ def advance_game_to_date(
     conn: Connection = Depends(db_dep),
 ) -> dict:
     advance_started=time.perf_counter()
-    lock_manager_for_career(conn, str(manager["id"]))
+    lock_manager_for_simulation(conn, str(manager["id"]))
     save = require_save(conn, str(manager["id"]))
     current_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     publish_2026_ballondor_news(
