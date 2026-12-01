@@ -933,6 +933,35 @@ def league_market_tier(country: str | None, league_name: str | None, division: i
     return base+max(0,min(5,int(division or 1))-1)*2
 
 
+def cap_ai_club_budget(
+    conn: Connection, game_state_id: str, club_id: str, managed_club_id: str | None = None
+) -> int:
+    """Do not let legacy AI budgets exceed the current country's/division's financial model."""
+    row=conn.execute(
+        """SELECT budget,reputation,country,league FROM clubs
+           WHERE id=%s AND game_state_id=%s FOR UPDATE""",
+        (club_id,game_state_id),
+    ).fetchone()
+    if not row:
+        return 0
+    actual=int(row.get("budget") or 0)
+    if managed_club_id and str(club_id)==str(managed_club_id):
+        return actual
+    ceiling=estimate_club_budget({
+        "team_strength":row.get("reputation") or 50,
+        "country":row.get("country") or "",
+        "league_name":row.get("league") or "",
+        "league_level":1,
+    })
+    adjusted=min(actual,ceiling)
+    if adjusted!=actual:
+        conn.execute(
+            "UPDATE clubs SET budget=%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+            (adjusted,club_id,game_state_id),
+        )
+    return adjusted
+
+
 def make_club(conn: Connection, game_state_id: str, pool_row: dict) -> str:
     stars = float(pool_row.get("fifa_stars") or 2.5)
     reputation = max(10, min(100, int(pool_row.get("team_strength") or round(stars * 20))))
@@ -2810,8 +2839,9 @@ def respond_to_incoming_offer(
     if active:
         raise HTTPException(status_code=409, detail="По этому футболисту уже идёт другой трансфер")
     fee = int(offer["offer_amount"] or 0)
-    if int(offer["buyer_budget"] or 0) < fee:
-        raise HTTPException(status_code=409, detail="Покупатель больше не располагает нужным бюджетом")
+    buyer_budget=cap_ai_club_budget(conn,str(save["id"]),str(offer["buying_club_id"]),str(save["managed_club_id"]))
+    if buyer_budget < fee:
+        raise HTTPException(status_code=409, detail="У клуба-покупателя недостаточно реалистичного бюджета для этой сделки")
     if not player_accepts_destination(
         int(offer.get("overall") or 60), int(offer.get("morale") or 70),
         int(offer.get("seller_reputation") or 50), int(offer.get("buyer_reputation") or 50),
@@ -2895,7 +2925,8 @@ def amend_incoming_offer(offer_id: str, body: dict, manager: dict = Depends(mana
         amount = 0
     if amount <= 0:
         raise HTTPException(status_code=422, detail="Сумма предложения должна быть больше нуля")
-    if amount > int(offer["buyer_budget"] or 0):
+    buyer_budget=cap_ai_club_budget(conn,str(save["id"]),str(offer["buyer_id"]),str(save["managed_club_id"]))
+    if amount > buyer_budget:
         raise HTTPException(status_code=409, detail="У клуба-покупателя недостаточно бюджета для этой суммы")
     original = max(1, int(offer.get("offer_amount") or 1))
     ratio = amount / original
@@ -5970,7 +6001,7 @@ def process_ai_free_agent_signings(
     if not free_agents:
         return 0
     buyers = conn.execute(
-        """SELECT c.id,c.name,c.reputation,c.budget,
+        """SELECT c.id,c.name,c.reputation,c.budget,c.country,c.league,
                   count(p.id)::int AS squad_size
            FROM clubs c LEFT JOIN players p
              ON p.game_state_id=c.game_state_id AND p.club_id=c.id
@@ -5989,6 +6020,8 @@ def process_ai_free_agent_signings(
     for player in free_agents:
         candidates=[]
         for buyer in buyers:
+            buyer_budget=cap_ai_club_budget(conn,game_state_id,str(buyer["id"]),managed_club_id)
+            buyer["budget"]=buyer_budget
             depth=conn.execute(
                 """SELECT count(*)::int AS n FROM players
                    WHERE game_state_id=%s AND club_id=%s AND position=%s
@@ -6350,6 +6383,10 @@ def process_career_transfer_market(
                         "SELECT id,name,reputation,budget FROM clubs WHERE id=%s AND game_state_id=%s",
                         (imported_id,game_state_id),
                     ).fetchone()
+                    if buyer:
+                        buyer_budget=cap_ai_club_budget(conn,game_state_id,str(imported_id),managed_club_id)
+                        if buyer_budget<target_fee:
+                            buyer=None
                     if buyer and int(buyer["budget"] or 0)>=target_fee:
                         fee=target_fee
                         break
@@ -6374,6 +6411,9 @@ def process_career_transfer_market(
                 ).fetchall()
                 for club in internal_buyers:
                     if clubs_are_historic_rivals(candidate["seller_name"],club["name"]) and random.random()>=0.01:
+                        continue
+                    buyer_budget=cap_ai_club_budget(conn,game_state_id,str(club["id"]),managed_club_id)
+                    if buyer_budget<fee:
                         continue
                     buyer_tier=league_market_tier(club.get("country"),club.get("league"),1)
                     seller_tier=league_market_tier(
@@ -6539,6 +6579,10 @@ def process_career_transfer_market(
                     "SELECT id,name,budget FROM clubs WHERE id=%s AND game_state_id=%s",
                     (imported_id,game_state_id),
                 ).fetchone()
+                if interested:
+                    interested_budget=cap_ai_club_budget(conn,game_state_id,str(imported_id),managed_club_id)
+                    if interested_budget<target_amount:
+                        interested=None
                 if not interested or int(interested["budget"] or 0)<target_amount:
                     continue
                 expires_on=game_date+timedelta(days=random.randint(7,14))
