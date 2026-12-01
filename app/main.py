@@ -1997,6 +1997,9 @@ def advance_domestic_cup_bracket_stage(
            WHERE game_state_id=%s AND tournament_id=%s AND season=%s AND group_name='BYE'""",
         (game_state_id,tournament_id,season),
     )
+    reschedule_fixtures_with_rest(
+        conn,game_state_id,latest["last_date"],season
+    )
     return {"created":bool(rows),"winner":None}
 
 
@@ -8674,6 +8677,15 @@ def simulate_matchday(
             tournament_format = dict(tournament.get("format") or {})
             if tournament_format.get("competition_format") == "uefa_swiss":
                 bracket = advance_uefa_bracket_stage(
+                    conn,str(save["id"]),tournament_id_value,tournament_season
+                )
+                if bracket.get("created"):
+                    continue
+                winner = bracket.get("winner")
+                if not winner:
+                    continue
+            elif tournament["tournament_type"] == "cup":
+                bracket = advance_domestic_cup_bracket_stage(
                     conn,str(save["id"]),tournament_id_value,tournament_season
                 )
                 if bracket.get("created"):
