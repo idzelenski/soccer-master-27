@@ -49,14 +49,55 @@ def connection() -> Generator[psycopg.Connection, None, None]:
             raise
 
 
+STARTUP_ADVISORY_LOCK_CLASS = 27027
+STARTUP_ADVISORY_LOCK_ID = 1
+
+
+@contextmanager
+def startup_lock(conn: psycopg.Connection) -> Generator[None, None, None]:
+    """Serialize schema migrations and startup repairs across overlapping app instances."""
+    lock_key = (STARTUP_ADVISORY_LOCK_CLASS, STARTUP_ADVISORY_LOCK_ID)
+    conn.execute("SELECT pg_advisory_lock(%s, %s)", lock_key)
+    try:
+        yield
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        try:
+            conn.execute("SELECT pg_advisory_unlock(%s, %s)", lock_key)
+            conn.commit()
+        except BaseException:
+            # Do not return a pooled connection that may still own the session lock.
+            conn.close()
+            raise
+
+
 def migrate(conn: psycopg.Connection) -> None:
     migration_dir = Path(__file__).resolve().parent.parent / "sql"
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS sm27_schema_migrations (
+               migration_name TEXT PRIMARY KEY,
+               applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+           )"""
+    )
     for migration in sorted(migration_dir.glob("*.sql")):
+        already_applied = conn.execute(
+            "SELECT 1 FROM sm27_schema_migrations WHERE migration_name=%s",
+            (migration.name,),
+        ).fetchone()
+        if already_applied:
+            continue
         sql = migration.read_text(encoding="utf-8").strip()
         if sql:
             # Execute the complete migration using PostgreSQL's simple-query protocol.
             # Splitting on semicolons corrupts valid SQL when a quoted string contains ';'.
             conn.execute(sql, prepare=False)
+            conn.execute(
+                "INSERT INTO sm27_schema_migrations (migration_name) VALUES (%s)",
+                (migration.name,),
+            )
     conn.commit()
 
 

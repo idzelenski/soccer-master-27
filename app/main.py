@@ -29,7 +29,7 @@ from app.auth import (
 )
 from app.catalog_exclusions import HISTORICAL_ROSTER_EXCLUSIONS
 from app.config import settings
-from app.db import close_pool, connection, migrate
+from app.db import close_pool, connection, migrate, startup_lock
 from app.engine import (
     INJURY_CATALOG,
     clamp,
@@ -234,66 +234,67 @@ async def lifespan(_: FastAPI):
         start_rpl_import = False
         start_missing_roster_import = False
         with connection() as conn:
-            migrate(conn)
-            repaired_flags = backfill_player_nationality_flags(conn)
-            if repaired_flags:
-                LOGGER.info("Backfilled %s missing player nationality flags", repaired_flags)
-            repaired_fixtures = repair_legacy_schedules(conn)
-            if repaired_fixtures:
-                LOGGER.info("Repaired %s legacy scheduled fixtures", repaired_fixtures)
-            state = conn.execute(
-                """SELECT status,(attempted_at < now()-interval '30 minutes') AS retryable
-                   FROM fc27_import_state WHERE import_key='ratings'"""
-            ).fetchone()
-            if not state or (state["status"] != "succeeded" and state["retryable"]):
-                conn.execute(
-                    """INSERT INTO fc27_import_state (import_key,status,attempted_at,finished_at,error_message)
-                       VALUES ('ratings','running',now(),NULL,NULL)
-                       ON CONFLICT (import_key) DO UPDATE SET status='running',
-                           attempted_at=now(),finished_at=NULL,error_message=NULL"""
+            with startup_lock(conn):
+                migrate(conn)
+                repaired_flags = backfill_player_nationality_flags(conn)
+                if repaired_flags:
+                    LOGGER.info("Backfilled %s missing player nationality flags", repaired_flags)
+                repaired_fixtures = repair_legacy_schedules(conn)
+                if repaired_fixtures:
+                    LOGGER.info("Repaired %s legacy scheduled fixtures", repaired_fixtures)
+                state = conn.execute(
+                    """SELECT status,(attempted_at < now()-interval '30 minutes') AS retryable
+                       FROM fc27_import_state WHERE import_key='ratings'"""
+                ).fetchone()
+                if not state or (state["status"] != "succeeded" and state["retryable"]):
+                    conn.execute(
+                        """INSERT INTO fc27_import_state (import_key,status,attempted_at,finished_at,error_message)
+                           VALUES ('ratings','running',now(),NULL,NULL)
+                           ON CONFLICT (import_key) DO UPDATE SET status='running',
+                               attempted_at=now(),finished_at=NULL,error_message=NULL"""
+                    )
+                    start_fc27_import = True
+                if not start_fc27_import:
+                    initialized = backfill_player_baseline_catalog(conn)
+                    if initialized:
+                        LOGGER.info("Initialized %s missing immutable player baseline profiles", initialized)
+                rpl_state = conn.execute(
+                    """SELECT status,(attempted_at < now()-interval '30 minutes') AS retryable
+                       FROM sm27_rpl_transfermarkt_import_state
+                       WHERE import_key='rpl-2026-27'"""
+                ).fetchone()
+                if not rpl_state or (rpl_state["status"] != "succeeded" and rpl_state["retryable"]):
+                    conn.execute(
+                        """INSERT INTO sm27_rpl_transfermarkt_import_state
+                               (import_key,status,attempted_at,finished_at,error_message)
+                           VALUES ('rpl-2026-27','running',now(),NULL,NULL)
+                           ON CONFLICT (import_key) DO UPDATE SET status='running',
+                               attempted_at=now(),finished_at=NULL,error_message=NULL"""
+                    )
+                    start_rpl_import = True
+                pending_rosters = conn.execute(
+                    """SELECT count(*) AS pending
+                       FROM sm27_club_pool p
+                       JOIN world_club_catalog c ON c.source_id=p.source_id
+                       WHERE p.league_code IS NOT NULL AND p.league_code<>'RUS-L1'
+                         AND nullif(c.raw_data->>'transfermarkt_id','') IS NOT NULL
+                         AND NOT EXISTS (
+                             SELECT 1 FROM world_player_catalog w
+                             WHERE w.club_source_id=p.source_id
+                         )
+                         AND (
+                             c.raw_data->>'sm27_missing_roster_attempted_at' IS NULL
+                             OR c.raw_data->>'sm27_missing_roster_attempted_at'
+                                < (current_date-14)::text
+                         )"""
+                ).fetchone()
+                pending_count = int(pending_rosters["pending"] or 0)
+                LOGGER.info(
+                    "Missing-roster startup audit: FC27 status=%s, eligible empty clubs=%s",
+                    state["status"] if state else "missing",
+                    pending_count,
                 )
-                start_fc27_import = True
-            if not start_fc27_import:
-                initialized = backfill_player_baseline_catalog(conn)
-                if initialized:
-                    LOGGER.info("Initialized %s missing immutable player baseline profiles", initialized)
-            rpl_state = conn.execute(
-                """SELECT status,(attempted_at < now()-interval '30 minutes') AS retryable
-                   FROM sm27_rpl_transfermarkt_import_state
-                   WHERE import_key='rpl-2026-27'"""
-            ).fetchone()
-            if not rpl_state or (rpl_state["status"] != "succeeded" and rpl_state["retryable"]):
-                conn.execute(
-                    """INSERT INTO sm27_rpl_transfermarkt_import_state
-                           (import_key,status,attempted_at,finished_at,error_message)
-                       VALUES ('rpl-2026-27','running',now(),NULL,NULL)
-                       ON CONFLICT (import_key) DO UPDATE SET status='running',
-                           attempted_at=now(),finished_at=NULL,error_message=NULL"""
-                )
-                start_rpl_import = True
-            pending_rosters = conn.execute(
-                """SELECT count(*) AS pending
-                   FROM sm27_club_pool p
-                   JOIN world_club_catalog c ON c.source_id=p.source_id
-                   WHERE p.league_code IS NOT NULL AND p.league_code<>'RUS-L1'
-                     AND nullif(c.raw_data->>'transfermarkt_id','') IS NOT NULL
-                     AND NOT EXISTS (
-                         SELECT 1 FROM world_player_catalog w
-                         WHERE w.club_source_id=p.source_id
-                     )
-                     AND (
-                         c.raw_data->>'sm27_missing_roster_attempted_at' IS NULL
-                         OR c.raw_data->>'sm27_missing_roster_attempted_at'
-                            < (current_date-14)::text
-                     )"""
-            ).fetchone()
-            pending_count = int(pending_rosters["pending"] or 0)
-            LOGGER.info(
-                "Missing-roster startup audit: FC27 status=%s, eligible empty clubs=%s",
-                state["status"] if state else "missing",
-                pending_count,
-            )
-            start_missing_roster_import = pending_count > 0
+                start_missing_roster_import = pending_count > 0
         if start_fc27_import:
             LOGGER.info("FC 27 rating catalog is empty; starting one-time import in the app process")
             asyncio.create_task(asyncio.to_thread(_run_fc27_rating_import))

@@ -608,3 +608,11 @@
 ## 130. SM27 — CUP STAGE AVAILABILITY — 2026-12-01
 - The cup stage selector now shows only the current incomplete stage and the next stage when that next draw already exists. If the cup is complete, it defaults to the final stage instead of incorrectly returning to the first round.
 - Added regression coverage for the stage selector's availability rules.
+
+## 2026-12-01 — Render startup deadlock
+- Cause confirmed from Render logs: overlapping app instances executed the full SQL migration set concurrently; one instance entered the legacy fixture schedule query while another held an exclusive DDL lock.
+- Fix: serialize the complete database startup section with a PostgreSQL session-level advisory lock; release it on success and failure.
+- Additive migration ledger `sm27_schema_migrations` records successfully applied SQL filenames so existing migrations are not replayed on every restart. Migration execution remains ordered and transactional.
+- Added tests for migration ledger idempotency and startup-lock release/rollback.
+- Render service remains on the existing Free plan; Git push uses the configured automatic deployment.
+
