@@ -1793,6 +1793,31 @@ function renderTournamentPlayers(players) {
   ];
   return `<div class="tournament-analytics player-leaderboards">${groups.map(([title,field,format,min])=>renderTopTen(title,players,field,format,min||0)).join('')}</div>`;
 }
+function renderCupBracket(matches) {
+  const rows=Array.isArray(matches)?matches:[];
+  if(!rows.length)return '<div class="empty-state">Жеребьёвка кубка появится после создания расписания.</div>';
+  const rounds=new Map();
+  rows.forEach(match=>{
+    const key=String(match.matchday || 1);
+    if(!rounds.has(key))rounds.set(key,[]);
+    rounds.get(key).push(match);
+  });
+  return '<div class="cup-bracket">'+[...rounds.entries()].sort((a,b)=>Number(a[0])-Number(b[0])).map(([round,fixtures])=>{
+    const stage=fixtures[0]?.stage || 'Раунд '+round;
+    return '<section class="cup-round"><div class="cup-round-title"><b>'+esc(stage)+'</b><span>'+fixtures.length+' матч.</span></div>'+
+      fixtures.map(match=>{
+        const homeScore=match.status==='completed' ? Number(match.home_score||0) : '—';
+        const awayScore=match.status==='completed' ? Number(match.away_score||0) : '—';
+        const penalties=match.home_penalties!=null && match.away_penalties!=null
+          ? '<small class="cup-penalties">Пен. '+Number(match.home_penalties)+':'+Number(match.away_penalties)+'</small>' : '';
+        return '<article class="cup-tie"><div class="cup-tie-date">'+dateLabel(match.match_date)+'</div>'+
+          '<div class="cup-tie-team">'+crest(match.home_name,match.home_logo)+'<span>'+esc(match.home_name)+'</span><b>'+homeScore+'</b></div>'+
+          '<div class="cup-tie-team">'+crest(match.away_name,match.away_logo)+'<span>'+esc(match.away_name)+'</span><b>'+awayScore+'</b></div>'+
+          penalties+'</article>';
+      }).join('')+'</section>';
+  }).join('')+'</div>';
+}
+
 function renderTable(tournaments, detail = null, detailError = '', selectionKey = 'selectedTournamentId') {
   const rows = tournaments || [];
   if (!rows.length) {
@@ -1814,6 +1839,18 @@ function renderTable(tournaments, detail = null, detailError = '', selectionKey 
   const t = {...(detail.tournament || {}),...tournamentMeta};
   const teamCount = t.teams || (detail.standings || []).length;
   const teamStats = detail.teams || [];
+  if (t.tournament_type === 'cup') {
+    return `${pageHead('СОРЕВНОВАНИЯ','Кубок','Сетка национального кубка и результаты раундов.')}
+      ${selector}
+      <section class="panel tournament-hero">
+        ${tournamentMark(t.name,t.logo_url)}
+        <div><h2>${esc(t.name)}</h2><span>${esc(t.country || '')} · ${esc(t.season || '')} · ${teamCount} КОМАНД</span></div>
+      </section>
+      <section class="panel cup-bracket-panel">
+        <div class="panel-head"><h3>Сетка турнира</h3><span>ОДИН МАТЧ · ВЫЛЕТ</span></div>
+        ${renderCupBracket(detail.matches)}
+      </section>`;
+  }
   return `${pageHead('СОРЕВНОВАНИЯ','Таблицы','Положение команд и статистические лидеры турнира.')}
     ${selector}
     <section class="panel tournament-hero">
