@@ -1520,7 +1520,7 @@ def ensure_world_career_competitions(
     conn: Connection, game_state_id: str, season: str, start_date: date,
     selected_league_code: str | None = None, create_schedules: bool = True,
 ) -> dict:
-    """Add the four fully sourced target leagues and three UEFA competitions to a save."""
+    """Add verified top divisions from ten European countries and three UEFA competitions."""
     game_date=start_date
     league_rows=conn.execute(
         """SELECT source_id,club_name,country,country_iso,league_name,league_code,league_level,
