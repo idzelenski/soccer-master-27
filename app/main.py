@@ -7792,6 +7792,48 @@ def simulate_matchday(
     return completed,manager_results
 
 
+def publish_2026_ballondor_news(
+    conn: Connection, game_state_id: str, game_date: date, season: str,
+) -> int:
+    """Publish the fixed real 2026 Ballon d'Or ceremony once the in-game date reaches 30 October."""
+    ceremony_date=date(2026,10,30)
+    if str(season)!="2026/27" or game_date<ceremony_date:
+        return 0
+    winners = [
+        ("mens-ballon-dor","Мужской «Золотой мяч»","Harry Kane","Bayern München"),
+        ("womens-ballon-dor","Женский «Золотой мяч»","Alexia Putellas","Barcelona / London City Lionesses"),
+        ("mens-young-player","Лучший молодой игрок","Lamine Yamal","Barcelona"),
+        ("womens-young-player","Лучшая молодая футболистка","Vicky López","Barcelona"),
+        ("mens-goalkeeper","Лучший вратарь","Unai Simón","Athletic Club"),
+        ("womens-goalkeeper","Лучшая вратарь","Cata Coll","Barcelona"),
+        ("mens-coach","Лучший тренер","Luis de la Fuente","Сборная Испании"),
+        ("womens-coach","Лучшая тренер","Pere Romeu","Barcelona"),
+        ("mens-club","Лучший мужской клуб","Paris Saint-Germain","France"),
+        ("womens-club","Лучший женский клуб","Barcelona","Spain"),
+        ("mens-striker","Лучший нападающий","Harry Kane","Bayern München"),
+        ("womens-striker","Лучшая нападающая","Charlyn Corral","Pachuca"),
+        ("socrates-award","Премия Сократеса","Bukayo Saka","Arsenal"),
+    ]
+    rows=[
+        (
+            game_state_id,"ballondor-2026:"+code,"tournament",
+            f"Золотой мяч 2026 — {name}",
+            f"{label}: {name} ({club}). Церемония состоялась 26 октября 2026 года в Лондоне.",
+            ceremony_date,None,
+        )
+        for code,label,name,club in winners
+    ]
+    with conn.cursor() as cursor:
+        cursor.executemany(
+            """INSERT INTO sm27_news_items
+               (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+               VALUES (%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+            rows,
+        )
+    return len(rows)
+
+
 def finalize_season_awards(conn: Connection, game_state_id: str, season: str) -> list[dict]:
     """Record annual player awards once per save and season from completed match statistics."""
     rows = conn.execute(
@@ -7832,9 +7874,15 @@ def finalize_season_awards(conn: Connection, game_state_id: str, season: str) ->
         p for p in played
         if str(p.get("position") or "").upper()=="GK"
     ]
+    ballon_score=(
+        float(player_of_season["average_rating"])*10
+        +int(player_of_season["goals"] or 0)*0.28
+        +int(player_of_season["assists"] or 0)*0.18
+        +min(1.5,int(player_of_season["minutes_played"] or 0)/6000)
+    )
     awards = [
-        ("player_of_the_season","Игрок сезона",player_of_season,
-         float(player_of_season["average_rating"])*10+int(player_of_season["goals"] or 0)*0.28+int(player_of_season["assists"] or 0)*0.18),
+        ("ballon_dor","Золотой мяч",player_of_season,ballon_score),
+        ("player_of_the_season","Игрок сезона",player_of_season,ballon_score),
     ]
     if scorers:
         winner=max(scorers,key=lambda p:(int(p["goals"]),float(p.get("average_rating") or 0),int(p["minutes_played"])))
@@ -8029,6 +8077,7 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
     training_changes = advance_individual_training(
         conn,str(save["id"]),None,match_date,str(save["managed_club_id"])
     )
+    publish_2026_ballondor_news(conn,str(save["id"]),match_date,str(save.get("season") or ""))
     return {
         "ok":True,
         "matchday_date":match_date.isoformat(),
@@ -8066,8 +8115,9 @@ def advance_game_to_date(
         (target_date, target_date, save["id"]),
     )
     process_career_transfer_market(
-        conn, str(save["id"]), target_date, str(save["managed_club_id"])
+        conn,str(save["id"]),target_date,str(save["managed_club_id"])
     )
+    publish_2026_ballondor_news(conn,str(save["id"]),target_date,str(save.get("season") or ""))
     return {
         "ok": True,
         "game_date": target_date.isoformat(),
