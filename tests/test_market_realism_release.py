@@ -367,7 +367,9 @@ def test_2026_ballon_dor_fixed_winners_and_future_seasons_simulated():
     fixed=main.split("def publish_2026_ballondor_news(",1)[1].split(
         "def finalize_season_awards(",1
     )[0]
-    assert "date(2026,10,26)" in fixed
+    assert "date(2026,10,30)" in fixed
+    assert "event_date=ceremony_date" in fixed
+    assert "26 октября 2026 года" in fixed
     assert '"Harry Kane"' in fixed
     assert '"Alexia Putellas"' in fixed
     assert '"Lamine Yamal"' in fixed
