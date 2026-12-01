@@ -2210,8 +2210,11 @@ def start_market_negotiations(
     ):
         raise HTTPException(status_code=409, detail="Клуб не может отпустить игрока: в составе должно остаться не менее 16 футболистов")
     window_open = (game_date.month in (6, 7, 8)) or game_date.month == 1
-    if not window_open:
-        raise HTTPException(status_code=409, detail="Трансферное окно закрыто. Переговоры доступны с 1 июня по 31 августа и с 1 по 31 января.")
+    free_agent_now = player["club_id"] is None or (
+        player["contract_end"] is not None and player["contract_end"] < game_date
+    )
+    if not window_open and not free_agent_now:
+        raise HTTPException(status_code=409, detail="Трансферное окно закрыто. Свободных агентов можно подписывать круглый год.")
     if player["loan_until"] and player["loan_until"] > game_date:
         raise HTTPException(status_code=409, detail="Игрок находится в аренде и пока недоступен для перехода")
     current_deal = conn.execute(
@@ -3460,7 +3463,7 @@ def squad(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_de
                             + GREATEST(-3,LEAST(0,ROUND((coalesce(p.sharpness,85)-85)*0.02-coalesce(p.fatigue,0)*0.015)::int))
                           )) AS dynamic_overall,
                   p.potential,p.market_value,p.market_value_source,p.weekly_wage,p.contract_end,
-                  p.contract_signing_bonus,p.appearance_bonus,p.goal_bonus,
+                  p.contract_signing_bonus,p.appearance_bonus,p.goal_bonus,p.clean_sheet_bonus,p.release_clause,
                   p.transfer_listed,p.transfer_list_min_fee,p.transfer_listed_at,p.loan_parent_club_id,
                   p.fatigue,p.form,p.morale,p.sharpness,p.position_training_target,
                   p.position_training_progress,p.fc27_player_id,p.injury_type,p.injury_until,
@@ -5026,11 +5029,13 @@ def update_players_after_matchday(
     bonus_rows = conn.execute(
         """SELECT p.club_id,
                   sum(CASE WHEN s.minutes_played>0 THEN p.appearance_bonus ELSE 0 END
-                      + p.goal_bonus*coalesce(s.goals,0))::bigint AS bonus_total
+                      + p.goal_bonus*coalesce(s.goals,0)
+                      + p.clean_sheet_bonus*CASE WHEN coalesce(s.clean_sheet,false) THEN 1 ELSE 0 END)::bigint AS bonus_total
            FROM fixture_player_stats s JOIN players p ON p.id=s.player_id AND p.game_state_id=s.game_state_id
            WHERE s.game_state_id=%s AND s.fixture_id=ANY(%s) GROUP BY p.club_id
            HAVING sum(CASE WHEN s.minutes_played>0 THEN p.appearance_bonus ELSE 0 END
-                      + p.goal_bonus*coalesce(s.goals,0))>0""",
+                      + p.goal_bonus*coalesce(s.goals,0)
+                      + p.clean_sheet_bonus*CASE WHEN coalesce(s.clean_sheet,false) THEN 1 ELSE 0 END)>0""",
         (game_state_id,fixture_ids),
     ).fetchall()
     for bonus_row in bonus_rows:
@@ -5415,7 +5420,7 @@ def process_career_transfer_market(
     )
     expired_contracts = conn.execute(
         """SELECT p.id,p.external_id,p.name FROM players p
-           WHERE p.game_state_id=%s AND p.club_id=%s AND p.contract_end<%s
+           WHERE p.game_state_id=%s AND p.club_id IS NOT NULL AND p.contract_end<%s
              AND (p.loan_until IS NULL OR p.loan_until<=%s)
              AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
              AND NOT EXISTS (
@@ -5423,7 +5428,7 @@ def process_career_transfer_market(
                  WHERE d.game_state_id=p.game_state_id AND d.player_source_id=p.external_id
                    AND d.stage IN ('club','player','pending_arrival')
              )""",
-        (game_state_id, managed_club_id, game_date, game_date),
+        (game_state_id, game_date, game_date),
     ).fetchall()
     for player in expired_contracts:
         conn.execute(
@@ -5554,7 +5559,7 @@ def process_career_transfer_market(
             """SELECT p.id,p.external_id,p.name,p.club_id,p.position,p.overall,p.potential,p.age,
                       p.weekly_wage,p.market_value,
                       seller.reputation AS seller_reputation,seller.name AS seller_name,seller.league AS seller_league,
-                      seller.external_id AS seller_source_id,
+                      seller.country AS seller_country,seller.external_id AS seller_source_id,
                       coalesce(seller_pool.continent,'UEFA') AS seller_continent,
                       seller_pool.league_code AS seller_league_code,
                        coalesce(seller_pool.league_level,1)::int AS seller_league_level,
@@ -5619,8 +5624,8 @@ def process_career_transfer_market(
                 for target in external_buyers:
                     if clubs_are_historic_rivals(candidate["seller_name"],target["club_name"]) and random.random()>=0.01:
                         continue
-                    seller_tier=int(candidate.get("seller_league_level") or 1)
-                    buyer_tier=int(target.get("buyer_league_level") or 1)
+                    seller_tier=league_market_tier(candidate.get("seller_country"),candidate.get("seller_league"),int(candidate.get("seller_league_level") or 1))
+                    buyer_tier=league_market_tier(target.get("country"),target.get("league_name"),int(target.get("buyer_league_level") or 1))
                     if buyer_tier>seller_tier:
                         if int(candidate["overall"] or 0)>=70 or int(candidate["potential"] or 0)>=75 or random.random()>=0.005:
                             continue
@@ -5636,7 +5641,9 @@ def process_career_transfer_market(
                                                        target["country"],int(candidate["age"] or 24),
                                                        target_fee,int(candidate["market_value"] or 1)):
                         continue
-                    if max(350000,int(target["reputation"] or 50)**2*22000)<target_fee:
+                    target_budget=estimate_club_budget({"team_strength":target["reputation"],"country":target["country"],
+                                                        "league_name":target["league_name"],"league_level":target["buyer_league_level"]})
+                    if target_budget<target_fee:
                         continue
                     imported_id=_ensure_market_club_identity_in_save(conn,save_context,target["source_id"])
                     buyer=conn.execute(
@@ -5722,14 +5729,15 @@ def process_career_transfer_market(
                  END < %s""",
         (game_state_id,managed_club_id,month_start,month_next),
     ).fetchone()
-    offers_needed = max(0,5-int(month_offer_count["n"] or 0))
+    offers_needed = min(1,max(0,5-int(month_offer_count["n"] or 0)))
     if offers_needed:
         managed_players = conn.execute(
             """SELECT p.id,p.external_id,p.name,p.overall,p.potential,p.age,p.position,
                       p.market_value,p.weekly_wage,p.transfer_listed,p.transfer_list_min_fee,c.reputation,c.name AS seller_name,
                       c.external_id AS seller_source_id,
                       coalesce(pool.continent,'UEFA') AS seller_continent,
-                       coalesce(pool.league_level,1)::int AS seller_league_level
+                       coalesce(pool.league_level,1)::int AS seller_league_level,
+                      c.country AS seller_country,c.league AS seller_league
                FROM players p
                JOIN clubs c ON c.id=p.club_id
                LEFT JOIN sm27_club_pool pool ON pool.source_id=c.external_id
@@ -5757,6 +5765,7 @@ def process_career_transfer_market(
                 amount = int(managed["transfer_list_min_fee"])
             bidders = conn.execute(
                 """SELECT target.source_id,target.club_name,target.country,target.continent,
+                          target.league_name,coalesce(target.league_level,1)::int AS buyer_league_level,
                           coalesce(target.team_strength,50)::int AS strength,
                           (SELECT count(*) FROM world_player_catalog positional
                            WHERE positional.club_source_id=target.source_id
@@ -5780,8 +5789,8 @@ def process_career_transfer_market(
             for target in bidders:
                 if clubs_are_historic_rivals(managed["seller_name"],target["club_name"]) and random.random()>=0.01:
                     continue
-                seller_tier=int(managed.get("seller_league_level") or 1)
-                buyer_tier=int(target.get("buyer_league_level") or 1)
+                seller_tier=league_market_tier(managed.get("seller_country"),managed.get("seller_league"),int(managed.get("seller_league_level") or 1))
+                buyer_tier=league_market_tier(target.get("country"),target.get("league_name"),int(target.get("buyer_league_level") or 1))
                 if buyer_tier>seller_tier:
                     if int(managed["overall"] or 0)>=70 or int(managed["potential"] or 0)>=75 or random.random()>=0.005:
                         continue
