@@ -880,16 +880,57 @@ def display_club_name(value: str | None) -> str:
     return re.sub(r"\s+F\.C\.$", "", name, flags=re.IGNORECASE).strip()
 
 
+def _league_country_factor(country: str | None, league_name: str | None) -> float:
+    nation=normalise_market_search(country or "").casefold()
+    league=normalise_market_search(league_name or "").casefold()
+    if nation in {"england","spain","germany","italy","france"}:
+        return 1.0
+    if nation=="united kingdom":
+        if "premier league" in league:
+            return 1.0
+        if "championship" in league:
+            return 0.55
+        if "scottish" in league:
+            return 0.45
+        return 0.28
+    if nation in {"portugal","netherlands","turkey","russia"}:
+        return 0.68
+    if nation in {"belgium","austria","switzerland","denmark","norway","sweden","greece","ukraine","poland","scotland"}:
+        return 0.45
+    if nation in {"israel","cyprus","malta","bulgaria","croatia","serbia","romania","slovenia"}:
+        return 0.28
+    return 0.32
+
+
 def estimate_club_budget(pool_row: dict) -> int:
-    reputation = max(10, min(100, int(pool_row.get("team_strength") or round(float(pool_row.get("fifa_stars") or 2.5) * 20))))
-    country = normalise_market_search(str(pool_row.get("country") or "")).casefold()
-    if country in {"england","spain","germany","italy","france"}: factor=1.0
-    elif country in {"portugal","netherlands","turkey","russia"}: factor=0.68
-    elif country in {"belgium","scotland","austria","switzerland","denmark","norway","sweden","greece","ukraine","poland"}: factor=0.45
-    elif country in {"israel","cyprus","malta","bulgaria","croatia","serbia","romania","slovenia"}: factor=0.28
-    else: factor=0.32
-    factor *= 0.58 ** (max(1,min(5,int(pool_row.get("league_level") or 1)))-1)
+    reputation=max(10,min(100,int(pool_row.get("team_strength") or round(float(pool_row.get("fifa_stars") or 2.5)*20))))
+    factor=_league_country_factor(str(pool_row.get("country") or ""),str(pool_row.get("league_name") or pool_row.get("league") or ""))
+    level=max(1,min(5,int(pool_row.get("league_level") or 1)))
+    factor*=0.58**(level-1)
+    if any(token in normalise_market_search(str(pool_row.get("league_name") or "")).casefold()
+           for token in ("segunda","serie b","ligue 2","2. bundesliga")):
+        factor*=0.62
     return int(max(350_000,min(220_000_000,round(reputation**2*14_000*factor))))
+
+
+def league_market_tier(country: str | None, league_name: str | None, division: int = 1) -> int:
+    nation=normalise_market_search(country or "").casefold()
+    league=normalise_market_search(league_name or "").casefold()
+    if nation in {"england","spain","germany","italy","france"}:
+        base=1
+    elif nation=="united kingdom":
+        if "premier league" in league: base=1
+        elif "championship" in league or "scottish" in league: base=3
+        else: base=5
+    elif nation in {"portugal","netherlands","turkey","russia"}:
+        base=2
+    elif nation in {"belgium","austria","switzerland","denmark","norway","sweden","greece","ukraine","poland","scotland"}:
+        base=3
+    else:
+        base=4
+    if any(token in league for token in ("championship","ligue 2","segunda","serie b","2. bundesliga")):
+        base=max(base,3)
+    return base+max(0,min(5,int(division or 1))-1)*2
 
 
 def make_club(conn: Connection, game_state_id: str, pool_row: dict) -> str:
@@ -6254,8 +6295,25 @@ def process_career_transfer_market(
                          AND coalesce(target.squad_count,0) BETWEEN 17 AND 31
                          AND coalesce(target.team_strength,50) BETWEEN %s-25 AND %s+24
                          AND GREATEST(350000::bigint,
-                             coalesce(target.team_strength,50)::bigint *
-                             coalesce(target.team_strength,50)::bigint * 22000) >= %s
+                             coalesce(target.team_strength,50)::numeric *
+                             coalesce(target.team_strength,50)::numeric * 14000 *
+                             CASE
+                               WHEN lower(coalesce(target.country,'')) IN ('england','spain','germany','italy','france') THEN 1.0
+                               WHEN lower(coalesce(target.country,''))='united kingdom' AND lower(coalesce(target.league_name,'')) LIKE '%premier league%' THEN 1.0
+                               WHEN lower(coalesce(target.country,''))='united kingdom' AND lower(coalesce(target.league_name,'')) LIKE '%championship%' THEN 0.55
+                               WHEN lower(coalesce(target.country,''))='united kingdom' AND lower(coalesce(target.league_name,'')) LIKE '%scottish%' THEN 0.45
+                               WHEN lower(coalesce(target.country,'')) IN ('portugal','netherlands','turkey','russia') THEN 0.68
+                               WHEN lower(coalesce(target.country,'')) IN ('belgium','austria','switzerland','denmark','norway','sweden','greece','ukraine','poland','scotland') THEN 0.45
+                               WHEN lower(coalesce(target.country,'')) IN ('israel','cyprus','malta','bulgaria','croatia','serbia','romania','slovenia') THEN 0.28
+                               ELSE 0.32
+                             END *
+                             power(0.58::numeric,GREATEST(0,LEAST(4,coalesce(target.league_level,1)::int-1))) *
+                             CASE WHEN lower(coalesce(target.league_name,'')) LIKE '%championship%'
+                                       OR lower(coalesce(target.league_name,'')) LIKE '%segunda%'
+                                       OR lower(coalesce(target.league_name,'')) LIKE '%serie b%'
+                                       OR lower(coalesce(target.league_name,'')) LIKE '%ligue 2%'
+                                       OR lower(coalesce(target.league_name,'')) LIKE '%2. bundesliga%'
+                                  THEN 0.62 ELSE 1.0 END) >= %s
                          AND (SELECT count(*) FROM world_player_catalog positional
                               WHERE positional.club_source_id=target.source_id
                                 AND positional.position=%s) <= CASE WHEN %s='GK' THEN 2 ELSE 4 END
@@ -6299,7 +6357,7 @@ def process_career_transfer_market(
             if buyer is None:
                 internal_buyers = conn.execute(
                     """SELECT c.id,c.name,c.reputation,c.budget,count(p.id)::int AS squad_size,
-                              c.country
+                              c.country,c.league
                        FROM clubs c LEFT JOIN players p
                          ON p.game_state_id=c.game_state_id AND p.club_id=c.id
                          AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
@@ -6316,6 +6374,16 @@ def process_career_transfer_market(
                 ).fetchall()
                 for club in internal_buyers:
                     if clubs_are_historic_rivals(candidate["seller_name"],club["name"]) and random.random()>=0.01:
+                        continue
+                    buyer_tier=league_market_tier(club.get("country"),club.get("league"),1)
+                    seller_tier=league_market_tier(
+                        candidate.get("seller_country"),candidate.get("seller_league"),
+                        int(candidate.get("seller_league_level") or 1)
+                    )
+                    if buyer_tier>seller_tier and (
+                        int(candidate["overall"] or 0)>=70 or int(candidate["potential"] or 0)>=75
+                        or random.random()>=0.005
+                    ):
                         continue
                     buyer=club
                     break
@@ -6420,8 +6488,25 @@ def process_career_transfer_market(
                      AND coalesce(target.squad_count,0) BETWEEN 17 AND 31
                      AND coalesce(target.team_strength,50)>=%s-18
                      AND GREATEST(350000::bigint,
-                         coalesce(target.team_strength,50)::bigint *
-                         coalesce(target.team_strength,50)::bigint * 22000) >= %s
+                         coalesce(target.team_strength,50)::numeric *
+                             coalesce(target.team_strength,50)::numeric * 14000 *
+                             CASE
+                               WHEN lower(coalesce(target.country,'')) IN ('england','spain','germany','italy','france') THEN 1.0
+                               WHEN lower(coalesce(target.country,''))='united kingdom' AND lower(coalesce(target.league_name,'')) LIKE '%premier league%' THEN 1.0
+                               WHEN lower(coalesce(target.country,''))='united kingdom' AND lower(coalesce(target.league_name,'')) LIKE '%championship%' THEN 0.55
+                               WHEN lower(coalesce(target.country,''))='united kingdom' AND lower(coalesce(target.league_name,'')) LIKE '%scottish%' THEN 0.45
+                               WHEN lower(coalesce(target.country,'')) IN ('portugal','netherlands','turkey','russia') THEN 0.68
+                               WHEN lower(coalesce(target.country,'')) IN ('belgium','austria','switzerland','denmark','norway','sweden','greece','ukraine','poland','scotland') THEN 0.45
+                               WHEN lower(coalesce(target.country,'')) IN ('israel','cyprus','malta','bulgaria','croatia','serbia','romania','slovenia') THEN 0.28
+                               ELSE 0.32
+                             END *
+                             power(0.58::numeric,GREATEST(0,LEAST(4,coalesce(target.league_level,1)::int-1))) *
+                             CASE WHEN lower(coalesce(target.league_name,'')) LIKE '%championship%'
+                                       OR lower(coalesce(target.league_name,'')) LIKE '%segunda%'
+                                       OR lower(coalesce(target.league_name,'')) LIKE '%serie b%'
+                                       OR lower(coalesce(target.league_name,'')) LIKE '%ligue 2%'
+                                       OR lower(coalesce(target.league_name,'')) LIKE '%2. bundesliga%'
+                                  THEN 0.62 ELSE 1.0 END) >= %s
                      AND (SELECT count(*) FROM world_player_catalog positional
                           WHERE positional.club_source_id=target.source_id
                             AND positional.position=%s)<=4
