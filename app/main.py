@@ -7571,121 +7571,156 @@ def simulate_matchday(
     tournament_id: str | None = None,
     through_date: date | None = None,
 ) -> tuple[list[dict], list[dict]]:
-    """Simulate only fixtures through a date; matchdays may span multiple dates."""
+    """Simulate all scheduled games in a date/range and batch the shared updates."""
+    select_columns = """f.*,h.name AS home_name,a.name AS away_name,
+                        h.reputation AS home_rep,a.reputation AS away_rep,
+                        t.tournament_type,t.format AS tournament_format"""
+    base_from = """FROM fixtures f
+                   JOIN clubs h ON h.id=f.home_club_id AND h.game_state_id=f.game_state_id
+                   JOIN clubs a ON a.id=f.away_club_id AND a.game_state_id=f.game_state_id
+                   LEFT JOIN tournaments t ON t.id=f.tournament_id"""
     if matchday is not None and tournament_id:
         rows = conn.execute(
-            """SELECT f.*,h.name AS home_name,a.name AS away_name,
-                      h.reputation AS home_rep,a.reputation AS away_rep,
-                      t.tournament_type,t.format AS tournament_format
-               FROM fixtures f JOIN clubs h ON h.id=f.home_club_id JOIN clubs a ON a.id=f.away_club_id
-               LEFT JOIN tournaments t ON t.id=f.tournament_id
-               WHERE f.game_state_id=%s AND f.status='scheduled'
-                 AND f.matchday=%s AND f.tournament_id=%s
-                 AND (%s::date IS NULL OR f.match_date::date<=%s::date)
-               ORDER BY f.match_date,f.id""",
-            (save["id"], matchday, tournament_id, through_date, through_date),
+            f"""SELECT {select_columns} {base_from}
+                WHERE f.game_state_id=%s AND f.status='scheduled'
+                  AND f.matchday=%s AND f.tournament_id=%s
+                  AND f.match_date >= %s::date
+                  AND (%s::date IS NULL OR f.match_date < %s::date + interval '1 day')
+                ORDER BY f.match_date,f.id""",
+            (save["id"],matchday,tournament_id,match_date,through_date,through_date),
+        ).fetchall()
+    elif through_date is not None:
+        # advance-to-date: one indexed range query, not one query per tournament/round.
+        rows = conn.execute(
+            f"""SELECT {select_columns} {base_from}
+                WHERE f.game_state_id=%s AND f.status='scheduled'
+                  AND f.match_date >= %s::date + interval '1 day'
+                  AND f.match_date < %s::date + interval '1 day'
+                ORDER BY f.match_date,f.id""",
+            (save["id"],match_date,through_date),
         ).fetchall()
     else:
         rows = conn.execute(
-            """SELECT f.*,h.name AS home_name,a.name AS away_name,
-                      h.reputation AS home_rep,a.reputation AS away_rep,
-                      t.tournament_type,t.format AS tournament_format
-               FROM fixtures f JOIN clubs h ON h.id=f.home_club_id JOIN clubs a ON a.id=f.away_club_id
-               LEFT JOIN tournaments t ON t.id=f.tournament_id
-               WHERE f.game_state_id=%s AND f.status='scheduled' AND f.match_date::date=%s
-               ORDER BY f.match_date,f.id""",
-            (save["id"], match_date),
+            f"""SELECT {select_columns} {base_from}
+                WHERE f.game_state_id=%s AND f.status='scheduled'
+                  AND f.match_date >= %s::date
+                  AND f.match_date < %s::date + interval '1 day'
+                ORDER BY f.match_date,f.id""",
+            (save["id"],match_date,match_date),
         ).fetchall()
 
-    # Condition changes are applied after the match, individually by recorded minutes.
     completed: list[dict] = []
     manager_results: list[dict] = []
+    fixture_updates: list[tuple] = []
+    table_fixtures: list[dict] = []
+    fixture_ids: list[uuid.UUID] = []
+    club_ids: set[str] = set()
     managed_club_id = str(save["managed_club_id"])
     last_match_date = match_date
     if rows:
-        # Apply contracts, offer expiry and transfer arrivals before selecting match squads.
+        market_date = through_date or match_date
         process_career_transfer_market(
-            conn,str(save["id"]),match_date,managed_club_id
+            conn,str(save["id"]),market_date,managed_club_id
         )
+
     for row in rows:
         fixture = dict(row)
-        fixture_date = fixture["match_date"].date() if isinstance(fixture["match_date"], datetime) else fixture["match_date"]
-        last_match_date = max(last_match_date, fixture_date)
-        lineups, suspended_ids = _match_lineups(
-            conn, str(save["id"]), str(fixture["home_club_id"]), str(fixture["away_club_id"]),
-            fixture_date, str(fixture.get("tournament_id") or ""), str(fixture.get("season") or save.get("season") or "")
+        fixture_date = (
+            fixture["match_date"].date()
+            if isinstance(fixture["match_date"],datetime)
+            else fixture["match_date"]
         )
-        home_players = lineups.get(str(fixture["home_club_id"]), [])
-        away_players = lineups.get(str(fixture["away_club_id"]), [])
+        last_match_date = max(last_match_date,fixture_date)
+        home_id = str(fixture["home_club_id"])
+        away_id = str(fixture["away_club_id"])
+        club_ids.update((home_id,away_id))
+        lineups,suspended_ids = _match_lineups(
+            conn,str(save["id"]),home_id,away_id,fixture_date,
+            str(fixture.get("tournament_id") or ""),
+            str(fixture.get("season") or save.get("season") or ""),
+        )
+        home_players = lineups.get(home_id,[])
+        away_players = lineups.get(away_id,[])
         home_overall = lineup_match_strength(home_players)
         away_overall = lineup_match_strength(away_players)
-        seed = int(hashlib.sha256(f"{fixture['id']}:{fixture_date}".encode()).hexdigest()[:8], 16)
+        seed = int(hashlib.sha256(f"{fixture['id']}:{fixture_date}".encode()).hexdigest()[:8],16)
         rng = random.Random(seed ^ 0x5F27A11)
         result = simulate_score(
-            fixture["home_rep"], fixture["away_rep"], home_overall, away_overall, seed
+            fixture["home_rep"],fixture["away_rep"],home_overall,away_overall,seed
         )
         details = _record_match_detail(
-            conn, save, fixture, result, lineups, suspended_ids, fixture_date, rng
-        )
-        conn.execute(
-            """UPDATE fixtures SET status='completed',home_score=%s,away_score=%s,home_xg=%s,away_xg=%s,
-                       home_possession=%s,away_possession=%s,home_shots=%s,away_shots=%s,
-                       home_shots_on_target=%s,away_shots_on_target=%s,notes=coalesce(notes,'{}'::jsonb)||%s,
-                       simulated_at=now()
-               WHERE id=%s""",
-            (
-                result["home_score"], result["away_score"], result["home_xg"], result["away_xg"],
-                result["home_possession"], result["away_possession"], result["home_shots"], result["away_shots"],
-                result["home_shots_on_target"], result["away_shots_on_target"], Jsonb({"match": details}), fixture["id"],
-            ),
+            conn,save,fixture,result,lineups,suspended_ids,fixture_date,rng
         )
         fixture.update(result)
-        tournament_format = dict(fixture.get("tournament_format") or {})
-        if (
-            tournament_format.get("competition_format") != "uefa_swiss"
-            or str(fixture.get("stage") or "") == "League phase"
-        ):
-            update_table(conn, fixture)
-        home_condition = "win" if result["home_score"] > result["away_score"] else "loss" if result["home_score"] < result["away_score"] else "draw"
-        away_condition = "win" if result["away_score"] > result["home_score"] else "loss" if result["away_score"] < result["home_score"] else "draw"
-        update_player_condition(conn, str(save["id"]), str(fixture["home_club_id"]), str(fixture["id"]), home_condition)
-        update_player_condition(conn, str(save["id"]), str(fixture["away_club_id"]), str(fixture["id"]), away_condition)
-        advance_position_training(conn, str(save["id"]), str(fixture["home_club_id"]))
-        advance_position_training(conn, str(save["id"]), str(fixture["away_club_id"]))
-        # Training is applied once per processed game date below, even without a fixture.
+        fixture_ids.append(uuid.UUID(str(fixture["id"])))
+        fixture_updates.append((
+            str(fixture["id"]),result["home_score"],result["away_score"],
+            result["home_xg"],result["away_xg"],result["home_possession"],result["away_possession"],
+            result["home_shots"],result["away_shots"],result["home_shots_on_target"],
+            result["away_shots_on_target"],Jsonb({"match":details}),
+        ))
+        table_fixtures.append(fixture)
         match_result = {
-            "fixture_id": str(fixture["id"]),
-            "home": fixture["home_name"],
-            "away": fixture["away_name"],
-            "home_score": result["home_score"],
-            "away_score": result["away_score"],
-            "match_date": fixture_date.isoformat(),
-            "mvp": details.get("mvp"),
+            "fixture_id":str(fixture["id"]),
+            "home":fixture["home_name"],
+            "away":fixture["away_name"],
+            "home_score":result["home_score"],
+            "away_score":result["away_score"],
+            "match_date":fixture_date.isoformat(),
+            "mvp":details.get("mvp"),
         }
         completed.append(match_result)
-        if str(fixture["home_club_id"]) == managed_club_id or str(fixture["away_club_id"]) == managed_club_id:
+        if home_id == managed_club_id or away_id == managed_club_id:
             manager_results.append(match_result)
 
     if completed:
-        update_players_after_matchday(
-            conn,str(save["id"]),
-            [uuid.UUID(result["fixture_id"]) for result in completed],
+        # Persist scores in one SQL statement for the complete batch.
+        placeholders=", ".join(["(%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)"]*len(fixture_updates))
+        fixture_params=[value for row in fixture_updates for value in row]
+        conn.execute(
+            """UPDATE fixtures f
+               SET status='completed',home_score=v.home_score,away_score=v.away_score,
+                   home_xg=v.home_xg,away_xg=v.away_xg,
+                   home_possession=v.home_possession,away_possession=v.away_possession,
+                   home_shots=v.home_shots,away_shots=v.away_shots,
+                   home_shots_on_target=v.home_shots_on_target,
+                   away_shots_on_target=v.away_shots_on_target,
+                   notes=coalesce(f.notes,'{}'::jsonb)||v.notes,simulated_at=now()
+               FROM (VALUES """+placeholders+""") AS v(
+                   id,home_score,away_score,home_xg,away_xg,home_possession,away_possession,
+                   home_shots,away_shots,home_shots_on_target,away_shots_on_target,notes
+               )
+               WHERE f.id=v.id AND f.game_state_id=%s""",
+            fixture_params+[save["id"]],
         )
+        update_matchday_tables(conn,table_fixtures)
+        update_player_conditions_for_matchday(
+            conn,str(save["id"]),fixture_ids,sorted(club_ids)
+        )
+        update_players_after_matchday(conn,str(save["id"]),fixture_ids)
         announce_clinched_league_titles(
             conn,str(save["id"]),str(save.get("season") or ""),last_match_date
         )
-        completed_competitions = {
-            (str(row.get("tournament_id")), str(row.get("season") or save.get("season") or ""))
-            for row in rows if row.get("tournament_id")
+
+        competition_pairs = sorted({
+            (str(fixture.get("tournament_id")),str(fixture.get("season") or save.get("season") or ""))
+            for fixture in table_fixtures if fixture.get("tournament_id")
+        })
+        tournament_ids = sorted({item[0] for item in competition_pairs})
+        seasons = sorted({item[1] for item in competition_pairs})
+        remaining_rows = conn.execute(
+            """SELECT tournament_id,season,count(*) FILTER (WHERE status='scheduled')::int AS scheduled
+               FROM fixtures
+               WHERE game_state_id=%s AND tournament_id=ANY(%s) AND season=ANY(%s)
+               GROUP BY tournament_id,season""",
+            (save["id"],tournament_ids,seasons),
+        ).fetchall()
+        remaining_by_comp = {
+            (str(item["tournament_id"]),str(item["season"])):int(item["scheduled"] or 0)
+            for item in remaining_rows
         }
-        for tournament_id_value, tournament_season in completed_competitions:
-            remaining = conn.execute(
-                """SELECT count(*)::int AS scheduled FROM fixtures
-                   WHERE game_state_id=%s AND tournament_id=%s AND season=%s
-                     AND status='scheduled'""",
-                (save["id"],tournament_id_value,tournament_season),
-            ).fetchone()
-            if int(remaining["scheduled"] or 0) > 0:
+        for tournament_id_value,tournament_season in competition_pairs:
+            if remaining_by_comp.get((tournament_id_value,tournament_season),0)>0:
                 continue
             tournament = conn.execute(
                 "SELECT name,tournament_type,format FROM tournaments WHERE id=%s",
@@ -7694,14 +7729,14 @@ def simulate_matchday(
             if not tournament:
                 continue
             winner = None
-            tournament_format=dict(tournament.get("format") or {})
-            if tournament_format.get("competition_format")=="uefa_swiss":
-                bracket=advance_uefa_bracket_stage(
+            tournament_format = dict(tournament.get("format") or {})
+            if tournament_format.get("competition_format") == "uefa_swiss":
+                bracket = advance_uefa_bracket_stage(
                     conn,str(save["id"]),tournament_id_value,tournament_season
                 )
                 if bracket.get("created"):
                     continue
-                winner=bracket.get("winner")
+                winner = bracket.get("winner")
                 if not winner:
                     continue
             elif tournament["tournament_type"] == "league":
@@ -7725,10 +7760,10 @@ def simulate_matchday(
                 ).fetchone()
                 if final_match:
                     home_won = (
-                        int(final_match["home_score"] or 0) > int(final_match["away_score"] or 0)
+                        int(final_match["home_score"] or 0)>int(final_match["away_score"] or 0)
                         or (
-                            int(final_match["home_score"] or 0) == int(final_match["away_score"] or 0)
-                            and int(final_match["home_penalties"] or 0) > int(final_match["away_penalties"] or 0)
+                            int(final_match["home_score"] or 0)==int(final_match["away_score"] or 0)
+                            and int(final_match["home_penalties"] or 0)>int(final_match["away_penalties"] or 0)
                         )
                     )
                     winner_id = final_match["home_club_id"] if home_won else final_match["away_club_id"]
@@ -7737,11 +7772,6 @@ def simulate_matchday(
                         (winner_id,save["id"]),
                     ).fetchone()
             if winner:
-                headline = f"{winner['name']} — победитель турнира «{tournament['name']}»"
-                body = (
-                    f"{winner['name']} выиграл(а) турнир «{tournament['name']}» в сезоне "
-                    f"{tournament_season}. Итог зафиксирован после завершения всех матчей соревнования."
-                )
                 conn.execute(
                     """INSERT INTO sm27_news_items
                        (game_state_id,event_key,category,headline,body,occurred_on)
@@ -7749,16 +7779,17 @@ def simulate_matchday(
                        ON CONFLICT (game_state_id,event_key) DO NOTHING""",
                     (
                         save["id"],f"champion:{tournament_id_value}:{tournament_season}",
-                        headline,body,last_match_date,
+                        f"{winner['name']} — победитель турнира «{tournament['name']}»",
+                        f"{winner['name']} выиграл(а) турнир «{tournament['name']}» в сезоне {tournament_season}.",
+                        last_match_date,
                     ),
                 )
-    if rows:
         conn.execute(
             """UPDATE game_states SET game_date=%s,simulation_cursor=%s,last_simulated_at=now(),
                       last_autosave_at=now(),updated_at=now() WHERE id=%s""",
-            (last_match_date, last_match_date, save["id"]),
+            (last_match_date,last_match_date,save["id"]),
         )
-    return completed, manager_results
+    return completed,manager_results
 
 
 def finalize_season_awards(conn: Connection, game_state_id: str, season: str) -> list[dict]:
