@@ -563,3 +563,14 @@ def test_next_season_keeps_save_specific_league_entrants_and_rebuilds_cup_and_ue
     assert "The previous season's UEFA entries must not leak" in world
     assert "if not has_existing_fixtures:" in cups
     assert "AND NOT (club_id=ANY(%s))" in cups
+
+
+def test_secondary_division_never_relegates_without_a_real_third_tier():
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    zone=js.split("function leagueZone(",1)[1].split("function renderZoneLegend(",1)[0]
+    assert "const isEnglishChampionship" in zone
+    assert "const promotion = isEnglishChampionship" in zone
+    assert "? 2" in zone
+    assert "const playoff = isEnglishChampionship" in zone
+    assert "? 4" in zone
+    assert "tournament?.has_lower_division && position>teamCount-3" in zone
