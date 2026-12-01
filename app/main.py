@@ -7797,6 +7797,7 @@ def process_career_transfer_market(
                      exchange_id,received_player_id,received_player_id,exchange_id,
                      exchange_id,received_player_id,received_player_id,exchange_id,
                      exchange_id,received_player_id,received_player_id,exchange_id,
+                     exchange_id,received_player_id,received_player_id,exchange_id,
                      game_state_id,deal["buying_club_id"],deal["selling_club_id"]),
                 )
 
@@ -8448,6 +8449,7 @@ def simulate_matchday(
             (str(item["tournament_id"]),str(item["season"])):int(item["scheduled"] or 0)
             for item in remaining_rows
         }
+        bracket_schedule_changed = False
         for tournament_id_value,tournament_season in competition_pairs:
             if remaining_by_comp.get((tournament_id_value,tournament_season),0)>0:
                 continue
@@ -8464,6 +8466,7 @@ def simulate_matchday(
                     conn,str(save["id"]),tournament_id_value,tournament_season
                 )
                 if bracket.get("created"):
+                    bracket_schedule_changed = True
                     continue
                 winner = bracket.get("winner")
                 if not winner:
@@ -8482,6 +8485,7 @@ def simulate_matchday(
                     conn,str(save["id"]),tournament_id_value,tournament_season
                 )
                 if bracket.get("created"):
+                    bracket_schedule_changed = True
                     continue
                 winner=bracket.get("winner")
                 if not winner:
@@ -8522,6 +8526,11 @@ def simulate_matchday(
                         last_match_date,
                     ),
                 )
+        if bracket_schedule_changed:
+            reschedule_fixtures_with_rest(
+                conn,str(save["id"]),last_match_date+timedelta(days=1),
+                str(save.get("season") or ""),
+            )
         conn.execute(
             """UPDATE game_states SET game_date=%s,simulation_cursor=%s,last_simulated_at=now(),
                       last_autosave_at=now(),updated_at=now() WHERE id=%s""",
@@ -8533,8 +8542,8 @@ def simulate_matchday(
 def publish_2026_ballondor_news(
     conn: Connection, game_state_id: str, game_date: date, season: str,
 ) -> int:
-    """Publish the fixed real 2026 Ballon d'Or ceremony once the in-game date reaches 30 October."""
-    ceremony_date=date(2026,10,30)
+    """Publish the fixed real 2026 Ballon d'Or ceremony once the in-game date from its actual 26 October date."""
+    ceremony_date=date(2026,10,26)
     if str(season)!="2026/27" or game_date<ceremony_date:
         return 0
     winners = [
