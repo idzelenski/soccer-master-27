@@ -166,6 +166,8 @@ def test_individual_training_has_weekly_progress_and_role_specific_attributes():
     assert "rng.random() < 0.33" in training
     assert "rng.random() < 0.025" in training
     assert "cursor.executemany(" in training
+    assert "training_last_date<=%s::date-interval '7 days'" in training
+    assert "training_focus IS NULL" in training
     assert "save-individual-training" in js
     assert "Развитие позиции" not in js
 
@@ -435,6 +437,20 @@ def test_cup_setup_is_cached_after_all_current_season_competitions_exist():
     assert "if italian_top:" in setup and 'required_codes.add("SM27-ITA-SB")' in setup
     assert "ensure_secondary_league_from_catalog(" in setup
     assert 'current_clubs.update({str(item["id"]):dict(item) for item in secondary_rows})' in setup
+
+
+def test_advance_endpoints_log_total_latency_including_training():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    advance=main.split('@app.post("/api/game/advance")',1)[1].split(
+        '@app.post("/api/game/advance-to-date")',1
+    )[0]
+    date_advance=main.split('@app.post("/api/game/advance-to-date")',1)[1].split(
+        '@app.get("/api/season/awards")',1
+    )[0]
+    assert "advance_started=time.perf_counter()" in advance
+    assert "players_trained=%s duration_ms=%.1f" in advance
+    assert "advance_started=time.perf_counter()" in date_advance
+    assert "players_trained=%s duration_ms=%.1f" in date_advance
 
 
 def test_match_simulation_records_runtime_for_actual_latency_verification():
