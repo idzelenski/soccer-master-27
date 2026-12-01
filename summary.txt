@@ -548,3 +548,9 @@
 - Fixed reset/simulation concurrency: introduced one transaction-scoped manager-row lock and use it in save creation, save reset, next-matchday simulation and date-jump simulation. Reset now waits for an active simulation instead of racing its cascade delete of career players and deadlocking.
 - Added regression tests for the exact Neon tournament types, correlated tournament GROUP BY, and shared manager lock ordering. Changes are source/test only; no destructive or live career-data SQL was executed.
 - Render service remains configured for automatic deploys on commits to main. The last observed live release before this fix was dep-dc7fi040916s73fhi5r0 (manual trigger, commit a17414a0ef7eb01cc42bc1015cdb8bddccf123d3). Deployment of this fix must be confirmed by matching the resulting Render live commit and checking runtime logs/health.
+
+
+## 118. SM27 — UPDATE UI AND REGRESSION ASSERTIONS FOR DOMESTIC_CUP — 2026-12-01
+- The first CI run for fbdef01 passed Python compileall and 239 tests, but two pre-existing tests still asserted the obsolete tournament_type='cup' label. The failures were stale test expectations, not runtime or syntax failures.
+- Updated both regression expectations to domestic_cup and aligned the tournament-details UI to render the cup bracket for domestic_cup. Bumped the app.js cache key in index.html to v4 so browsers load the corrected renderer.
+- The follow-up CI run is required before Render deployment; no manual deploy has been triggered.

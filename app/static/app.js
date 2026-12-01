@@ -1844,7 +1844,7 @@ function renderTable(tournaments, detail = null, detailError = '', selectionKey 
   const t = {...(detail.tournament || {}),...tournamentMeta};
   const teamCount = t.teams || (detail.standings || []).length;
   const teamStats = detail.teams || [];
-  if (t.tournament_type === 'cup') {
+  if (t.tournament_type === 'domestic_cup') {
     return `${pageHead('СОРЕВНОВАНИЯ','Кубок','Сетка национального кубка и результаты раундов.')}
       ${selector}
       <section class="panel tournament-hero">

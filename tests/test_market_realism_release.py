@@ -476,11 +476,11 @@ def test_domestic_cup_schedules_and_knockout_progression_are_complete():
     assert "def create_domestic_cup_schedule(" in main
     assert "def ensure_domestic_cups(" in main
     assert "def advance_domestic_cup_bracket(" in main
-    assert 'elif tournament["tournament_type"] == "cup"' in main
+    assert 'elif tournament["tournament_type"] == "domestic_cup"' in main
     assert "group_name='BYE'" in main
     assert "winners.extend(str(row[\"club_id\"]) for row in byes)" in main
     assert "renderCupBracket(detail.matches)" in js
-    assert "t.tournament_type === 'cup'" in js
+    assert "t.tournament_type === 'domestic_cup'" in js
 
 
 def test_no_relegation_without_a_second_division_in_the_active_save():
@@ -585,7 +585,7 @@ def test_future_uefa_cup_winner_can_replace_any_uel_wildcard():
     allocator=main.split("def _future_uefa_participant_ids(",1)[1].split(
         "def uefa_league_phase_start_date(",1
     )[0]
-    assert "WHERE t.tournament_type='cup'" in allocator
+    assert "WHERE t.tournament_type='domestic_cup'" in allocator
     assert "eligible=conn.execute(" in allocator
     assert "source_id in already_selected" in allocator
     assert 'wildcard_by_code["SM27-UEL"].pop()' in allocator
