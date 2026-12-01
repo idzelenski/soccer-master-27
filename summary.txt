@@ -539,3 +539,12 @@
 - Verified four nonnegative-check constraints for the newly added personal-contract terms. They were deliberately created `NOT VALID` so existing historical transfer records are not rewritten or blocked by legacy values; PostgreSQL still enforces each constraint on new/updated rows.
 - This was schema-only. No player, club, fixture, career date, budget, transfer-deal or match-result rows were changed by these migrations.
 - Render still reports live commit `d27197a427f092ffa9b31fa7e33e1c878a6206d2`; no deploy event has been recorded after 2026-12-01 12:53 UTC despite the service's reported auto-deploy setting. Do not claim the new application code is live until a matching deploy is reported and the running service is verified.
+
+
+## 117. SM27 — PRODUCTION FIX: CAREER SIMULATION, RESET AND CLUB CREATION — 2026-12-01
+- Render runtime logs confirmed the production cause: ensure_domestic_cups() inserted tournament_type='cup', while the existing Neon CHECK constraint only allows league, domestic_cup, continental_cup, and international. This broke both /api/game/advance-to-date and final save initialization in /api/saves; club selection therefore waited for full career setup and then failed. No live career or baseline data was changed by diagnosis.
+- Corrected domestic cup and promotion-playoff rows to use the schema-supported domestic_cup type. Updated cup-winner qualification, bracket progression and tournament match-detail handling to use the supported type.
+- Fixed /api/tournaments query: the correlated subquery references ct.game_state_id, so that outer column is now included in the GROUP BY. Render had reported PostgreSQL GroupingError for this endpoint.
+- Fixed reset/simulation concurrency: introduced one transaction-scoped manager-row lock and use it in save creation, save reset, next-matchday simulation and date-jump simulation. Reset now waits for an active simulation instead of racing its cascade delete of career players and deadlocking.
+- Added regression tests for the exact Neon tournament types, correlated tournament GROUP BY, and shared manager lock ordering. Changes are source/test only; no destructive or live career-data SQL was executed.
+- Render service remains configured for automatic deploys on commits to main. The last observed live release before this fix was dep-dc7fi040916s73fhi5r0 (manual trigger, commit a17414a0ef7eb01cc42bc1015cdb8bddccf123d3). Deployment of this fix must be confirmed by matching the resulting Render live commit and checking runtime logs/health.

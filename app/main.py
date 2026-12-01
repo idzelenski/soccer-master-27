@@ -858,6 +858,14 @@ def estimated_contract_end(age: int, source_id: str) -> date:
     return date(2027 + years, 6, 30)
 
 
+def lock_manager_for_career(conn: Connection, manager_id: str) -> None:
+    """Serialize career mutations against save creation and reset for this manager."""
+    conn.execute(
+        "SELECT id FROM managers WHERE id=%s FOR UPDATE",
+        (manager_id,),
+    ).fetchone()
+
+
 def require_save(conn: Connection, manager_id: str) -> dict:
     row = conn.execute(
         """SELECT gs.id, gs.game_date, gs.season, gs.save_name, gs.managed_club_id, gs.game_settings,
@@ -1818,9 +1826,9 @@ def ensure_domestic_cups(
             cup=conn.execute(
                 """INSERT INTO tournaments
                    (code,name,country,continent,tournament_type,tier,format,active,logo_url)
-                   VALUES (%s,%s,%s,'UEFA','cup',%s,%s,true,%s)
+                   VALUES (%s,%s,%s,'UEFA','domestic_cup',%s,%s,true,%s)
                    ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,country=EXCLUDED.country,
-                     tournament_type='cup',tier=EXCLUDED.tier,format=EXCLUDED.format,active=true,
+                     tournament_type='domestic_cup',tier=EXCLUDED.tier,format=EXCLUDED.format,active=true,
                      logo_url=coalesce(tournaments.logo_url,EXCLUDED.logo_url)
                    RETURNING id""",
                 (
@@ -2118,7 +2126,7 @@ def _future_uefa_participant_ids(
              WHEN coalesce(f.away_score,0)>coalesce(f.home_score,0) THEN f.away_club_id
              WHEN coalesce(f.home_penalties,0)>coalesce(f.away_penalties,0) THEN f.home_club_id
              ELSE f.away_club_id END
-           WHERE t.tournament_type='cup' AND f.status='completed'
+           WHERE t.tournament_type='domestic_cup' AND f.status='completed'
              AND f.matchday=(
                  SELECT max(last_fixture.matchday) FROM fixtures last_fixture
                  WHERE last_fixture.game_state_id=f.game_state_id
@@ -4691,7 +4699,7 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
         stage_started = now
 
     # Serialize career creation for this manager to prevent duplicate save slots.
-    conn.execute("SELECT id FROM managers WHERE id=%s FOR UPDATE", (manager["id"],)).fetchone()
+    lock_manager_for_career(conn, str(manager["id"]))
     active = conn.execute(
         "SELECT id FROM game_states WHERE manager_id=%s AND status='active' LIMIT 1", (manager["id"],)
     ).fetchone()
@@ -5188,7 +5196,7 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
 def restart_save(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     """Delete all career-scoped data for this manager so a new save starts from the immutable baseline."""
     # Keep reset and creation mutually exclusive for the same manager.
-    conn.execute("SELECT id FROM managers WHERE id=%s FOR UPDATE", (manager["id"],)).fetchone()
+    lock_manager_for_career(conn, str(manager["id"]))
     result = conn.execute(
         "DELETE FROM game_states WHERE manager_id=%s RETURNING id",
         (manager["id"],),
@@ -8854,7 +8862,7 @@ def simulate_matchday(
                                 ct.goals_for DESC,c.name LIMIT 1""",
                     (save["id"],tournament_id_value,tournament_season),
                 ).fetchone()
-            elif tournament["tournament_type"] == "cup":
+            elif tournament["tournament_type"] == "domestic_cup":
                 bracket=advance_domestic_cup_bracket(
                     conn,str(save["id"]),tournament_id_value,tournament_season
                 )
@@ -9184,8 +9192,8 @@ def ensure_domestic_promotion_playoffs(
         playoff=conn.execute(
             """INSERT INTO tournaments
                (code,name,country,continent,tournament_type,tier,format,active,logo_url)
-               VALUES (%s,%s,'Europe','UEFA','cup',2,%s,true,%s)
-               ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,tournament_type='cup',
+               VALUES (%s,%s,'Europe','UEFA','domestic_cup',2,%s,true,%s)
+               ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,tournament_type='domestic_cup',
                  tier=2,format=EXCLUDED.format,active=true
                RETURNING id""",
             (
@@ -9406,6 +9414,7 @@ def apply_promotion_relegation(
 @app.post("/api/game/advance")
 def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     advance_started=time.perf_counter()
+    lock_manager_for_career(conn, str(manager["id"]))
     save = require_save(conn, str(manager["id"]))
     current_date = save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
     publish_2026_ballondor_news(
@@ -9573,6 +9582,7 @@ def advance_game_to_date(
     conn: Connection = Depends(db_dep),
 ) -> dict:
     advance_started=time.perf_counter()
+    lock_manager_for_career(conn, str(manager["id"]))
     save = require_save(conn, str(manager["id"]))
     current_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     publish_2026_ballondor_news(
@@ -9738,7 +9748,7 @@ def tournaments(manager: dict = Depends(manager_dep), conn: Connection = Depends
            LEFT JOIN fixtures f
              ON f.game_state_id=ct.game_state_id AND f.tournament_id=ct.tournament_id AND f.season=ct.season
            WHERE ct.game_state_id=%s AND ct.season=%s
-           GROUP BY t.id,ct.season
+           GROUP BY t.id,ct.game_state_id,ct.season
            ORDER BY t.tier,t.name""",
         (save["managed_club_id"],save["id"], save["season"]),
     ).fetchall()
@@ -9836,7 +9846,7 @@ def tournament_details(
         (save["id"], tournament_id, save["season"]),
     ).fetchall()
     match_rows: list[dict] = []
-    if str(tournament.get("tournament_type") or "") == "cup":
+    if str(tournament.get("tournament_type") or "") in {"domestic_cup", "continental_cup"}:
         match_rows = [
             dict(row) for row in conn.execute(
                 """SELECT f.id,f.matchday,f.stage,f.match_date::date AS match_date,

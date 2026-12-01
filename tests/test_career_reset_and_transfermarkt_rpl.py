@@ -44,3 +44,52 @@ def test_catalog_squad_flags_are_derived_from_actual_source_player_rows():
     assert "squad_counts" in source
     assert "has_squad=(s.squad_count>0)" in source
     assert "squad_count=s.squad_count" in source
+
+
+def test_tournament_type_values_match_the_existing_neon_constraint():
+    source = Path("app/main.py").read_text(encoding="utf-8")
+
+    assert "VALUES (%s,%s,%s,'UEFA','domestic_cup',%s,%s,true,%s)" in source
+    assert "tournament_type='domestic_cup'" in source
+    assert "t.tournament_type='domestic_cup'" in source
+    assert 'tournament["tournament_type"] == "domestic_cup"' in source
+    assert "tournament_type='cup'" not in source
+    assert 'tournament["tournament_type"] == "cup"' not in source
+    assert 'tournament.get("tournament_type") or "") == "cup"' not in source
+
+
+def test_tournament_list_groups_by_all_correlated_outer_columns():
+    source = Path("app/main.py").read_text(encoding="utf-8")
+    handler = source.split('@app.get("/api/tournaments")', 1)[1].split(
+        '@app.get("/api/tournaments/{tournament_id}")', 1
+    )[0]
+
+    assert "lower_ct.game_state_id=ct.game_state_id" in handler
+    assert "GROUP BY t.id,ct.game_state_id,ct.season" in handler
+
+
+def test_career_reset_and_simulation_share_the_manager_lock():
+    source = Path("app/main.py").read_text(encoding="utf-8")
+
+    helper = source.split("def lock_manager_for_career", 1)[1].split(
+        "def require_save", 1
+    )[0]
+    assert "FROM managers WHERE id=%s FOR UPDATE" in helper
+
+    create_save = source.split('@app.post("/api/saves")', 1)[1].split(
+        '@app.post("/api/saves/restart")', 1
+    )[0]
+    reset_save = source.split('@app.post("/api/saves/restart")', 1)[1].split(
+        '@app.get("/api/dashboard")', 1
+    )[0]
+    advance = source.split('@app.post("/api/game/advance")', 1)[1].split(
+        '@app.post("/api/game/advance-to-date")', 1
+    )[0]
+    advance_to_date = source.split('@app.post("/api/game/advance-to-date")', 1)[1].split(
+        '@app.get("/api/season/awards")', 1
+    )[0]
+
+    for route in (create_save, reset_save, advance, advance_to_date):
+        assert 'lock_manager_for_career(conn, str(manager["id"]))' in route
+    assert advance.index("lock_manager_for_career") < advance.index("require_save")
+    assert advance_to_date.index("lock_manager_for_career") < advance_to_date.index("require_save")
