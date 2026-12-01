@@ -121,3 +121,38 @@ def test_league_fixture_order_changes_by_season_and_nationality_aliases_are_cano
     assert '"zanzibar":"Tanzania"' in main
     assert "def _canonical_nationality_name_full(" in main
     assert main.count("def canonical_nationality_name(") == 1
+
+
+
+def test_match_strength_and_formation_drive_lineup_quality():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    engine = (ROOT / "app" / "engine.py").read_text(encoding="utf-8")
+    assert "def lineup_match_strength(" in main
+    assert "POSITION_MATCH_ATTRIBUTE_WEIGHTS" in main
+    assert "coalesce(t.formation,'4-3-3') AS formation" in main
+    assert "player_available_for_match" in main
+    assert "home_overall = lineup_match_strength(home_players)" in main
+    assert "home_reputation * 0.20 + home_overall * 0.80" in engine
+    assert "away_reputation * 0.20 + away_overall * 0.80" in engine
+
+
+def test_annual_awards_and_multi_league_season_rollover_are_wired():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    assert "def finalize_season_awards(" in main
+    assert "player_of_the_season" in main
+    assert "golden_boot" in main
+    assert "goalkeeper_of_the_season" in main
+    rollover = main.split('@app.post("/api/game/advance")',1)[1].split('@app.post("/api/game/advance-to-date")',1)[0]
+    assert "SELECT DISTINCT t.id AS tournament_id" in rollover
+    assert "for competition in competitions" in rollover
+    assert "created_competitions" in rollover
+
+
+def test_individual_training_has_weekly_progress_and_role_specific_attributes():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "def advance_individual_training(" in main
+    assert "(training_date - last_date).days < 7" in main
+    assert "progress = max(0, int(player.get(\"training_progress\") or 0)) + 12" in main
+    assert "advance_individual_training(conn" in main
+    assert "save-individual-training" in js
