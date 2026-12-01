@@ -6611,6 +6611,108 @@ def simulate_matchday(
     return completed, manager_results
 
 
+def finalize_season_awards(conn: Connection, game_state_id: str, season: str) -> list[dict]:
+    """Record annual player awards once per save and season from completed match statistics."""
+    rows = conn.execute(
+        """SELECT p.id,p.name,p.position,
+                  (array_agg(s.club_id ORDER BY f.match_date DESC,f.id DESC))[1] AS club_id,
+                  coalesce(sum(s.minutes_played),0)::int AS minutes_played,
+                  coalesce(sum(s.goals),0)::int AS goals,
+                  coalesce(sum(s.assists),0)::int AS assists,
+                  coalesce(sum(s.saves),0)::int AS saves,
+                  count(*) FILTER (WHERE s.clean_sheet AND s.minutes_played>0)::int AS clean_sheets,
+                  avg(s.rating)::float AS average_rating
+           FROM fixture_player_stats s
+           JOIN fixtures f ON f.id=s.fixture_id AND f.game_state_id=s.game_state_id
+           JOIN players p ON p.id=s.player_id AND p.game_state_id=s.game_state_id
+           WHERE s.game_state_id=%s AND f.season=%s AND f.status='completed'
+             AND s.minutes_played>0
+           GROUP BY p.id,p.name,p.position""",
+        (game_state_id,season),
+    ).fetchall()
+    candidates = [dict(row) for row in rows]
+    played = [row for row in candidates if int(row.get("minutes_played") or 0)>=900 and row.get("average_rating") is not None]
+    if not played:
+        return []
+
+    player_of_season = max(
+        played,
+        key=lambda p: (
+            float(p["average_rating"])*10
+            + int(p["goals"] or 0)*0.28
+            + int(p["assists"] or 0)*0.18
+            + min(1.5,int(p["minutes_played"] or 0)/6000),
+            int(p["minutes_played"] or 0),
+        ),
+    )
+    scorers = [p for p in candidates if int(p.get("goals") or 0)>0]
+    playmakers = [p for p in candidates if int(p.get("assists") or 0)>0]
+    keepers = [
+        p for p in played
+        if str(p.get("position") or "").upper()=="GK"
+    ]
+    awards = [
+        ("player_of_the_season","Игрок сезона",player_of_season,
+         float(player_of_season["average_rating"])*10+int(player_of_season["goals"] or 0)*0.28+int(player_of_season["assists"] or 0)*0.18),
+    ]
+    if scorers:
+        winner=max(scorers,key=lambda p:(int(p["goals"]),float(p.get("average_rating") or 0),int(p["minutes_played"])))
+        awards.append(("golden_boot","Лучший бомбардир",winner,float(winner["goals"])))
+    if playmakers:
+        winner=max(playmakers,key=lambda p:(int(p["assists"]),float(p.get("average_rating") or 0),int(p["minutes_played"])))
+        awards.append(("playmaker_of_the_season","Лучший ассистент",winner,float(winner["assists"])))
+    if keepers:
+        winner=max(
+            keepers,
+            key=lambda p:(
+                float(p.get("average_rating") or 0)*10
+                + int(p.get("clean_sheets") or 0)*0.35
+                + int(p.get("saves") or 0)*0.025,
+                int(p.get("minutes_played") or 0),
+            ),
+        )
+        score=float(winner.get("average_rating") or 0)*10+int(winner.get("clean_sheets") or 0)*0.35+int(winner.get("saves") or 0)*0.025
+        awards.append(("goalkeeper_of_the_season","Лучший вратарь",winner,score))
+
+    saved=[]
+    for code,label,winner,score in awards:
+        details={
+            "award":label,
+            "average_rating":round(float(winner.get("average_rating") or 0),2),
+            "minutes_played":int(winner.get("minutes_played") or 0),
+            "goals":int(winner.get("goals") or 0),
+            "assists":int(winner.get("assists") or 0),
+            "saves":int(winner.get("saves") or 0),
+            "clean_sheets":int(winner.get("clean_sheets") or 0),
+        }
+        inserted=conn.execute(
+            """INSERT INTO sm27_season_awards
+               (game_state_id,season,player_id,club_id,award_code,score,details)
+               VALUES (%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (game_state_id,season,award_code) DO NOTHING
+               RETURNING id""",
+            (game_state_id,season,winner["id"],winner.get("club_id"),code,score,Jsonb(details)),
+        ).fetchone()
+        if not inserted:
+            continue
+        headline=winner["name"]+" — "+label.lower()+"!"
+        body=(
+            f"{winner['name']} получил(а) награду «{label}» по итогам сезона {season}. "
+            f"Матчи: {round(int(winner.get('minutes_played') or 0)/90)}; "
+            f"ср. оценка: {float(winner.get('average_rating') or 0):.2f}; "
+            f"голы: {details['goals']}; ассисты: {details['assists']}."
+        )
+        conn.execute(
+            """INSERT INTO sm27_news_items(game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+               VALUES (%s,%s,'tournament',%s,%s,%s,(SELECT external_id FROM players WHERE id=%s))
+               ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+            (game_state_id,"season-award:"+season+":"+code,headline,body,
+             date(int(str(season)[:4])+1,6,30),winner["id"]),
+        )
+        saved.append({"code":code,"label":label,"player":winner["name"]})
+    return saved
+
+
 @app.post("/api/game/advance")
 def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     save = require_save(conn, str(manager["id"]))
@@ -6624,63 +6726,74 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
         (save["id"],),
     ).fetchone()
     if not next_round:
-        calendar_year_season = bool((save.get("game_settings") or {}).get("calendar_year_season"))
-        current_year = int(str(save.get("season") or "2026/27")[:4])
-        next_year = current_year + 1
-        next_season = str(next_year) if calendar_year_season else f"{next_year}/{(next_year + 1) % 100:02d}"
-        tournament_id = conn.execute(
-            """SELECT tournament_id FROM club_tournaments
-               WHERE game_state_id=%s AND season=%s
-               ORDER BY tournament_id LIMIT 1""",
-            (save["id"], save["season"]),
-        ).fetchone()
-        if not tournament_id:
-            raise HTTPException(status_code=409, detail="Не удалось определить турнир для следующего сезона")
-        progression = update_player_season_development(
-            conn, str(save["id"]), str(save["season"])
-        )
-        clubs = conn.execute(
-            """SELECT c.id,c.name,c.reputation
-               FROM clubs c
-               JOIN club_tournaments ct
-                 ON ct.game_state_id=c.game_state_id AND ct.club_id=c.id
-               WHERE ct.game_state_id=%s AND ct.season=%s AND ct.tournament_id=%s
-               ORDER BY c.name""",
-            (save["id"],save["season"],tournament_id["tournament_id"]),
+        calendar_year_season=bool((save.get("game_settings") or {}).get("calendar_year_season"))
+        current_year=int(str(save.get("season") or "2026/27")[:4])
+        next_year=current_year+1
+        current_season=str(save.get("season") or "2026/27")
+        next_season=str(next_year) if calendar_year_season else f"{next_year}/{(next_year+1)%100:02d}"
+        competitions=conn.execute(
+            """SELECT DISTINCT t.id AS tournament_id,t.name,t.tournament_type
+               FROM club_tournaments ct JOIN tournaments t ON t.id=ct.tournament_id
+               WHERE ct.game_state_id=%s AND ct.season=%s
+               ORDER BY t.tournament_type,t.name""",
+            (save["id"],current_season),
         ).fetchall()
+        if not competitions:
+            raise HTTPException(status_code=409,detail="В карьере нет соревнований, которые можно перенести в новый сезон")
+
+        awards=finalize_season_awards(conn,str(save["id"]),current_season)
+        progression=update_player_season_development(conn,str(save["id"]),current_season)
+
+        # Copy every current-season competition membership; the inserts start with a clean table row.
         conn.execute(
-            """INSERT INTO club_tournaments (game_state_id,tournament_id,club_id,season)
+            """INSERT INTO club_tournaments(game_state_id,tournament_id,club_id,season)
                SELECT game_state_id,tournament_id,club_id,%s
-               FROM club_tournaments WHERE game_state_id=%s AND season=%s
-               ON CONFLICT (game_state_id,tournament_id,club_id,season) DO NOTHING""",
-            (next_season, save["id"], save["season"]),
+               FROM club_tournaments
+               WHERE game_state_id=%s AND season=%s
+               ON CONFLICT(game_state_id,tournament_id,club_id,season) DO NOTHING""",
+            (next_season,save["id"],current_season),
         )
-        first_day = (
-            date(next_year, 2, 1) if calendar_year_season and (save.get("game_settings") or {}).get("calendar_league_code") == "USA-MLS"
-            else date(next_year, 1, 1) if calendar_year_season
-            else date(next_year, 7, 1)
+        first_day=(
+            date(next_year,2,1) if calendar_year_season and (save.get("game_settings") or {}).get("calendar_league_code")=="USA-MLS"
+            else date(next_year,1,1) if calendar_year_season
+            else date(next_year,7,1)
         )
-        create_schedule(
-            conn, str(save["id"]), str(tournament_id["tournament_id"]),
-            [dict(club) for club in clubs], season=next_season, start_date=first_day,
-        )
+        created_competitions=0
+        for competition in competitions:
+            if str(competition.get("tournament_type") or "").lower()!="league":
+                # Cup/knockout competition schedules are created by their dedicated bracket builder.
+                continue
+            clubs=conn.execute(
+                """SELECT c.id,c.name,c.reputation
+                   FROM clubs c JOIN club_tournaments ct
+                     ON ct.game_state_id=c.game_state_id AND ct.club_id=c.id
+                   WHERE ct.game_state_id=%s AND ct.season=%s AND ct.tournament_id=%s
+                   ORDER BY c.name""",
+                (save["id"],next_season,competition["tournament_id"]),
+            ).fetchall()
+            if len(clubs)<2:
+                continue
+            create_schedule(
+                conn,str(save["id"]),str(competition["tournament_id"]),
+                [dict(club) for club in clubs],season=next_season,start_date=first_day,
+            )
+            created_competitions+=1
+        if created_competitions==0:
+            raise HTTPException(status_code=409,detail="Не удалось создать расписание ни для одной лиги следующего сезона")
         conn.execute(
             """UPDATE game_states SET season=%s,game_date=%s,simulation_cursor=%s,
                       last_autosave_at=now(),updated_at=now() WHERE id=%s""",
-            (next_season, first_day, first_day, save["id"]),
+            (next_season,first_day,first_day,save["id"]),
         )
-        process_career_transfer_market(
-            conn,str(save["id"]),first_day,str(save["managed_club_id"])
-        )
+        process_career_transfer_market(conn,str(save["id"]),first_day,str(save["managed_club_id"]))
         return {
-            "ok": True,
-            "new_season": next_season,
-            "matches_simulated": 0,
-            "players_developed": progression["players"],
-            "overall_change": progression["overall_change"],
-            "results": [],
-            "manager_result": None,
+            "ok":True,"new_season":next_season,"matches_simulated":0,
+            "players_developed":progression["players"],"overall_change":progression["overall_change"],
+            "competitions_created":created_competitions,"awards":awards,
+            "results":[],"manager_result":None,
         }
+
+
 
     match_date = next_round["match_date"]
     completed, manager_results = simulate_matchday(
