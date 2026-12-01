@@ -2178,7 +2178,7 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
     String(item.id) !== String(player.id) && !item.loan_until
   );
   const exchangeOptions = exchangeCandidates.map(item =>
-    '<option value="' + esc(item.id) + '" data-market-value="' + Number(item.market_value || 0) + '">' + esc(item.name) + ' · '
+    '<option value="' + esc(item.id) + '" data-market-value="' + Number(item.market_value || 0) + '">' + esc(item.name) + ' · ' +
     esc(item.position || '—') + ' · OVR ' + Number(item.overall || 0) +
     ' · ' + money(item.market_value || 0) + '</option>'
   ).join('');
