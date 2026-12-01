@@ -1522,20 +1522,19 @@ def advance_domestic_cup_bracket(
             winner=home if home_score>away_score else away
         winners.append(winner)
 
-    if int(last["matchday"])==1:
-        byes=conn.execute(
-            """SELECT club_id FROM club_tournaments
-               WHERE game_state_id=%s AND tournament_id=%s AND season=%s AND group_name='BYE'
-               ORDER BY club_id""",
+    byes=conn.execute(
+        """SELECT club_id FROM club_tournaments
+           WHERE game_state_id=%s AND tournament_id=%s AND season=%s AND group_name='BYE'
+           ORDER BY club_id""",
+        (game_state_id,tournament_id,season),
+    ).fetchall()
+    winners.extend(str(row["club_id"]) for row in byes)
+    if byes:
+        conn.execute(
+            """UPDATE club_tournaments SET group_name=NULL
+               WHERE game_state_id=%s AND tournament_id=%s AND season=%s AND group_name='BYE'""",
             (game_state_id,tournament_id,season),
-        ).fetchall()
-        winners.extend(str(row["club_id"]) for row in byes)
-        if byes:
-            conn.execute(
-                """UPDATE club_tournaments SET group_name=NULL
-                   WHERE game_state_id=%s AND tournament_id=%s AND season=%s AND group_name='BYE'""",
-                (game_state_id,tournament_id,season),
-            )
+        )
     if len(winners)<=1:
         if not winners:
             return {}
@@ -4719,6 +4718,7 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
         "world competitions created domestic=%s UEFA=%s UEFA clubs=%s"
         % (world_competitions["domestic_competitions"],world_competitions["uefa_competitions"],world_competitions["uefa_clubs"])
     )
+    ensure_domestic_cups(conn,game_state_id,season_label,career_start_date)
     reschedule_fixtures_with_rest(conn,game_state_id,career_start_date,season_label)
     LOGGER.info("Career creation completed total=%.3fs", time.perf_counter() - started_at)
     return {
@@ -8382,6 +8382,15 @@ def simulate_matchday(
                                 ct.goals_for DESC,c.name LIMIT 1""",
                     (save["id"],tournament_id_value,tournament_season),
                 ).fetchone()
+            elif tournament["tournament_type"] == "cup":
+                bracket=advance_domestic_cup_bracket(
+                    conn,str(save["id"]),tournament_id_value,tournament_season
+                )
+                if bracket.get("created"):
+                    continue
+                winner=bracket.get("winner")
+                if not winner:
+                    continue
             else:
                 final_match = conn.execute(
                     """SELECT home_club_id,away_club_id,home_score,away_score,
@@ -8600,6 +8609,7 @@ def finalize_season_awards(conn: Connection, game_state_id: str, season: str) ->
 def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     save = require_save(conn, str(manager["id"]))
     current_date = save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
+    ensure_domestic_cups(conn,str(save["id"]),str(save.get("season") or ""),current_date)
     reschedule_fixtures_with_rest(conn,str(save["id"]),current_date,str(save.get("season") or ""))
     next_round = conn.execute(
         """SELECT coalesce(
@@ -8654,6 +8664,7 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
             selected_league_code=(save.get("game_settings") or {}).get("calendar_league_code"),
             create_schedules=False,
         )
+        ensure_domestic_cups(conn,str(save["id"]),next_season,first_day)
         next_competitions=conn.execute(
             """SELECT DISTINCT t.id AS tournament_id,t.name,t.tournament_type,t.format
                FROM club_tournaments ct JOIN tournaments t ON t.id=ct.tournament_id
