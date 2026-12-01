@@ -474,3 +474,10 @@
 - The player-profile termination warning now also catches clubs with no goalkeeper remaining after existing outgoing deals, even when the user is attempting to terminate an outfield player's contract.
 - Awards are exposed in the career UI through /api/season/awards; RPL club star tiers remain explicitly calibrated in the catalog importer.
 - Remaining incomplete: full UCL/UEL/UECL 2026/27 qualification, 36-team league-phase fixtures/tables, knockout playoffs and continental cup rollover. Neon still contains no continental tournament records. Latest CI/deploy still needs verification.
+
+
+## 111. SM27 — CI REPAIR AND DEPLOYMENT CHECK — 2026-12-01
+- Updated old regression checks after the Liverpool source changed from the broken local SVG to the API-Football Liverpool crest and the static asset cache version advanced. No application behavior was weakened to make the tests pass.
+- Latest GitHub Actions run: commit beed9a2738cb429195d97a11606a70f8d0805dc3, Python compileall succeeded, pytest succeeded with 210 passed. The test workflow reports success.
+- Render service auto-deploy is configured, but the latest deploy listing still shows live commit 8a451035bfc08d5ae3adf87d2ed6fc4ae9680752 from 08:15 UTC, behind current main. Therefore the latest app code is not confirmed live on Render and the public app must be treated as potentially stale until Render starts a matching deploy.
+- UEFA continental competition qualification/brackets and seven missing RPL source rosters remain unimplemented, as recorded above.
