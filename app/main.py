@@ -9405,6 +9405,7 @@ def apply_promotion_relegation(
 
 @app.post("/api/game/advance")
 def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
+    advance_started=time.perf_counter()
     save = require_save(conn, str(manager["id"]))
     current_date = save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
     publish_2026_ballondor_news(
@@ -9527,6 +9528,11 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
             (next_season,first_day,first_day,save["id"]),
         )
         process_career_transfer_market(conn,str(save["id"]),first_day,str(save["managed_club_id"]))
+        LOGGER.info(
+            "Career advance rollover save=%s season=%s created=%s duration_ms=%.1f",
+            save["id"],next_season,created_competitions,
+            (time.perf_counter()-advance_started)*1000,
+        )
         return {
             "ok":True,"new_season":next_season,"matches_simulated":0,
             "players_developed":progression["players"],"overall_change":progression["overall_change"],
@@ -9545,6 +9551,11 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
         conn,str(save["id"]),None,match_date,str(save["managed_club_id"])
     )
     publish_2026_ballondor_news(conn,str(save["id"]),match_date,str(save.get("season") or ""))
+    LOGGER.info(
+        "Career advance save=%s fixtures=%s players_trained=%s duration_ms=%.1f",
+        save["id"],len(completed),training_changes,
+        (time.perf_counter()-advance_started)*1000,
+    )
     return {
         "ok":True,
         "matchday_date":match_date.isoformat(),
@@ -9561,6 +9572,7 @@ def advance_game_to_date(
     manager: dict = Depends(manager_dep),
     conn: Connection = Depends(db_dep),
 ) -> dict:
+    advance_started=time.perf_counter()
     save = require_save(conn, str(manager["id"]))
     current_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     publish_2026_ballondor_news(
@@ -9597,6 +9609,11 @@ def advance_game_to_date(
         conn,str(save["id"]),target_date,str(save["managed_club_id"])
     )
     publish_2026_ballondor_news(conn,str(save["id"]),target_date,str(save.get("season") or ""))
+    LOGGER.info(
+        "Career date advance save=%s through=%s fixtures=%s players_trained=%s duration_ms=%.1f",
+        save["id"],target_date,len(completed),training_changes,
+        (time.perf_counter()-advance_started)*1000,
+    )
     return {
         "ok": True,
         "game_date": target_date.isoformat(),
