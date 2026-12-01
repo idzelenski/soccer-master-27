@@ -594,6 +594,19 @@ function showPlayerDetails(playerId) {
   const trainOptions = (POSITION_TRAINING_OPTIONS[player.position] || [])
     .filter(position => !(player.secondary_positions || []).includes(position));
   const isTraining = Boolean(player.position_training_target);
+  const individualOptions = keeper
+    ? [['none','Без тренировки'],['diving','Отражение'],['handling','Игра руками'],['kicking','Игра ногами'],['reflexes','Реакция'],['positioning','Позиционирование']]
+    : [['none','Без тренировки'],['pace','Скорость'],['shooting','Удар'],['passing','Пас'],['dribbling','Дриблинг'],['defending','Защита'],['physical','Физика']];
+  const individualProgress = Math.max(0,Math.min(99,Number(player.training_progress || 0)));
+  const individualTrainingBlock = `<div class='position-training-panel individual-training-panel'>
+      <div class='panel-head'><h3>Индивидуальная тренировка</h3><span>${player.training_focus ? 'НАЗНАЧЕНА' : 'НЕ НАЗНАЧЕНА'}</span></div>
+      <label>Характеристика
+        <select id='individual-training-focus' class='select-input'>${individualOptions.map(([value,label])=>`<option value='${value}' ${(player.training_focus || 'none')===value?'selected':''}>${label}</option>`).join('')}</select>
+      </label>
+      <div class='position-training-progress'><b>Прогресс до повышения характеристики</b><span>${individualProgress}%</span><i><span style='width:${individualProgress}%'></span></i></div>
+      <small class='training-help'>Тренировка проводится примерно раз в неделю. Каждые 100% дают +1 к выбранной характеристике, максимум 99.</small>
+      <button type='button' class='btn-secondary' id='save-individual-training'>Сохранить тренировку</button>
+    </div>`;
   const trainingBlock = isTraining
     ? `<div class="position-training-progress"><b>Осваивает ${esc(player.position_training_target)}</b><span>${player.position_training_progress ?? 0}%</span><i><span style="width:${player.position_training_progress ?? 0}%"></span></i></div>`
     : trainOptions.length
@@ -678,6 +691,7 @@ ${keeper
         <div class="panel-head"><h3>Развитие позиции</h3><span>${isTraining ? 'ИДЁТ ТРЕНИРОВКА' : 'ВЫБЕРИ НОВУЮ РОЛЬ'}</span></div>
         ${trainingBlock}
       </div>
+      ${individualTrainingBlock}
       <div class="panel-head"><h3>Характеристики ${keeper ? 'вратаря' : 'полевого игрока'}</h3><span>ШКАЛА 1–99</span></div>
       <div class="attribute-grid">${bars}</div>
        ${contractMarkup}
@@ -745,6 +759,22 @@ ${keeper
       document.getElementById('player-detail-modal')?.remove();
       await renderCurrent();toast(result.message||'Контракт расторгнут');
     }catch(error){toast(error.message,true);if(button){button.disabled=false;button.textContent='Расторгнуть контракт';}}
+  });
+  document.getElementById('save-individual-training')?.addEventListener('click', async () => {
+    const focus = document.getElementById('individual-training-focus')?.value || 'none';
+    const button = document.getElementById('save-individual-training');
+    if (button) { button.disabled = true; button.textContent = 'Сохраняем…'; }
+    try {
+      await api('/api/players/' + encodeURIComponent(player.id) + '/individual-training', {
+        method: 'PUT', body: JSON.stringify({focus})
+      });
+      state.squad = await api('/api/squad');
+      showPlayerDetails(player.id);
+      toast(focus === 'none' ? 'Индивидуальная тренировка остановлена' : 'Индивидуальная тренировка назначена');
+    } catch (error) {
+      toast(error.message, true);
+      if (button) { button.disabled = false; button.textContent = 'Сохранить тренировку'; }
+    }
   });
   document.getElementById('start-position-training')?.addEventListener('click', async () => {
     const position = document.getElementById('position-training-target')?.value;
