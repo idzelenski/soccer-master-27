@@ -536,7 +536,8 @@ def test_domestic_cups_use_one_bracket_engine_and_include_the_full_championship(
     assert "WHERE league_code='ENG-CH' AND has_squad=true AND squad_count>=16" in cups
     assert "if len(championship_pool)==24" in cups
     assert "SM27-ENG-CH" in cups
-    assert "championship_rows" in cups
+    assert "secondary_rows" in cups
+    assert '"FRA-L1"' in cups and '"SM27-FRA-L2"' in cups
     assert "not has_existing_fixtures" in cups
     assert "if not int(championship_fixtures[\"n\"] or 0)" in cups
     bracket=main.split("def advance_domestic_cup_bracket(",1)[1].split(
@@ -592,7 +593,8 @@ def test_real_championship_is_created_and_promotion_relegation_requires_both_com
     assert "league_code='ENG-CH'" in ensure
     assert "if len(championship_pool)==24:" in ensure
     assert "championship_fixtures" in ensure
-    assert 'division_pairs=(("ENG-PL","ENG-CH",3,20,24),)' in movement
+    assert '("ENG-PL","ENG-CH",3,20,24)' in movement
+    assert '("FRA-L1","FRA-L2",2,18,18)' in movement
     assert "if len(top_rows)!=expected_top or len(lower_rows)!=expected_lower:" in movement
     assert "DELETE FROM club_tournaments" in movement
     assert "movement=apply_promotion_relegation(" in advance
