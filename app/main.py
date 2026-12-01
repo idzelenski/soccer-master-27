@@ -2754,7 +2754,7 @@ def market_player_details(
                   CASE WHEN cp.id IS NOT NULL THEN career_club.country ELSE c.country END AS country,
                   CASE WHEN cp.id IS NOT NULL THEN coalesce(career_pool.league_name,career_club.league) ELSE c.league_name END AS league_name,
                   CASE WHEN cp.id IS NOT NULL THEN career_pool.league_code ELSE c.league_code END AS league_code,
-                  t.logo_url AS league_logo_url,
+                  t.logo_url AS league_logo_url,manager_club.budget AS club_budget,
                   w.club_source_id AS baseline_club_source_id,
                   career_club.id AS current_club_id,
                   cp.id AS career_player_id,cp.form,cp.morale,cp.sharpness,cp.fatigue,
@@ -2766,6 +2766,7 @@ def market_player_details(
            JOIN sm27_player_baseline_catalog b ON b.source_id=w.source_id
            LEFT JOIN sm27_club_pool c ON c.source_id=w.club_source_id
            LEFT JOIN fc27_player_catalog fc ON fc.ea_player_id=b.fc27_player_id
+           LEFT JOIN clubs manager_club ON manager_club.id=%s AND manager_club.game_state_id=%s
            LEFT JOIN players cp ON cp.game_state_id=%s AND cp.external_id=w.source_id
            LEFT JOIN clubs career_club ON career_club.id=cp.club_id
                 AND career_club.game_state_id=cp.game_state_id
@@ -2775,7 +2776,7 @@ def market_player_details(
                     ELSE c.league_name END
            )
            WHERE w.source_id=%s""",
-        (save["id"], source_id),
+        (save["managed_club_id"],save["id"],save["id"],source_id),
     ).fetchone()
     if not player:
         raise HTTPException(status_code=404, detail="Игрок не найден в глобальном каталоге")
