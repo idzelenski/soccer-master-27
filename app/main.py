@@ -8542,33 +8542,33 @@ def simulate_matchday(
 def publish_2026_ballondor_news(
     conn: Connection, game_state_id: str, game_date: date, season: str,
 ) -> int:
-    """Publish the fixed real 2026 Ballon d'Or ceremony once the in-game date from its actual 26 October date."""
-    ceremony_date=date(2026,10,26)
+    """Publish all official 2026 Ballon d'Or ceremony awards on 30 October in-game."""
+    ceremony_date=date(2026,10,30)
     if str(season)!="2026/27" or game_date<ceremony_date:
         return 0
     winners = [
-        ("mens-ballon-dor","Мужской «Золотой мяч»","Harry Kane","Bayern München"),
-        ("womens-ballon-dor","Женский «Золотой мяч»","Alexia Putellas","Barcelona / London City Lionesses"),
-        ("mens-young-player","Лучший молодой игрок","Lamine Yamal","Barcelona"),
-        ("womens-young-player","Лучшая молодая футболистка","Vicky López","Barcelona"),
-        ("mens-goalkeeper","Лучший вратарь","Unai Simón","Athletic Club"),
-        ("womens-goalkeeper","Лучшая вратарь","Cata Coll","Barcelona"),
-        ("mens-coach","Лучший тренер","Luis de la Fuente","Сборная Испании"),
-        ("womens-coach","Лучшая тренер","Pere Romeu","Barcelona"),
-        ("mens-club","Лучший мужской клуб","Paris Saint-Germain","France"),
-        ("womens-club","Лучший женский клуб","Barcelona","Spain"),
-        ("mens-striker","Лучший нападающий","Harry Kane","Bayern München"),
-        ("womens-striker","Лучшая нападающая","Charlyn Corral","Pachuca"),
-        ("socrates-award","Премия Сократеса","Bukayo Saka","Arsenal"),
+        ("ballon-dor-men","Мужской «Золотой мяч»","Harry Kane","FC Bayern München"),
+        ("ballon-dor-women","Женский «Золотой мяч»","Alexia Putellas","FC Barcelona / London City Lionesses"),
+        ("kopa-men","Трофей Копа (мужчины)","Lamine Yamal","FC Barcelona"),
+        ("kopa-women","Трофей Копа (женщины)","Vicky López","FC Barcelona"),
+        ("yashin-men","Трофей Яшина (мужчины)","Unai Simón","Athletic Club"),
+        ("yashin-women","Трофей Яшина (женщины)","Cata Coll","FC Barcelona"),
+        ("cruyff-men","Трофей Жоана Кройфа (мужчины)","Luis de la Fuente","Сборная Испании"),
+        ("cruyff-women","Трофей Жоана Кройфа (женщины)","Pere Romeu","FC Barcelona"),
+        ("club-men","Лучший мужской клуб года","Paris Saint-Germain","France"),
+        ("club-women","Лучший женский клуб года","FC Barcelona","Spain"),
+        ("gerd-muller-men","Трофей Герда Мюллера (мужчины)","Harry Kane","FC Bayern München"),
+        ("gerd-muller-women","Трофей Герда Мюллера (женщины)","Charlyn Corral","CF Pachuca"),
+        ("socrates","Премия Сократеса","Bukayo Saka","Arsenal FC"),
     ]
     rows=[
         (
             game_state_id,"ballondor-2026:"+code,"tournament",
-            f"Золотой мяч 2026 — {name}",
-            f"{label}: {name} ({club}). Церемония состоялась 26 октября 2026 года в Лондоне.",
+            f"Ballon d'Or 2026 — {label}: {winner}",
+            f"{label}: {winner} ({club}). Награда вручена на церемонии 26 октября 2026 года.",
             ceremony_date,None,
         )
-        for code,label,name,club in winners
+        for code,label,winner,club in winners
     ]
     with conn.cursor() as cursor:
         cursor.executemany(
