@@ -6332,20 +6332,20 @@ def process_career_transfer_market(
                              coalesce(target.team_strength,50)::numeric * 14000 *
                              CASE
                                WHEN lower(coalesce(target.country,'')) IN ('england','spain','germany','italy','france') THEN 1.0
-                               WHEN lower(coalesce(target.country,''))='united kingdom' AND lower(coalesce(target.league_name,'')) LIKE '%premier league%' THEN 1.0
-                               WHEN lower(coalesce(target.country,''))='united kingdom' AND lower(coalesce(target.league_name,'')) LIKE '%championship%' THEN 0.55
-                               WHEN lower(coalesce(target.country,''))='united kingdom' AND lower(coalesce(target.league_name,'')) LIKE '%scottish%' THEN 0.45
+                               WHEN lower(coalesce(target.country,''))='united kingdom' AND position('premier league' IN lower(coalesce(target.league_name,'')))>0 THEN 1.0
+                               WHEN lower(coalesce(target.country,''))='united kingdom' AND position('championship' IN lower(coalesce(target.league_name,'')))>0 THEN 0.55
+                               WHEN lower(coalesce(target.country,''))='united kingdom' AND position('scottish' IN lower(coalesce(target.league_name,'')))>0 THEN 0.45
                                WHEN lower(coalesce(target.country,'')) IN ('portugal','netherlands','turkey','russia') THEN 0.68
                                WHEN lower(coalesce(target.country,'')) IN ('belgium','austria','switzerland','denmark','norway','sweden','greece','ukraine','poland','scotland') THEN 0.45
                                WHEN lower(coalesce(target.country,'')) IN ('israel','cyprus','malta','bulgaria','croatia','serbia','romania','slovenia') THEN 0.28
                                ELSE 0.32
                              END *
                              power(0.58::numeric,GREATEST(0,LEAST(4,coalesce(target.league_level,1)::int-1))) *
-                             CASE WHEN lower(coalesce(target.league_name,'')) LIKE '%championship%'
-                                       OR lower(coalesce(target.league_name,'')) LIKE '%segunda%'
-                                       OR lower(coalesce(target.league_name,'')) LIKE '%serie b%'
-                                       OR lower(coalesce(target.league_name,'')) LIKE '%ligue 2%'
-                                       OR lower(coalesce(target.league_name,'')) LIKE '%2. bundesliga%'
+                             CASE WHEN position('championship' IN lower(coalesce(target.league_name,'')))>0
+                                       OR position('segunda' IN lower(coalesce(target.league_name,'')))>0
+                                       OR position('serie b' IN lower(coalesce(target.league_name,'')))>0
+                                       OR position('ligue 2' IN lower(coalesce(target.league_name,'')))>0
+                                       OR position('2. bundesliga' IN lower(coalesce(target.league_name,'')))>0
                                   THEN 0.62 ELSE 1.0 END) >= %s
                          AND (SELECT count(*) FROM world_player_catalog positional
                               WHERE positional.club_source_id=target.source_id
@@ -6532,20 +6532,20 @@ def process_career_transfer_market(
                              coalesce(target.team_strength,50)::numeric * 14000 *
                              CASE
                                WHEN lower(coalesce(target.country,'')) IN ('england','spain','germany','italy','france') THEN 1.0
-                               WHEN lower(coalesce(target.country,''))='united kingdom' AND lower(coalesce(target.league_name,'')) LIKE '%premier league%' THEN 1.0
-                               WHEN lower(coalesce(target.country,''))='united kingdom' AND lower(coalesce(target.league_name,'')) LIKE '%championship%' THEN 0.55
-                               WHEN lower(coalesce(target.country,''))='united kingdom' AND lower(coalesce(target.league_name,'')) LIKE '%scottish%' THEN 0.45
+                               WHEN lower(coalesce(target.country,''))='united kingdom' AND position('premier league' IN lower(coalesce(target.league_name,'')))>0 THEN 1.0
+                               WHEN lower(coalesce(target.country,''))='united kingdom' AND position('championship' IN lower(coalesce(target.league_name,'')))>0 THEN 0.55
+                               WHEN lower(coalesce(target.country,''))='united kingdom' AND position('scottish' IN lower(coalesce(target.league_name,'')))>0 THEN 0.45
                                WHEN lower(coalesce(target.country,'')) IN ('portugal','netherlands','turkey','russia') THEN 0.68
                                WHEN lower(coalesce(target.country,'')) IN ('belgium','austria','switzerland','denmark','norway','sweden','greece','ukraine','poland','scotland') THEN 0.45
                                WHEN lower(coalesce(target.country,'')) IN ('israel','cyprus','malta','bulgaria','croatia','serbia','romania','slovenia') THEN 0.28
                                ELSE 0.32
                              END *
                              power(0.58::numeric,GREATEST(0,LEAST(4,coalesce(target.league_level,1)::int-1))) *
-                             CASE WHEN lower(coalesce(target.league_name,'')) LIKE '%championship%'
-                                       OR lower(coalesce(target.league_name,'')) LIKE '%segunda%'
-                                       OR lower(coalesce(target.league_name,'')) LIKE '%serie b%'
-                                       OR lower(coalesce(target.league_name,'')) LIKE '%ligue 2%'
-                                       OR lower(coalesce(target.league_name,'')) LIKE '%2. bundesliga%'
+                             CASE WHEN position('championship' IN lower(coalesce(target.league_name,'')))>0
+                                       OR position('segunda' IN lower(coalesce(target.league_name,'')))>0
+                                       OR position('serie b' IN lower(coalesce(target.league_name,'')))>0
+                                       OR position('ligue 2' IN lower(coalesce(target.league_name,'')))>0
+                                       OR position('2. bundesliga' IN lower(coalesce(target.league_name,'')))>0
                                   THEN 0.62 ELSE 1.0 END) >= %s
                      AND (SELECT count(*) FROM world_player_catalog positional
                           WHERE positional.club_source_id=target.source_id
