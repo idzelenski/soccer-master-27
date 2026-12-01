@@ -2154,9 +2154,9 @@ def uefa_league_phase_start_date(season: str, season_start: date) -> date:
 
 
 def has_scheduled_fixture_rest_violations(
-    conn: Connection, game_state_id: str, season: str,
+    conn: Connection, game_state_id: str, season: str, current_date: date | None = None,
 ) -> bool:
-    """Cheaply detect a future fixture scheduled less than three days after a club fixture."""
+    """Detect overdue matches and future fixtures scheduled less than three days apart."""
     row=conn.execute(
         """WITH club_events AS (
                SELECT home_club_id AS club_id,match_date,status
@@ -2174,10 +2174,12 @@ def has_scheduled_fixture_rest_violations(
            )
            SELECT EXISTS(
                SELECT 1 FROM sequenced
-               WHERE status='scheduled' AND previous_day IS NOT NULL
-                 AND match_day-previous_day<3
+               WHERE status='scheduled' AND (
+                   (%s::date IS NOT NULL AND match_day<%s::date)
+                   OR (previous_day IS NOT NULL AND match_day-previous_day<3)
+               )
            ) AS has_violations""",
-        (game_state_id,season,game_state_id,season),
+        (game_state_id,season,game_state_id,season,current_date,current_date),
     ).fetchone()
     return bool(row and row["has_violations"])
 
@@ -9405,7 +9407,7 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
         conn,str(save["id"]),str(save.get("season") or ""),current_date
     )
     if cup_fixtures_created or has_scheduled_fixture_rest_violations(
-        conn,str(save["id"]),str(save.get("season") or "")
+        conn,str(save["id"]),str(save.get("season") or ""),current_date
     ):
         reschedule_fixtures_with_rest(
             conn,str(save["id"]),current_date,str(save.get("season") or "")
