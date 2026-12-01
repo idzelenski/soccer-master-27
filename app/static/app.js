@@ -627,7 +627,9 @@ function showPlayerDetails(playerId) {
         <div><small>Средняя оценка</small><b>${player.season_average_rating == null ? '—' : Number(player.season_average_rating).toFixed(2)}</b></div>
       </div>
       <div class="player-extra-stats">
-        Удары: ${Number(player.season_shots || 0)} · Отборы: ${Number(player.season_tackles || 0)} · Перехваты: ${Number(player.season_interceptions || 0)} · Сейвы: ${Number(player.season_saves || 0)} · Сухие матчи: ${Number(player.season_clean_sheets || 0)}
+        ${keeper
+          ? 'Сейвы: ' + Number(player.season_saves || 0) + ' · Сухие матчи: ' + Number(player.season_clean_sheets || 0)
+          : 'Удары: ' + Number(player.season_shots || 0) + ' · Отборы: ' + Number(player.season_tackles || 0) + ' · Перехваты: ' + Number(player.season_interceptions || 0)}
       </div>
       <div class="player-state-grid">
         <div class="condition-metric"><small>Форма</small><b>${player.form ?? 50}/100</b><i><span style="width:${Math.max(0,Math.min(100,Number(player.form ?? 50)))}%"></span></i></div>
@@ -1448,12 +1450,12 @@ async function showMatchDetails(fixtureId) {
       </div>`;
     }).join('');
     const playerRows = players.map(player => {
-      const specialStats =
-        'Удары: ' + Number(player.shots || 0) +
-        ' · Отборы: ' + Number(player.tackles || 0) +
-        ' · Перехваты: ' + Number(player.interceptions || 0) +
-        ' · Сейвы: ' + Number(player.saves || 0) +
-        ' · Сухие матчи: ' + (player.clean_sheet ? 1 : 0);
+      const isGoalkeeper = String(player.position || '').toUpperCase() === 'GK';
+      const specialStats = isGoalkeeper
+        ? 'Сейвы: ' + Number(player.saves || 0)
+        : 'Удары: ' + Number(player.shots || 0) +
+          ' · Отборы: ' + Number(player.tackles || 0) +
+          ' · Перехваты: ' + Number(player.interceptions || 0);
       return '<tr class="' + (player.is_mvp ? 'mvp-row' : '') + '">' +
         '<td>' + (player.is_mvp ? '<b class="mvp-mark">MVP</b>' : '') + esc(player.name) + '</td>' +
         '<td>' + esc(player.club_name) + '</td><td><b class="rating">' + Number(player.rating).toFixed(1) + '</b></td>' +

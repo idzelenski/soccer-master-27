@@ -391,3 +391,12 @@
 - Incoming offer cards now show the buying club's league, and managers can edit the offered fee through a PATCH endpoint. It updates the existing pending offer; no false transfer and no budget charge is triggered before acceptance.
 - Replaced the 10%-per-day offer lottery with a monthly target of at least five distinct incoming bids per active transfer window month, constrained by actual club budgets, player availability and roster rules.
 - Incoming bids are prevented from targeting a lower-tier destination for good players (OVR >=70 or POT >=75). Weaker top-tier players are only eligible for a down-division approach at 0.5% probability; upward-tier approaches remain more likely.
+
+
+## 100. SM27 — OVR BALANCE, POSITION-SPECIFIC STATS AND EARLY CHAMPION NEWS — 2026-12-01
+- Dynamic OVR's negative floor moved from -7 to -5, morale and match-fitness penalties reduced. Permanent season decline is capped at -4 for regular players and -2 for bench-only players, with less severe older-age and poor-rating factors.
+- Match reports now show outfield players shots/tackles/interceptions only, and goalkeepers saves only.
+- Player profiles now show outfield players shots/tackles/interceptions only, and goalkeepers saves/clean sheets only.
+- Added a per-matchday mathematical-clinch detector for league titles. It compares the leader against every rival's maximum possible points and publishes the champion news as soon as no rival can overtake; the final-match path shares the same idempotent event key.
+- Standings rows are now updated only for the exact fixture tournament and season; this prevents future simultaneous domestic/UEFA results from contaminating one another's tables.
+- Updated development tests to match the softer OVR penalties and added tests for editable bids, five monthly bids, transfer tier logic, specialist stats, title clinch and tournament-scoped standings.

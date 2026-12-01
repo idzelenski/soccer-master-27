@@ -16,7 +16,7 @@ def morale_overall_modifier(morale: float | int | None) -> int:
         value = 70.0 if morale is None else float(morale)
     except (TypeError, ValueError):
         value = 70.0
-    return int(round(clamp((clamp(value, 0, 100) - 70) * 0.06, -4, 2)))
+    return int(round(clamp((clamp(value, 0, 100) - 70) * 0.05, -3, 2)))
 
 
 def player_match_fitness_modifier(player: dict[str, Any]) -> int:
@@ -30,7 +30,7 @@ def player_match_fitness_modifier(player: dict[str, Any]) -> int:
     except (TypeError, ValueError):
         fatigue = 0.0
     penalty = (clamp(sharpness, 0, 100) - 85) * 0.02 - clamp(fatigue, 0, 100) * 0.015
-    return int(round(clamp(penalty, -3, 0)))
+    return int(round(clamp(penalty, -2, 0)))
 
 
 
@@ -54,7 +54,7 @@ def dynamic_overall_modifier(player: dict[str, Any]) -> int:
             recent_rating_value = None
         if recent_rating_value is None or recent_rating_value >= 6.4:
             total_modifier = max(total_modifier, -4)
-    return int(clamp(total_modifier, -7, 6))
+    return int(clamp(total_modifier, -5, 6))
 
 
 POSITION_OVR_WEIGHTS: dict[str, dict[str, float]] = {
@@ -273,11 +273,11 @@ def calculate_season_development(
     elif years <= 29:
         age_factor = -0.2
     elif years <= 31:
-        age_factor = -0.8
+        age_factor = -0.55
     elif years <= 33:
-        age_factor = -1.4
+        age_factor = -0.85
     else:
-        age_factor = -2.0
+        age_factor = -1.2
 
     if minutes_ratio >= 0.75:
         playing_factor = 1.6
@@ -288,7 +288,7 @@ def calculate_season_development(
     elif minutes_ratio >= 0.15:
         playing_factor = 0.1
     else:
-        playing_factor = -1.2
+        playing_factor = -0.7
 
     if average_rating is None:
         performance_factor = 0.0 if minutes_ratio >= 0.15 else -0.3
@@ -307,7 +307,7 @@ def calculate_season_development(
         elif rating >= 6.0:
             performance_factor = -0.6
         else:
-            performance_factor = -1.0
+            performance_factor = -0.65
 
     potential_gap = int(potential or current) - current
     if years <= 23:
@@ -333,7 +333,7 @@ def calculate_season_development(
     form_factor = clamp((clamp(form_value, 0, 100) - 50) * 0.012, -0.6, 0.6)
     morale_factor = clamp((clamp(morale_value, 0, 100) - 70) * 0.008, -0.56, 0.24)
     bench_only = minutes_ratio < 0.05 and average_rating is None
-    minimum_delta = -4 if bench_only else -7
+    minimum_delta = -2 if bench_only else -4
     accumulated = clamp(
         age_factor + playing_factor + performance_factor + potential_factor
         + form_factor + morale_factor + stored_progress, minimum_delta, 8

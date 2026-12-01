@@ -13,8 +13,8 @@ from app.engine import (
 from app.main import player_baseline_snapshot
 
 
-def test_dynamic_overall_uses_only_morale_and_stays_within_minus_four_plus_two():
-    assert morale_overall_modifier(0) == -4
+def test_dynamic_overall_morale_penalty_is_capped_at_minus_three():
+    assert morale_overall_modifier(0) == -3
     assert morale_overall_modifier(70) == 0
     assert morale_overall_modifier(100) == 2
 
@@ -22,7 +22,7 @@ def test_dynamic_overall_uses_only_morale_and_stays_within_minus_four_plus_two()
 def test_match_fitness_can_affect_match_performance_without_changing_dynamic_overall():
     exhausted = {"morale": 70, "sharpness": 0, "fatigue": 100}
     assert morale_overall_modifier(exhausted["morale"]) == 0
-    assert player_match_fitness_modifier(exhausted) == -3
+    assert player_match_fitness_modifier(exhausted) == -2
     assert player_match_fitness_modifier({"sharpness": 85, "fatigue": 0}) == 0
 
 

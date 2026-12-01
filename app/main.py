@@ -3674,12 +3674,12 @@ def update_table(conn: Connection, fixture: dict) -> None:
         conn.execute(
             """UPDATE club_tournaments SET played=played+1,won=won+%s,drawn=drawn+%s,lost=lost+%s,
                        goals_for=goals_for+%s,goals_against=goals_against+%s
-               WHERE game_state_id=%s AND club_id=%s""",
-            (won, drawn, lost, scored, conceded, fixture["game_state_id"], club_id),
+               WHERE game_state_id=%s AND tournament_id=%s AND season=%s AND club_id=%s""",
+            (won, drawn, lost, scored, conceded, fixture["game_state_id"],fixture["tournament_id"],fixture["season"],club_id),
         )
         conn.execute(
-            "UPDATE club_tournaments SET points=points+%s WHERE game_state_id=%s AND club_id=%s",
-            (points, fixture["game_state_id"], club_id),
+            "UPDATE club_tournaments SET points=points+%s WHERE game_state_id=%s AND tournament_id=%s AND season=%s AND club_id=%s",
+            (points, fixture["game_state_id"],fixture["tournament_id"],fixture["season"],club_id),
         )
 
 
@@ -5304,6 +5304,7 @@ def process_career_transfer_market(
                       seller.external_id AS seller_source_id,
                       coalesce(seller_pool.continent,'UEFA') AS seller_continent,
                       seller_pool.league_code AS seller_league_code,
+                       coalesce(seller_pool.league_level,1)::int AS seller_league_level,
                       (SELECT count(*) FROM players squad
                        WHERE squad.game_state_id=p.game_state_id AND squad.club_id=p.club_id
                          AND coalesce(squad.original_data->>'roster_excluded','false')<>'true') AS squad_size
@@ -5341,6 +5342,7 @@ def process_career_transfer_market(
                 external_buyers = conn.execute(
                     """SELECT target.source_id,target.club_name,target.country,target.continent,
                               target.league_name,target.league_code,
+                              coalesce(target.league_level,1)::int AS buyer_league_level,
                               coalesce(target.team_strength,50)::int AS reputation,
                               (SELECT count(*) FROM world_player_catalog positional
                                WHERE positional.club_source_id=target.source_id
@@ -5363,6 +5365,13 @@ def process_career_transfer_market(
                 ).fetchall()
                 for target in external_buyers:
                     if clubs_are_historic_rivals(candidate["seller_name"],target["club_name"]) and random.random()>=0.01:
+                        continue
+                    seller_tier=int(candidate.get("seller_league_level") or 1)
+                    buyer_tier=int(target.get("buyer_league_level") or 1)
+                    if buyer_tier>seller_tier:
+                        if int(candidate["overall"] or 0)>=70 or int(candidate["potential"] or 0)>=75 or random.random()>=0.005:
+                            continue
+                    elif buyer_tier<seller_tier and random.random()>=0.48:
                         continue
                     target_fee=fee
                     if str(candidate["seller_continent"] or "").upper()=="UEFA" and str(target["continent"] or "").upper()!="UEFA":
@@ -5419,7 +5428,7 @@ def process_career_transfer_market(
                    VALUES (%s,%s,%s,%s,%s,'permanent','pending_arrival',%s,0,%s,%s,%s,%s,%s,true)
                    RETURNING id""",
                 (game_state_id, candidate["id"], candidate["external_id"], candidate["club_id"],
-                 buyer["id"], fee, game_date, game_date, arrival, arrival + timedelta(days=1),
+                 buyer["id"], fee, game_date, game_date, arrival, arrival,
                  candidate["name"] + " переходит в " + buyer["name"]),
             ).fetchone()
             conn.execute(
@@ -5579,6 +5588,51 @@ def process_career_transfer_market(
 
 
 
+def announce_clinched_league_titles(conn: Connection, game_state_id: str, season: str, match_date: date) -> int:
+    """Publish league champions as soon as every rival's maximum possible points fall short."""
+    leagues = conn.execute(
+        """SELECT t.id AS tournament_id,t.name
+           FROM tournaments t JOIN club_tournaments ct ON ct.tournament_id=t.id
+           WHERE ct.game_state_id=%s AND ct.season=%s AND t.tournament_type='league'
+           GROUP BY t.id,t.name ORDER BY t.name""",
+        (game_state_id,season),
+    ).fetchall()
+    announced = 0
+    for league in leagues:
+        table = conn.execute(
+            """SELECT c.id AS club_id,c.name,ct.points,ct.goal_difference,ct.goals_for,
+                      count(f.id) FILTER (WHERE f.status='scheduled')::int AS remaining
+               FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
+               LEFT JOIN fixtures f
+                 ON f.game_state_id=ct.game_state_id AND f.tournament_id=ct.tournament_id
+                AND f.season=ct.season AND f.status='scheduled'
+                AND (f.home_club_id=ct.club_id OR f.away_club_id=ct.club_id)
+               WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+               GROUP BY c.id,c.name,ct.points,ct.goal_difference,ct.goals_for
+               ORDER BY ct.points DESC,coalesce(ct.goal_difference,0) DESC,ct.goals_for DESC,c.name""",
+            (game_state_id,league["tournament_id"],season),
+        ).fetchall()
+        if len(table)<2:
+            continue
+        leader=table[0]
+        if any(int(leader["points"] or 0) <= int(rival["points"] or 0) + 3*int(rival["remaining"] or 0) for rival in table[1:]):
+            continue
+        event_key=f"champion:{league['tournament_id']}:{season}"
+        headline=f"{leader['name']} досрочно выиграл(а) {league['name']}!"
+        body=(f"{leader['name']} математически обеспечил(а) чемпионский титул в турнире «{league['name']}» сезона {season}. "
+              "Ни один соперник уже не может набрать больше очков.")
+        inserted=conn.execute(
+            """INSERT INTO sm27_news_items
+               (game_state_id,event_key,category,headline,body,occurred_on)
+               VALUES (%s,%s,'tournament',%s,%s,%s)
+               ON CONFLICT (game_state_id,event_key) DO NOTHING RETURNING id""",
+            (game_state_id,event_key,headline,body,match_date),
+        ).fetchone()
+        if inserted:
+            announced+=1
+    return announced
+
+
 def simulate_matchday(
     conn: Connection,
     save: dict,
@@ -5677,6 +5731,9 @@ def simulate_matchday(
             conn,str(save["id"]),
             [uuid.UUID(result["fixture_id"]) for result in completed],
         )
+        announce_clinched_league_titles(
+            conn,str(save["id"]),str(save.get("season") or ""),last_match_date
+        )
         completed_competitions = {
             (str(row.get("tournament_id")), str(row.get("season") or save.get("season") or ""))
             for row in rows if row.get("tournament_id")
@@ -5741,7 +5798,7 @@ def simulate_matchday(
                        VALUES (%s,%s,'tournament',%s,%s,%s)
                        ON CONFLICT (game_state_id,event_key) DO NOTHING""",
                     (
-                        save["id"],f"winner:{tournament_id_value}:{tournament_season}",
+                        save["id"],f"champion:{tournament_id_value}:{tournament_season}",
                         headline,body,last_match_date,
                     ),
                 )
