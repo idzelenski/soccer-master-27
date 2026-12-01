@@ -7594,7 +7594,7 @@ def simulate_matchday(
         rows = conn.execute(
             f"""SELECT {select_columns} {base_from}
                 WHERE f.game_state_id=%s AND f.status='scheduled'
-                  AND f.match_date >= %s::date + interval '1 day'
+                  AND f.match_date >= %s::date
                   AND f.match_date < %s::date + interval '1 day'
                 ORDER BY f.match_date,f.id""",
             (save["id"],match_date,through_date),
@@ -8163,7 +8163,8 @@ def tournaments(manager: dict = Depends(manager_dep), conn: Connection = Depends
                   ct.season,
                   count(DISTINCT ct.club_id)::int AS teams,
                   count(DISTINCT f.id)::int AS fixtures,
-                  count(DISTINCT f.id) FILTER (WHERE f.status='completed')::int AS played_fixtures
+                  count(DISTINCT f.id) FILTER (WHERE f.status='completed')::int AS played_fixtures,
+                  bool_or(ct.club_id=%s::uuid) AS is_participant
            FROM club_tournaments ct
            JOIN tournaments t ON t.id=ct.tournament_id
            LEFT JOIN fixtures f
@@ -8171,7 +8172,7 @@ def tournaments(manager: dict = Depends(manager_dep), conn: Connection = Depends
            WHERE ct.game_state_id=%s AND ct.season=%s
            GROUP BY t.id,ct.season
            ORDER BY t.tier,t.name""",
-        (save["id"], save["season"]),
+        (save["managed_club_id"],save["id"], save["season"]),
     ).fetchall()
     return serialise([dict(row) for row in rows])
 
@@ -8196,30 +8197,40 @@ def tournament_details(
         raise HTTPException(status_code=404, detail="Турнир не найден в текущем сезоне")
 
     standings_rows = conn.execute(
-        """SELECT c.id AS club_id,c.name,c.logo_url,ct.played,ct.won,ct.drawn,ct.lost,
-                  ct.goals_for,ct.goals_against,ct.goal_difference,ct.points,
-                  coalesce(last5.results,'[]'::json) AS form
-           FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
-           LEFT JOIN LATERAL (
-             SELECT json_agg(recent.result ORDER BY recent.match_date ASC,recent.fixture_id ASC) AS results
-             FROM (
-               SELECT f.id AS fixture_id,f.match_date::date AS match_date,
-                      CASE WHEN f.home_club_id=ct.club_id
-                           THEN CASE WHEN f.home_score>f.away_score THEN 'W'
-                                     WHEN f.home_score=f.away_score THEN 'D' ELSE 'L' END
-                           ELSE CASE WHEN f.away_score>f.home_score THEN 'W'
-                                     WHEN f.away_score=f.home_score THEN 'D' ELSE 'L' END
-                      END AS result
+        """WITH match_results AS (
+               SELECT f.home_club_id AS club_id,f.id AS fixture_id,f.match_date,
+                      CASE WHEN f.home_score>f.away_score THEN 'W'
+                           WHEN f.home_score=f.away_score THEN 'D' ELSE 'L' END AS result
                FROM fixtures f
-               WHERE f.game_state_id=ct.game_state_id AND f.tournament_id=ct.tournament_id
-                 AND f.season=ct.season AND f.status='completed'
-                 AND (f.home_club_id=ct.club_id OR f.away_club_id=ct.club_id)
-               ORDER BY f.match_date DESC,f.id DESC LIMIT 5
-             ) recent
-           ) last5 ON true
+               WHERE f.game_state_id=%s AND f.tournament_id=%s AND f.season=%s
+                 AND f.status='completed'
+               UNION ALL
+               SELECT f.away_club_id AS club_id,f.id AS fixture_id,f.match_date,
+                      CASE WHEN f.away_score>f.home_score THEN 'W'
+                           WHEN f.away_score=f.home_score THEN 'D' ELSE 'L' END AS result
+               FROM fixtures f
+               WHERE f.game_state_id=%s AND f.tournament_id=%s AND f.season=%s
+                 AND f.status='completed'
+           ),
+           ranked_form AS (
+               SELECT club_id,fixture_id,match_date,result,
+                      row_number() OVER(PARTITION BY club_id ORDER BY match_date DESC,fixture_id DESC) AS rn
+               FROM match_results
+           ),
+           form AS (
+               SELECT club_id,json_agg(result ORDER BY match_date ASC,fixture_id ASC) AS results
+               FROM ranked_form WHERE rn<=5 GROUP BY club_id
+           )
+           SELECT c.id AS club_id,c.name,c.logo_url,ct.played,ct.won,ct.drawn,ct.lost,
+                  ct.goals_for,ct.goals_against,ct.goal_difference,ct.points,
+                  coalesce(form.results,'[]'::json) AS form
+           FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
+           LEFT JOIN form ON form.club_id=ct.club_id
            WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
            ORDER BY ct.points DESC,coalesce(ct.goal_difference,0) DESC,ct.goals_for DESC,c.name""",
-        (save["id"], tournament_id, save["season"]),
+        (save["id"],tournament_id,save["season"],
+         save["id"],tournament_id,save["season"],
+         save["id"],tournament_id,save["season"]),
     ).fetchall()
     player_rows = conn.execute(
         """SELECT p.id AS player_id,p.name,p.position,p.nationality,p.nationality_flag,
@@ -8284,29 +8295,33 @@ def tournament_details(
 def standings(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> list:
     save = require_save(conn, str(manager["id"]))
     rows = conn.execute(
-        """SELECT c.name,c.logo_url,ct.played,ct.won,ct.drawn,ct.lost,ct.goals_for,ct.goals_against,
-                  ct.goal_difference,ct.points,coalesce(last5.results,'[]'::json) AS form
+        """WITH match_results AS (
+               SELECT f.home_club_id AS club_id,f.id AS fixture_id,f.match_date,
+                      CASE WHEN f.home_score>f.away_score THEN 'W'
+                           WHEN f.home_score=f.away_score THEN 'D' ELSE 'L' END AS result
+               FROM fixtures f WHERE f.game_state_id=%s AND f.season=%s AND f.status='completed'
+               UNION ALL
+               SELECT f.away_club_id AS club_id,f.id AS fixture_id,f.match_date,
+                      CASE WHEN f.away_score>f.home_score THEN 'W'
+                           WHEN f.away_score=f.home_score THEN 'D' ELSE 'L' END AS result
+               FROM fixtures f WHERE f.game_state_id=%s AND f.season=%s AND f.status='completed'
+           ),
+           ranked_form AS (
+               SELECT club_id,fixture_id,match_date,result,
+                      row_number() OVER(PARTITION BY club_id ORDER BY match_date DESC,fixture_id DESC) AS rn
+               FROM match_results
+           ),
+           form AS (
+               SELECT club_id,json_agg(result ORDER BY match_date ASC,fixture_id ASC) AS results
+               FROM ranked_form WHERE rn<=5 GROUP BY club_id
+           )
+           SELECT c.name,c.logo_url,ct.played,ct.won,ct.drawn,ct.lost,ct.goals_for,ct.goals_against,
+                  ct.goal_difference,ct.points,coalesce(form.results,'[]'::json) AS form
            FROM club_tournaments ct JOIN clubs c ON c.id=ct.club_id
-           LEFT JOIN LATERAL (
-             SELECT json_agg(recent.result ORDER BY recent.match_date ASC,recent.fixture_id ASC) AS results
-             FROM (
-               SELECT f.id AS fixture_id,f.match_date::date AS match_date,
-                      CASE WHEN f.home_club_id=ct.club_id
-                           THEN CASE WHEN f.home_score>f.away_score THEN 'W'
-                                     WHEN f.home_score=f.away_score THEN 'D' ELSE 'L' END
-                           ELSE CASE WHEN f.away_score>f.home_score THEN 'W'
-                                     WHEN f.away_score=f.home_score THEN 'D' ELSE 'L' END
-                      END AS result
-               FROM fixtures f
-               WHERE f.game_state_id=ct.game_state_id AND f.tournament_id=ct.tournament_id
-                 AND f.season=ct.season AND f.status='completed'
-                 AND (f.home_club_id=ct.club_id OR f.away_club_id=ct.club_id)
-               ORDER BY f.match_date DESC,f.id DESC LIMIT 5
-             ) recent
-           ) last5 ON true
+           LEFT JOIN form ON form.club_id=ct.club_id
            WHERE ct.game_state_id=%s AND ct.season=%s
            ORDER BY ct.points DESC,coalesce(ct.goal_difference,0) DESC,ct.goals_for DESC,c.name""",
-        (save["id"], save["season"]),
+        (save["id"],save["season"],save["id"],save["season"],save["id"],save["season"]),
     ).fetchall()
     return serialise([dict(row) for row in rows])
 
