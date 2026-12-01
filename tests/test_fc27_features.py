@@ -385,8 +385,9 @@ def test_match_simulation_uses_the_same_role_penalty_helper_as_lineup_selection(
     lineup = source.split("def _match_lineups(", 1)[1].split(
         "def _record_match_detail(", 1
     )[0]
-    assert "role_penalty = position_penalty(" in lineup
-    assert "player[\"effective_overall\"]" in lineup
+    assert "role_delta=position_penalty(" in lineup
+    assert "max(candidates,key=lambda p:_player_role_fit_score(p,role))" in lineup
+    assert 'player["effective_overall"]=' in lineup
 
 
 def test_match_simulation_role_penalties_cover_all_outfield_positions():
