@@ -4856,14 +4856,48 @@ def update_player_condition(
     )
 
 
+def _training_focus_attributes(position: str, focus: str) -> tuple[str, str] | None:
+    """Return two position-relevant attributes improved by one weekly session."""
+    position = str(position or "CM").upper()
+    field_focus = {
+        "pace": ("PAC", "PHY"),
+        "shooting": ("SHO", "DRI"),
+        "passing": ("PAS", "DRI"),
+        "dribbling": ("DRI", "PAC"),
+        "defending": ("DEF", "PHY"),
+        "physical": ("PHY", "PAC"),
+    }
+    keeper_focus = {
+        "diving": ("DIV", "REF"),
+        "handling": ("HAN", "POS"),
+        "kicking": ("KIC", "HAN"),
+        "reflexes": ("REF", "DIV"),
+        "positioning": ("POS", "HAN"),
+    }
+    return (keeper_focus if position == "GK" else field_focus).get(str(focus or ""))
+
+
+def _training_position_choices(position: str) -> tuple[str, ...]:
+    choices = {
+        "GK": (),
+        "RB": ("LB", "RWB"), "LB": ("RB", "LWB"), "CB": ("CDM",),
+        "RWB": ("RB", "RM"), "LWB": ("LB", "LM"), "CDM": ("CM", "CB"),
+        "CM": ("CDM", "CAM"), "CAM": ("CM", "CF"), "RM": ("RW", "CM"),
+        "LM": ("LW", "CM"), "RW": ("RM", "ST"), "LW": ("LM", "ST"),
+        "ST": ("CF", "LW"), "CF": ("ST", "CAM"),
+    }
+    return choices.get(str(position or "CM").upper(), ())
+
+
 def advance_individual_training(
     conn: Connection, game_state_id: str, club_id: str | None, training_date: date,
     managed_club_id: str | None = None,
 ) -> int:
-    """Apply weekly training to user-selected players and automatically to AI squads."""
+    """Advance all individual training in a single batched write, including AI squads."""
     rows = conn.execute(
-        """SELECT id,club_id,external_id,position,overall,potential,age,attributes,market_value,
-                  original_data,training_focus,training_progress,training_last_date
+        """SELECT id,club_id,external_id,position,secondary_positions,overall,potential,age,
+                  attributes,market_value,original_data,training_focus,training_progress,
+                  training_last_date
            FROM players
            WHERE game_state_id=%s AND (%s::uuid IS NULL OR club_id=%s)
              AND (
@@ -4874,120 +4908,139 @@ def advance_individual_training(
            ORDER BY club_id,id""",
         (game_state_id,club_id,club_id,managed_club_id,managed_club_id),
     ).fetchall()
-    changed = 0
-    field_codes = {
-        "pace": "PAC", "shooting": "SHO", "passing": "PAS",
-        "dribbling": "DRI", "defending": "DEF", "physical": "PHY",
-    }
-    keeper_codes = {
-        "diving": "DIV", "handling": "HAN", "kicking": "KIC",
-        "reflexes": "REF", "positioning": "POS",
-    }
+    updates: list[tuple] = []
+    field_focuses = ("pace","shooting","passing","dribbling","defending","physical")
+    keeper_focuses = ("diving","handling","kicking","reflexes","positioning")
+
     for raw in rows:
         player = dict(raw)
+        player_id = str(player["id"])
+        position = str(player.get("position") or "CM").upper()
         last_date = player.get("training_last_date")
         if isinstance(last_date, datetime):
             last_date = last_date.date()
-        position = str(player.get("position") or "CM").upper()
         focus = str(player.get("training_focus") or "")
         is_ai_player = bool(
             managed_club_id and player.get("club_id")
             and str(player.get("club_id")) != str(managed_club_id)
         )
         if not focus and is_ai_player:
-            if position == "GK":
-                choices = ("diving","handling","reflexes","positioning","kicking")
-            elif position in {"CB","LB","RB","LWB","RWB"}:
-                choices = ("defending","physical","pace","passing")
-            elif position in {"ST","CF","LW","RW"}:
-                choices = ("shooting","dribbling","pace","physical")
-            else:
-                choices = ("passing","dribbling","physical","defending","shooting")
-            seed_text = f"{game_state_id}:{player.get('external_id') or player['id']}:ai-training"
-            seed = int(hashlib.sha256(seed_text.encode("utf-8")).hexdigest()[:8],16)
+            choices = keeper_focuses if position == "GK" else (
+                ("defending","physical","pace","passing")
+                if position in {"CB","LB","RB","LWB","RWB"}
+                else ("shooting","dribbling","pace","physical")
+                if position in {"ST","CF","LW","RW"}
+                else ("passing","dribbling","physical","defending","shooting")
+            )
+            seed = int(hashlib.sha256(
+                f"{game_state_id}:{player.get('external_id') or player_id}:ai-training".encode("utf-8")
+            ).hexdigest()[:8],16)
             focus = choices[seed % len(choices)]
-        if not focus:
+        codes = _training_focus_attributes(position,focus)
+        if not codes:
             continue
-        if not last_date:
-            original_data = dict(player.get("original_data") or {})
+
+        attributes = dict(player.get("attributes") or {})
+        secondary_positions = list(player.get("secondary_positions") or [])
+        original_data = dict(player.get("original_data") or {})
+        overall = max(40,min(99,int(player.get("overall") or 50)))
+        potential = max(overall,min(99,int(player.get("potential") or overall)))
+        market_value = max(0,int(player.get("market_value") or 0))
+        progress = max(0,int(player.get("training_progress") or 0))
+        training_ovr_bonus = max(0,int(original_data.get("sm27_training_ovr_bonus") or 0))
+
+        if last_date is None:
+            # Assigning a focus starts the clock; it never grants an immediate free session.
             if is_ai_player:
                 original_data["sm27_ai_training"] = {
                     "focus":focus,"assigned_on":training_date.isoformat(),
                 }
-            conn.execute(
-                """UPDATE players SET training_focus=%s,training_last_date=%s,original_data=%s,
-                          updated_at=now()
-                   WHERE id=%s AND game_state_id=%s""",
-                (focus,training_date,Jsonb(original_data),player["id"],game_state_id),
-            )
+            updates.append((
+                focus,Jsonb(attributes),overall,market_value,secondary_positions,
+                progress,training_date,Jsonb(original_data),player["id"],game_state_id,
+            ))
             continue
+
         sessions = max(0,(training_date-last_date).days//7)
-        if sessions<=0:
+        if sessions <= 0:
             continue
-        code = keeper_codes.get(focus) if position == "GK" else field_codes.get(focus)
-        if not code:
-            continue
-        attributes = dict(player.get("attributes") or {})
-        current_value = max(1,min(99,int(attributes.get(code) or player.get("overall") or 50)))
-        progress = max(0,int(player.get("training_progress") or 0))+12*sessions
-        attribute_increases=progress//100
-        progress%=100
-        if attribute_increases:
-            attributes[code]=min(99,current_value+attribute_increases)
-        overall=max(40,min(99,int(player.get("overall") or 50)))
-        new_overall=overall
-        original_data=dict(player.get("original_data") or {})
-        baseline=dict(original_data.get("sm27_baseline") or {})
-        baseline_overall=max(40,min(99,int(baseline.get("overall") or overall)))
-        baseline_attributes=dict(baseline.get("attributes") or attributes)
-        baseline.setdefault("overall",baseline_overall)
-        baseline.setdefault("attributes",baseline_attributes)
-        original_data["sm27_baseline"]=baseline
-        if attribute_increases:
-            potential=max(overall,int(player.get("potential") or overall))
-            weights=(
-                {"DIV":0.22,"HAN":0.18,"KIC":0.08,"REF":0.24,"POS":0.28}
-                if position=="GK"
-                else (
-                    {"PAC":0.12,"SHO":0.08,"PAS":0.10,"DRI":0.08,"DEF":0.32,"PHY":0.30}
-                    if position in {"CB","LB","RB","LWB","RWB"}
-                    else {"PAC":0.12,"SHO":0.28,"PAS":0.12,"DRI":0.22,"DEF":0.08,"PHY":0.18}
-                    if position in {"ST","CF","LW","RW"}
-                    else {"PAC":0.10,"SHO":0.16,"PAS":0.26,"DRI":0.22,"DEF":0.12,"PHY":0.14}
-                )
+
+        old_attributes = dict(attributes)
+        added_positions: list[str] = []
+        first_session_date = last_date + timedelta(days=7)
+        for session_index in range(sessions):
+            session_date = first_session_date + timedelta(days=7*session_index)
+            seed_text = f"{game_state_id}:{player_id}:{focus}:{session_date.isoformat()}"
+            digest = hashlib.sha256(seed_text.encode("utf-8")).hexdigest()
+            rng = random.Random(int(digest[:16],16))
+
+            # Every weekly session trains two related attributes, not one point
+            # after several months. The primary focus has a smaller extra boost.
+            primary, secondary = codes
+            attributes[primary] = min(99,int(attributes.get(primary) or overall)+1)
+            attributes[secondary] = min(99,int(attributes.get(secondary) or overall)+1)
+            if rng.random() < 0.35:
+                attributes[primary] = min(99,int(attributes.get(primary) or overall)+1)
+
+            # This roll is intentionally not surfaced in the training UI.
+            if rng.random() < 0.33:
+                training_ovr_bonus = min(99-overall,training_ovr_bonus+1)
+
+            available_positions = [
+                candidate for candidate in _training_position_choices(position)
+                if candidate not in secondary_positions and candidate not in added_positions
+            ]
+            if available_positions and rng.random() < 0.025:
+                learned = available_positions[rng.randrange(len(available_positions))]
+                secondary_positions.append(learned)
+                added_positions.append(learned)
+
+            progress = (progress+12) % 100
+
+        new_overall = min(99,overall+training_ovr_bonus-
+            max(0,int(original_data.get("sm27_training_ovr_bonus") or 0)))
+        # Attribute growth can itself change the position-weighted OVR.
+        attribute_overall = overall_from_attribute_delta(
+            position,overall,old_attributes,attributes
+        )
+        new_overall = max(overall,min(99,attribute_overall + (
+            training_ovr_bonus-max(0,int(original_data.get("sm27_training_ovr_bonus") or 0))
+        )))
+        if market_value > 0:
+            old_estimate = estimated_market_value(
+                overall,potential,int(player.get("age") or 24),"","",old_attributes
             )
-            rating_delta=sum(
-                (int(attributes.get(key) or 0)-int(baseline_attributes.get(key) or 0))*weight
-                for key,weight in weights.items()
+            new_estimate = estimated_market_value(
+                new_overall,potential,int(player.get("age") or 24),"","",attributes
             )
-            new_overall=min(potential,max(overall,baseline_overall+int(round(rating_delta))))
-        market_value=int(player.get("market_value") or 0)
-        if new_overall>overall and market_value>0:
-            old_estimate=estimated_market_value(
-                overall,int(player.get("potential") or overall),int(player.get("age") or 24),
-                "","",dict(player.get("attributes") or {}),
-            )
-            new_estimate=estimated_market_value(
-                new_overall,int(player.get("potential") or overall),int(player.get("age") or 24),
-                "","",attributes,
-            )
-            market_value=int(max(10_000,min(200_000_000,round(
+            market_value = int(max(10_000,min(200_000_000,round(
                 market_value*new_estimate/max(1,old_estimate)
             ))))
-        applied_through=training_date if not last_date else last_date+timedelta(days=7*sessions)
-        original_data["sm27_individual_training"]={
-            "focus":focus,"attribute":code,"last_session":applied_through.isoformat(),
-            "sessions":sessions,"progress":progress,"attribute_value":int(attributes.get(code) or current_value),
+        applied_through = last_date + timedelta(days=7*sessions)
+        original_data["sm27_training_ovr_bonus"] = training_ovr_bonus
+        original_data["sm27_individual_training"] = {
+            "focus":focus,"attributes":list(codes),
+            "last_session":applied_through.isoformat(),"sessions":sessions,
+            "progress":progress,"attributes_before":old_attributes,
+            "attributes_after":attributes,"extra_positions":added_positions,
         }
-        conn.execute(
-            """UPDATE players SET training_focus=%s,attributes=%s,overall=%s,market_value=%s,
-                      training_progress=%s,training_last_date=%s,original_data=%s,updated_at=now()
-               WHERE id=%s AND game_state_id=%s""",
-            (focus,Jsonb(attributes),new_overall,market_value,progress,applied_through,
-             Jsonb(original_data),player["id"],game_state_id),
-        )
-        changed+=1
-    return changed
+        updates.append((
+            focus,Jsonb(attributes),new_overall,market_value,secondary_positions,
+            progress,applied_through,Jsonb(original_data),player["id"],game_state_id,
+        ))
+
+    if updates:
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """UPDATE players SET training_focus=%s,attributes=%s,overall=%s,market_value=%s,
+                          secondary_positions=%s,training_progress=%s,training_last_date=%s,
+                          original_data=%s,updated_at=now()
+                   WHERE id=%s AND game_state_id=%s""",
+                updates,
+            )
+    return len(updates)
+
+
 def advance_position_training(conn: Connection, game_state_id: str, club_id: str) -> None:
     conn.execute(
         """UPDATE players
@@ -6136,6 +6189,7 @@ def update_players_after_matchday(
             baseline_attributes,
             new_attributes,
         )
+        new_overall = min(99,new_overall+max(0,int(original_data.get("sm27_training_ovr_bonus") or 0)))
         old_model_value = estimated_market_value(
             baseline_overall, baseline_potential, age,
             player.get("league") or "", player.get("country") or "", baseline_attributes,
