@@ -3034,7 +3034,12 @@ def logout(request: Request, response: Response, conn: Connection = Depends(db_d
 @app.get("/api/me")
 def me(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     save = conn.execute(
-        "SELECT id, save_name, season, game_date FROM game_states WHERE manager_id=%s AND status='active' ORDER BY updated_at DESC LIMIT 1",
+        """SELECT gs.id,gs.save_name,gs.season,gs.game_date,
+                  c.name AS club_name,c.league,c.country,c.logo_url
+           FROM game_states gs
+           LEFT JOIN clubs c ON c.id=gs.managed_club_id AND c.game_state_id=gs.id
+           WHERE gs.manager_id=%s AND gs.status='active'
+           ORDER BY gs.updated_at DESC LIMIT 1""",
         (manager["id"],),
     ).fetchone()
     return {
