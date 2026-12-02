@@ -97,3 +97,44 @@ def test_match_simulation_batches_large_stat_writes_and_limits_recent_form_scan(
     assert 'detail_write_batch["player_stats"]' in simulation
     assert 'detail_write_batch["events"]' in simulation
     assert "JOIN current_stats relevant ON relevant.player_id=s.player_id" in player_updates
+
+
+def test_tournament_endpoint_sql_has_no_unescaped_psycopg_percent_literals():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    endpoint=main.split('@app.get("/api/tournaments")',1)[1].split('@app.get("/api/tournaments/{tournament_id}")',1)[0]
+    assert "LIKE '%" not in endpoint
+    assert "%" not in endpoint.replace("%s","").replace("%b","").replace("%t","")
+    assert "position('super cup' in lower(t.name))>0" in endpoint
+    assert "position('суперкубок' in lower(t.name))>0" in endpoint
+
+
+def test_me_includes_club_header_and_overview_survives_optional_api_failure():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    me=main.split('@app.get("/api/me")',1)[1].split('@app.get("/api/catalog/summary")',1)[0]
+    home=js.split("async function renderCurrent()",1)[1].split("async function saveTactics()",1)[0]
+    assert "c.name AS club_name" in me
+    assert "LEFT JOIN clubs c ON c.id=gs.managed_club_id AND c.game_state_id=gs.id" in me
+    assert "const data = await loadTabData('home'" in home
+    assert "state.save = data.save" in home
+    assert "Promise.allSettled" in home
+    assert "competitionsResult.status === 'fulfilled'" in home
+
+
+def test_ai_training_only_scans_players_in_clubs_with_recent_completed_fixtures():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    fn=main.split("def advance_individual_training(",1)[1].split("\ndef ",1)[0]
+    assert "OR EXISTS (" in fn
+    assert "f.status='completed'" in fn
+    assert "f.home_club_id=p.club_id OR f.away_club_id=p.club_id" in fn
+    assert "p.training_last_date" in fn
+
+
+def test_match_simulation_batches_suspension_return_date_queries_and_profiles_stages():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    detail=main.split("def _record_match_detail(",1)[1].split("def update_players_after_matchday(",1)[0]
+    simulation=main.split("def simulate_matchday(",1)[1].split("def publish_2026_ballondor_news(",1)[0]
+    assert "return_offsets: dict[str, int]" in detail
+    assert "FROM (VALUES " in detail
+    assert "return_row = conn.execute(" not in detail
+    assert "lineups_ms=%.1f detail_ms=%.1f persist_ms=%.1f total_ms=%.1f" in simulation

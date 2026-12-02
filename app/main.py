@@ -3034,7 +3034,12 @@ def logout(request: Request, response: Response, conn: Connection = Depends(db_d
 @app.get("/api/me")
 def me(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     save = conn.execute(
-        "SELECT id, save_name, season, game_date FROM game_states WHERE manager_id=%s AND status='active' ORDER BY updated_at DESC LIMIT 1",
+        """SELECT gs.id,gs.save_name,gs.season,gs.game_date,
+                  c.name AS club_name,c.league,c.country,c.logo_url
+           FROM game_states gs
+           LEFT JOIN clubs c ON c.id=gs.managed_club_id AND c.game_state_id=gs.id
+           WHERE gs.manager_id=%s AND gs.status='active'
+           ORDER BY gs.updated_at DESC LIMIT 1""",
         (manager["id"],),
     ).fetchone()
     return {
@@ -6299,22 +6304,38 @@ def advance_individual_training(
         """SELECT id,club_id,external_id,position,secondary_positions,overall,potential,age,
                   attributes,market_value,original_data,training_focus,training_progress,
                   training_last_date
-           FROM players
-           WHERE game_state_id=%s AND (%s::uuid IS NULL OR club_id=%s)
+           FROM players p
+           WHERE p.game_state_id=%s AND (%s::uuid IS NULL OR p.club_id=%s)
              AND (
                  (
-                     training_focus IS NOT NULL
-                     AND (training_last_date IS NULL
-                          OR training_last_date<=%s::date-interval '7 days')
+                     p.training_focus IS NOT NULL
+                     AND (p.training_last_date IS NULL
+                          OR p.training_last_date<=%s::date-interval '7 days')
                  )
                  OR (
-                     club_id IS NOT NULL AND %s::uuid IS NOT NULL
-                     AND club_id<>%s::uuid AND training_focus IS NULL
+                     p.club_id IS NOT NULL AND %s::uuid IS NOT NULL
+                     AND p.club_id<>%s::uuid AND p.training_focus IS NULL
                  )
              )
-             AND coalesce(original_data->>'roster_excluded','false')<>'true'
-           ORDER BY club_id,id""",
-        (game_state_id,club_id,club_id,training_date,managed_club_id,managed_club_id),
+             AND (
+                 %s::uuid IS NULL
+                 OR p.club_id=%s::uuid
+                 OR EXISTS (
+                     SELECT 1 FROM fixtures f
+                     WHERE f.game_state_id=p.game_state_id AND f.status='completed'
+                       AND (f.home_club_id=p.club_id OR f.away_club_id=p.club_id)
+                       AND f.match_date::date>coalesce(
+                           p.training_last_date,%s::date-interval '7 days'
+                       )
+                       AND f.match_date::date<=%s::date
+                 )
+             )
+             AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
+           ORDER BY p.club_id,p.id""",
+        (
+            game_state_id,club_id,club_id,training_date,managed_club_id,managed_club_id,
+            managed_club_id,managed_club_id,training_date,training_date,
+        ),
     ).fetchall()
     updates: list[tuple] = []
     field_focuses = ("pace","shooting","passing","dribbling","defending","physical")
@@ -7289,6 +7310,7 @@ def _record_match_detail(
             (save["id"], fixture["tournament_id"], fixture["season"], disciplined_ids),
         ).fetchall()
         existing_discipline = {str(row["player_id"]): dict(row) for row in existing_rows}
+    return_offsets: dict[str, int] = {}
     for player_id in disciplined_ids:
         current = existing_discipline.get(player_id)
         old_yellows = int(current["yellow_cards"]) if current else 0
@@ -7301,26 +7323,46 @@ def _record_match_detail(
             red_reason_by_player.get(player_id) if player_id in red_by_player
             else "Пятая жёлтая карточка в турнире" if added_ban else None
         )
-        return_row = None
         if added_ban:
-            return_row = conn.execute(
-                """SELECT match_date::date AS return_date
-                   FROM fixtures
-                   WHERE game_state_id=%s AND tournament_id=%s AND season=%s AND status='scheduled'
-                     AND match_date::date>%s
-                     AND (home_club_id=(SELECT club_id FROM players WHERE id=%s)
-                          OR away_club_id=(SELECT club_id FROM players WHERE id=%s))
-                   ORDER BY match_date OFFSET %s LIMIT 1""",
-                (save["id"],fixture["tournament_id"],fixture["season"],match_date,player_id,player_id,old_suspensions + added_ban),
-            ).fetchone()
+            return_offsets[player_id] = old_suspensions + added_ban
         discipline_changes[player_id] = {
             "yellow_cards": old_yellows + added_yellows,
             "red_cards": old_reds + added_reds,
             "suspension_matches": old_suspensions + added_ban,
             "added_ban": added_ban,
             "suspension_reason": ban_reason,
-            "suspension_return_date": return_row["return_date"] if return_row else None,
+            "suspension_return_date": None,
         }
+    # Resolve all new suspension return dates with one database round trip.
+    if return_offsets and fixture.get("tournament_id"):
+        values_sql = ", ".join(["(%s::uuid,%s::int)"] * len(return_offsets))
+        values_params = [
+            value
+            for player_id, offset in return_offsets.items()
+            for value in (player_id, offset)
+        ]
+        return_sql = (
+            """SELECT affected.player_id,
+                      (
+                        SELECT f.match_date::date
+                        FROM fixtures f
+                        JOIN players p ON p.id=affected.player_id AND p.game_state_id=f.game_state_id
+                        WHERE f.game_state_id=%s AND f.tournament_id=%s AND f.season=%s
+                          AND f.status='scheduled' AND f.match_date::date>%s
+                          AND (f.home_club_id=p.club_id OR f.away_club_id=p.club_id)
+                        ORDER BY f.match_date
+                        OFFSET affected.suspension_offset LIMIT 1
+                      ) AS return_date
+               FROM (VALUES """ + values_sql + """) AS affected(player_id,suspension_offset)"""
+        )
+        return_rows = conn.execute(
+            return_sql,
+            [save["id"],fixture["tournament_id"],fixture["season"],match_date,*values_params],
+        ).fetchall()
+        for row in return_rows:
+            player_id = str(row["player_id"])
+            if player_id in discipline_changes:
+                discipline_changes[player_id]["suspension_return_date"] = row["return_date"]
     if discipline_changes:
         with conn.cursor() as cursor:
             cursor.executemany(
@@ -9090,7 +9132,10 @@ def simulate_matchday(
     club_ids: set[str] = set()
     managed_club_id = str(save["managed_club_id"])
     last_match_date = match_date
+    lineup_started = time.perf_counter()
     lineups_by_fixture=_match_lineups_for_fixtures(conn,str(save["id"]),rows)
+    lineup_duration_ms = (time.perf_counter()-lineup_started)*1000
+    detail_started = time.perf_counter()
     if rows:
         market_date = through_date or match_date
         process_career_transfer_market(
@@ -9143,6 +9188,8 @@ def simulate_matchday(
         if home_id == managed_club_id or away_id == managed_club_id:
             manager_results.append(match_result)
 
+    detail_duration_ms = (time.perf_counter()-detail_started)*1000
+    persist_started = time.perf_counter()
     if completed:
         if detail_write_batch["injuries"]:
             with conn.cursor() as cursor:
@@ -9324,10 +9371,12 @@ def simulate_matchday(
                       last_autosave_at=now(),updated_at=now() WHERE id=%s""",
             (last_match_date,last_match_date,save["id"]),
         )
+    persist_duration_ms = (time.perf_counter()-persist_started)*1000
     LOGGER.info(
-        "Career simulation batch save=%s fixtures=%s manager_fixtures=%s duration_ms=%.1f",
-        save["id"],len(completed),len(manager_results),
-        (time.perf_counter()-simulation_started)*1000,
+        "Career simulation profile save=%s fixtures=%s manager_fixtures=%s "
+        "lineups_ms=%.1f detail_ms=%.1f persist_ms=%.1f total_ms=%.1f",
+        save["id"],len(completed),len(manager_results),lineup_duration_ms,
+        detail_duration_ms,persist_duration_ms,(time.perf_counter()-simulation_started)*1000,
     )
     return completed,manager_results
 
@@ -10148,7 +10197,8 @@ def tournaments(manager: dict = Depends(manager_dep), conn: Connection = Depends
            ORDER BY CASE
                       WHEN t.tournament_type='league'
                            AND t.code NOT IN ('SM27-UCL','SM27-UEL','SM27-UECL') THEN 0
-                      WHEN lower(t.name) LIKE '%super cup%' OR lower(t.name) LIKE '%суперкубок%' THEN 3
+                      WHEN position('super cup' in lower(t.name))>0
+                           OR position('суперкубок' in lower(t.name))>0 THEN 3
                       WHEN t.code IN ('SM27-UCL','SM27-UEL','SM27-UECL')
                            OR t.tournament_type='continental_cup' THEN 1
                       WHEN t.tournament_type='domestic_cup' THEN 2
