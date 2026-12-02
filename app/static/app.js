@@ -379,6 +379,13 @@ async function selectClub(sourceId) {
       method: 'POST',
       body: JSON.stringify({club_source_id:sourceId,save_name:'Моя карьера'})
     });
+    state.selectedTournamentId=null;
+    state.selectedOtherTournamentId=null;
+    state.selectedOverviewTournamentId=null;
+    state.tabCache={};
+    state.tabLoads={};
+    state.cacheEpoch+=1;
+    state.preloadStarted=false;
     toast('Карьера создана!');
     await start();
   } catch (err) {
@@ -389,6 +396,9 @@ async function selectClub(sourceId) {
       state.manager = me.manager;
       if (me.save) {
         state.save = me.save;
+        state.selectedTournamentId=null;
+        state.selectedOtherTournamentId=null;
+        state.selectedOverviewTournamentId=null;
         state.tab = 'home';
         state.cacheEpoch += 1;
         state.tabCache = {};
@@ -1979,6 +1989,21 @@ function renderCupBracket(matches, tournamentId, overview = false) {
   }).join('')+'</div>';
 }
 
+function sortCareerTournaments(tournaments) {
+  const priority=t=>{
+    const type=String(t?.tournament_type||'').toLowerCase();
+    if(type==='league'&&!isUefaCompetition(t))return 0;
+    if(isUefaCompetition(t))return 1;
+    if(type==='domestic_cup'||type==='continental_cup')return 2;
+    if(type.includes('super'))return 3;
+    return 4;
+  };
+  return [...(tournaments||[])].sort((a,b)=>
+    priority(a)-priority(b)
+    ||Number(a.tier||99)-Number(b.tier||99)
+    ||String(a.name||'').localeCompare(String(b.name||''),'ru')
+  );
+}
 function renderTable(tournaments, detail = null, detailError = '', selectionKey = 'selectedTournamentId') {
   const rows = tournaments || [];
   if (!rows.length) {
@@ -2965,7 +2990,7 @@ async function renderCurrent() {
     } else if (tab === 'table' || tab === 'other-tournaments') {
       const allRows = await loadTabData('tournaments', () => api('/api/tournaments'));
       const rows = tab === 'table'
-        ? allRows.filter(item => item.is_participant)
+        ? sortCareerTournaments(allRows.filter(item => item.is_participant))
         : allRows.filter(item => !item.is_participant);
       const selectionKey = tab === 'table' ? 'selectedTournamentId' : 'selectedOtherTournamentId';
       if (rows.length && !rows.some(item => String(item.id) === String(state[selectionKey]))) {
