@@ -9132,7 +9132,10 @@ def simulate_matchday(
     club_ids: set[str] = set()
     managed_club_id = str(save["managed_club_id"])
     last_match_date = match_date
+    lineup_started = time.perf_counter()
     lineups_by_fixture=_match_lineups_for_fixtures(conn,str(save["id"]),rows)
+    lineup_duration_ms = (time.perf_counter()-lineup_started)*1000
+    detail_started = time.perf_counter()
     if rows:
         market_date = through_date or match_date
         process_career_transfer_market(
@@ -9185,6 +9188,8 @@ def simulate_matchday(
         if home_id == managed_club_id or away_id == managed_club_id:
             manager_results.append(match_result)
 
+    detail_duration_ms = (time.perf_counter()-detail_started)*1000
+    persist_started = time.perf_counter()
     if completed:
         if detail_write_batch["injuries"]:
             with conn.cursor() as cursor:
@@ -9366,10 +9371,12 @@ def simulate_matchday(
                       last_autosave_at=now(),updated_at=now() WHERE id=%s""",
             (last_match_date,last_match_date,save["id"]),
         )
+    persist_duration_ms = (time.perf_counter()-persist_started)*1000
     LOGGER.info(
-        "Career simulation batch save=%s fixtures=%s manager_fixtures=%s duration_ms=%.1f",
-        save["id"],len(completed),len(manager_results),
-        (time.perf_counter()-simulation_started)*1000,
+        "Career simulation profile save=%s fixtures=%s manager_fixtures=%s "
+        "lineups_ms=%.1f detail_ms=%.1f persist_ms=%.1f total_ms=%.1f",
+        save["id"],len(completed),len(manager_results),lineup_duration_ms,
+        detail_duration_ms,persist_duration_ms,(time.perf_counter()-simulation_started)*1000,
     )
     return completed,manager_results
 
