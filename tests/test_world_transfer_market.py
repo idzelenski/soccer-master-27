@@ -86,7 +86,8 @@ def test_transfers_screen_separates_world_history_from_current_career_history():
     market_tab = js.split("} else if (tab === 'market-transfers')", 1)[1].split(
         "} else if (tab === 'watchlist')", 1
     )[0]
-    assert "api('/api/market/world-transfers/process',{method:'POST'})" in market_tab
+    assert "await api('/api/market/world-transfers/process'" not in market_tab
+    assert "api('/api/market/transfers')" in market_tab
 
 
 def test_scouting_player_rows_open_on_touch_and_keyboard():
