@@ -68,3 +68,29 @@ def test_scouting_controls_are_aligned_with_consistent_heights_and_mobile_column
 def test_contract_extension_checkbox_is_not_treated_as_a_numeric_field():
     js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
     assert "!['accept_counter','contract_extension_option'].includes(key)" in js
+
+def test_overview_uses_the_fixtures_returned_by_all_settled_instead_of_an_undefined_variable():
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    overview=js.split("if (tab === 'home') {",1)[1].split("} else if (tab === 'fixtures')",1)[0]
+    assert "data.fixtures = fixturesResult.status === 'fulfilled' ? fixturesResult.value : [];" in overview
+    assert "const earliestUpcoming = data.fixtures.find(" in overview
+    assert "const earliestUpcoming = fixtures.find(" not in overview
+
+
+def test_reset_indexes_support_large_cascade_delete_paths_without_touching_career_data():
+    migration=(ROOT/"sql"/"029_career_reset_fk_indexes.sql").read_text(encoding="utf-8")
+    for index_name in (
+        "idx_fixture_player_stats_player_id",
+        "idx_fixture_player_stats_club_id",
+        "idx_fixtures_home_club_id",
+        "idx_fixtures_away_club_id",
+        "idx_match_events_player_id",
+        "idx_match_events_related_player_id",
+        "idx_match_events_assist_player_id",
+        "idx_match_events_club_id",
+        "idx_players_loan_parent_club_id",
+        "idx_player_competition_discipline_player_id",
+        "idx_club_tournaments_club_id",
+    ):
+        assert f"CREATE INDEX IF NOT EXISTS {index_name}" in migration
+    assert "DROP INDEX" not in migration.upper()

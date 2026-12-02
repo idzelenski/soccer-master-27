@@ -2927,7 +2927,7 @@ async function renderCurrent() {
       data.fixtures = fixturesResult.status === 'fulfilled' ? fixturesResult.value : [];
       if (competitionsResult.status === 'rejected') toast('Не удалось загрузить список турниров: '+competitionsResult.reason.message,true);
       if (fixturesResult.status === 'rejected') toast('Не удалось загрузить календарь: '+fixturesResult.reason.message,true);
-      const earliestUpcoming = fixtures.find(item => item.status === 'scheduled') || null;
+      const earliestUpcoming = data.fixtures.find(item => item.status === 'scheduled') || null;
       const earliestCompetition = earliestUpcoming
         ? data.competitions.find(item => String(item.id) === String(earliestUpcoming.tournament_id))
         : null;
