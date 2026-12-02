@@ -10148,7 +10148,8 @@ def tournaments(manager: dict = Depends(manager_dep), conn: Connection = Depends
            ORDER BY CASE
                       WHEN t.tournament_type='league'
                            AND t.code NOT IN ('SM27-UCL','SM27-UEL','SM27-UECL') THEN 0
-                      WHEN lower(t.name) LIKE '%super cup%' OR lower(t.name) LIKE '%суперкубок%' THEN 3
+                      WHEN position('super cup' in lower(t.name))>0
+                           OR position('суперкубок' in lower(t.name))>0 THEN 3
                       WHEN t.code IN ('SM27-UCL','SM27-UEL','SM27-UECL')
                            OR t.tournament_type='continental_cup' THEN 1
                       WHEN t.tournament_type='domestic_cup' THEN 2
