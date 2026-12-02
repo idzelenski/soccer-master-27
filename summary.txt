@@ -711,3 +711,14 @@
 - Render deploy `dep-dc80gv68bjmc73d3g0pg` completed successfully at 2026-12-02 12:02:59 UTC with status `live`.
 - The live application commit is `c8279dde4adf635444668f8ad5cc1b05387a7534`; this is the verified source commit covered by GitHub Actions run `46876515411` (273 tests passed; Python compileall and JavaScript syntax check passed).
 - The follow-up commit updates only this summary file and is marked `[skip render]`; it does not change the live application code.
+
+
+## 2026-12-02 — NEW CAREER UEFA FIX, SIMULATION SPEED AND TABLE ORDER
+- Fixed the new-career HTTP 500: the UEFA Conference League was still configured for six games while the four-pot schedule generator validates eight. UCL, UEL and UECL now all use the same eight-match league phase.
+- Reduced repeated simulation writes: player match rows, match events and injuries are collected for the full simulation range and flushed in batches instead of being written separately for every fixture. Match calculations, player ratings, stats, goals, cards and injury rules remain intact.
+- Reduced rolling-form work during match development: the recent-five-match query now reads only players from clubs involved in the current simulation batch, rather than scanning every club in the save.
+- Restricted clinched-title checks to league competitions whose fixtures were actually simulated in the batch; UEFA knockout rounds are excluded from league-table checks.
+- Replaced per-player suspension-return-date lookups with one batched lookup per fixture.
+- The career tournament dropdown now orders the domestic league first, UEFA competitions second, domestic/continental cups third, and super cups fourth. A new career clears the previous save's selected tournament so the domestic league is the initial choice.
+- No existing career fixture rows or player data were rewritten; no Neon schema changes were made.
+- Verification/deploy state will be added after branch CI and Render checks.
