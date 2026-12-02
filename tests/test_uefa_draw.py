@@ -28,6 +28,9 @@ def test_conference_league_draw_uses_six_pots_six_rounds_and_three_home_three_aw
     appearances = Counter()
     opponents = {club: [] for pot in pots for club in pot}
     home_counts = Counter()
+    home_by_pot = {club: Counter() for pot in pots for club in pot}
+    away_by_pot = {club: Counter() for pot in pots for club in pot}
+    pot_by_club = {club: index for index, pot in enumerate(pots) for club in pot}
     for round_games in rounds:
         for home, away in round_games:
             appearances[home] += 1
@@ -35,13 +38,17 @@ def test_conference_league_draw_uses_six_pots_six_rounds_and_three_home_three_aw
             opponents[home].append(away)
             opponents[away].append(home)
             home_counts[home] += 1
-    pot_by_club = {club: index for index, pot in enumerate(pots) for club in pot}
+            home_by_pot[home][pot_by_club[away]] += 1
+            away_by_pot[away][pot_by_club[home]] += 1
     for pot in pots:
         for club in pot:
             assert appearances[club] == 6
             assert len(set(opponents[club])) == 6
             assert sorted(pot_by_club[opponent] for opponent in opponents[club]) == list(range(6))
             assert home_counts[club] == 3
+            for pair_start in (0, 2, 4):
+                assert home_by_pot[club][pair_start] + home_by_pot[club][pair_start+1] == 1
+                assert away_by_pot[club][pair_start] + away_by_pot[club][pair_start+1] == 1
     _assert_no_country_clashes(rounds, countries)
 
 
