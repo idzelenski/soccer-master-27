@@ -711,3 +711,15 @@
 - Render deploy `dep-dc80gv68bjmc73d3g0pg` completed successfully at 2026-12-02 12:02:59 UTC with status `live`.
 - The live application commit is `c8279dde4adf635444668f8ad5cc1b05387a7534`; this is the verified source commit covered by GitHub Actions run `46876515411` (273 tests passed; Python compileall and JavaScript syntax check passed).
 - The follow-up commit updates only this summary file and is marked `[skip render]`; it does not change the live application code.
+
+
+## 2026-12-02 — NEW CAREER 500, UEFA DRAW RULES AND SIMULATION PERFORMANCE
+- Merged PR #20 into `main`; application commit: `b54108921d90c1e474fdd7dcd84605b8c3be4195`.
+- Fixed the new-career HTTP 500: UEFA schedule creation incorrectly rejected the Conference League's six matches per club. It now accepts both six-match and eight-match UEFA formats.
+- Conference League league phase now uses six pots of six clubs, six rounds and 18 fixtures per round. Every club faces one opponent from each pot, with exactly three home and three away games; within each of the paired pot groups (1–2, 3–4, 5–6), one match is at home and one away.
+- Champions League, Europa League and Conference League draws now reject same-country pairings. England, Scotland, Wales and Northern Ireland are treated as separate associations rather than one UK country.
+- Match simulation writes player statistics, events and injury updates in batches. Recent-form aggregation is restricted to players who appeared in the current simulation batch; redundant transfer-market and Ballon d'Or processing was removed from the date-advance path.
+- Tournament selector order is now domestic league → European competition → domestic cup → super cup.
+- GitHub Actions run `46914600695` passed: 279 tests; Python compileall and JavaScript syntax check passed.
+- Render deploy `dep-dc83ibk9v7es73817hq0` targets the exact application commit above. Its latest observed status at the time of this summary update is `build_in_progress`; do not treat it as live until Render reports `live`.
+- No database migration or Neon data mutation was performed. Existing careers and existing UEFA fixture rows were not reset or rewritten.
