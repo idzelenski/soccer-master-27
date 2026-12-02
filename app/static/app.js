@@ -1980,7 +1980,22 @@ function renderCupBracket(matches, tournamentId, overview = false) {
 }
 
 function renderTable(tournaments, detail = null, detailError = '', selectionKey = 'selectedTournamentId') {
-  const rows = tournaments || [];
+  const competitionOrder = item => {
+    const name=String(item.name||'').toLowerCase();
+    const code=String(item.code||'').toUpperCase();
+    const isEuropean=/champions league|europa league|conference league/.test(name) ||
+      /^SM27-(UCL|UEL|UECL)$/.test(code) || item.tournament_type==='continental_cup';
+    if (item.tournament_type==='league' && !isEuropean) return 0;
+    if (/super cup|supercup|суперкубок/.test(name)) return 3;
+    if (isEuropean) return 1;
+    if (item.tournament_type==='domestic_cup') return 2;
+    return 4;
+  };
+  const rows = [...(tournaments || [])].sort((a,b)=>
+    competitionOrder(a)-competitionOrder(b) ||
+    Number(a.tier||99)-Number(b.tier||99) ||
+    String(a.name||'').localeCompare(String(b.name||''),'ru')
+  );
   if (!rows.length) {
     return `${pageHead('СОРЕВНОВАНИЯ','Таблицы','Турнирная таблица и статистика сезона.')}
       <section class="panel"><div class="empty-state"><strong>Турниры не найдены</strong>Для этого сохранения не найден турнир текущего сезона.</div></section>`;

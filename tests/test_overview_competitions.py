@@ -74,3 +74,26 @@ def test_overview_and_tournament_pages_have_league_specific_themes():
     assert "function competitionTheme(t)" in js
     for theme in ("pl","laliga","bundesliga","seriea","ligue1","rpl","ucl","uel","uecl"):
         assert f"tournament-theme-{theme}" in js or f"overview-theme-{theme}" in css
+
+
+def test_tournament_selector_prioritizes_domestic_league_then_europe_then_cups():
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    selector=js.split("function renderTable(",1)[1].split("function marketOptionIcon(",1)[0]
+    endpoint=main.split('@app.get("/api/tournaments")',1)[1].split('@app.get("/api/tournaments/{tournament_id}")',1)[0]
+    assert "const isEuropean" in selector
+    assert "if (item.tournament_type==='league' && !isEuropean) return 0" in selector
+    assert "if (isEuropean) return 1" in selector
+    assert "return 2" in selector and "return 3" in selector
+    assert "ORDER BY CASE" in endpoint
+    assert "SM27-UCL','SM27-UEL','SM27-UECL" in endpoint
+
+
+def test_match_simulation_batches_large_stat_writes_and_limits_recent_form_scan():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    simulation=main.split("def simulate_matchday(",1)[1].split("def publish_2026_ballondor_news(",1)[0]
+    player_updates=main.split("def update_players_after_matchday(",1)[1].split("def update_player_conditions_for_matchday(",1)[0]
+    assert 'detail_write_batch = {"injuries": [], "player_stats": [], "events": []}' in simulation
+    assert 'detail_write_batch["player_stats"]' in simulation
+    assert 'detail_write_batch["events"]' in simulation
+    assert "JOIN current_stats relevant ON relevant.player_id=s.player_id" in player_updates
