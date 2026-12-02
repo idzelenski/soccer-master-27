@@ -461,7 +461,10 @@ def test_match_simulation_records_runtime_for_actual_latency_verification():
         "def publish_2026_ballondor_news(",1
     )[0]
     assert "simulation_started=time.perf_counter()" in simulation
-    assert "duration_ms=%.1f" in simulation
+    assert "lineups_ms=%.1f detail_ms=%.1f persist_ms=%.1f total_ms=%.1f" in simulation
+    assert "lineup_duration_ms" in simulation
+    assert "detail_duration_ms" in simulation
+    assert "persist_duration_ms" in simulation
     assert "update_players_after_matchday(conn,str(save[\"id\"]),fixture_ids)" in simulation
 
 
