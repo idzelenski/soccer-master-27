@@ -2914,16 +2914,19 @@ async function renderCurrent() {
   }
   try {
     if (tab === 'home') {
-      const [data, news, competitions, fixtures] = await Promise.all([
-        loadTabData('home', () => api('/api/dashboard')),
+      const data = await loadTabData('home', () => api('/api/dashboard'));
+      state.save = data.save;
+      const [newsResult, competitionsResult, fixturesResult] = await Promise.allSettled([
         api('/api/news?limit=8'),
         loadTabData('tournaments', () => api('/api/tournaments')),
         loadTabData('fixtures', () => api('/api/fixtures?limit=400'))
       ]);
-      data.news = news;
-      data.competitions = competitions.filter(item => item.is_participant);
-      data.fixtures = fixtures;
-      state.save = data.save;
+      data.news = newsResult.status === 'fulfilled' ? newsResult.value : [];
+      data.competitions = competitionsResult.status === 'fulfilled'
+        ? competitionsResult.value.filter(item => item.is_participant) : [];
+      data.fixtures = fixturesResult.status === 'fulfilled' ? fixturesResult.value : [];
+      if (competitionsResult.status === 'rejected') toast('Не удалось загрузить список турниров: '+competitionsResult.reason.message,true);
+      if (fixturesResult.status === 'rejected') toast('Не удалось загрузить календарь: '+fixturesResult.reason.message,true);
       const earliestUpcoming = fixtures.find(item => item.status === 'scheduled') || null;
       const earliestCompetition = earliestUpcoming
         ? data.competitions.find(item => String(item.id) === String(earliestUpcoming.tournament_id))
@@ -2935,7 +2938,12 @@ async function renderCurrent() {
       if (selectedCompetition) {
         state.selectedOverviewTournamentId = String(selectedCompetition.id);
         data.selectedCompetition = selectedCompetition;
-        data.selectedCompetitionDetail = await loadTabData('overview-tournament:' + selectedCompetition.id, () => api('/api/tournaments/' + encodeURIComponent(selectedCompetition.id)));
+        try {
+          data.selectedCompetitionDetail = await loadTabData('overview-tournament:' + selectedCompetition.id, () => api('/api/tournaments/' + encodeURIComponent(selectedCompetition.id)));
+        } catch (error) {
+          data.selectedCompetitionDetail = null;
+          toast('Не удалось загрузить детали турнира: '+error.message,true);
+        }
       }
       shell(renderHome(data), 'Обзор');
       document.getElementById('advance-game')?.addEventListener('click', advanceGame);
