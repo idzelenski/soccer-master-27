@@ -34,7 +34,10 @@ def test_world_ai_market_uses_all_catalog_clubs_and_generates_cross_league_moves
     assert "target_flow.incoming" in helper
     assert "stage IN ('completed','pending_arrival')" in helper
     assert "target.squad_count" in helper
-    assert "target_count = random.randint(10, 15)" in helper
+    assert "random.randint(14, 17)" in helper
+    assert "_remaining_transfer_slots(conn,game_state_id,game_date)" in helper
+    assert "elite_target_count" in helper
+    assert "baseline_overall,b.fc27_overall,60)>=85" in helper
     assert "LIMIT 240" in helper
     assert helper.index("candidates = conn.execute") < helper.index("for _ in range(target_count)")
     assert "attempted_sources" in helper
@@ -144,7 +147,9 @@ def test_world_and_career_markets_are_idempotent_per_game_day_not_per_window():
     assert "def _claim_transfer_market_day(" in main
     assert '_claim_transfer_market_day(conn, game_state_id, game_date, "world")' in main
     assert '_claim_transfer_market_day(conn, game_state_id, game_date, "career")' in main
-    assert "target_count = random.randint(1, 2)" in main
+    assert "random.randint(5, 6)" in main
+    assert "random.randint(14, 17)" in main
+    assert "def _remaining_transfer_slots(" in main
     assert "world_transfers_generated=%s" in main
     assert "career_transfers_generated=%s,offers_generated=%s" in main
 
@@ -232,7 +237,9 @@ def test_transfer_market_daily_volume_and_cross_league_selection():
     career = main.split("def process_career_transfer_market", 1)[1].split(
         "def simulate_matchday", 1
     )[0]
-    assert "target_count = random.randint(1, 2)" in main
+    assert "random.randint(5, 6)" in main
+    assert "random.randint(14, 17)" in main
+    assert "def _remaining_transfer_slots(" in main
     assert "seller.league AS seller_league" in career
     assert "lower(coalesce(c.league,''))=lower(coalesce(%s,''))" in career
     assert "target.league_code<>(SELECT league_code FROM sm27_club_pool WHERE source_id=%s)" in career

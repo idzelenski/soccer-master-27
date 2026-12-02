@@ -73,7 +73,9 @@ def test_transfer_windows_ai_volume_squad_floor_and_realism_checks():
     assert "def _transfer_window_name(game_date: date)" in main
     assert "if game_date.month in (6, 7, 8)" in main
     assert "return \"winter\"" in main
-    assert "target_count = random.randint(1, 2)" in main
+    assert "random.randint(5, 6)" in main
+    assert "random.randint(14, 17)" in main
+    assert "_remaining_transfer_slots" in main
     assert "if int(candidate[\"squad_size\"] or 0) <= 16" in main
     assert "HAVING count(p.id)<32" in main
     assert "abs(c.reputation-%s)<=28" in main
@@ -158,7 +160,9 @@ def test_world_transfer_feed_covers_cross_league_clubs():
     assert "def process_world_transfer_market(" in main
     assert "target.league_code<>%s" in main
     assert "career_player.external_id=w.source_id" in main
-    assert "target_count = random.randint(1, 2)" in main
+    assert "random.randint(5, 6)" in main
+    assert "random.randint(14, 17)" in main
+    assert "_remaining_transfer_slots" in main
     assert "sm27_world_transfer_window_runs" in main
     assert "sm27_world_transfer_deals" in main
     assert '"world_items": serialise(world_items)' in main

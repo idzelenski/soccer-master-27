@@ -3886,6 +3886,7 @@ def start_market_negotiations(
         """SELECT p.id,p.name,p.club_id,p.age,p.overall,p.potential,p.market_value,p.weekly_wage,
                   p.position,p.contract_end,p.release_clause,p.last_transfer_date,p.loan_until,
                   seller.name AS seller_name,seller.reputation AS seller_reputation,
+                  seller.budget AS seller_budget,
                   buyer.id AS buyer_id,buyer.name AS buyer_name,
                   buyer.reputation AS buyer_reputation,buyer.budget AS buyer_budget,
                   (SELECT count(*) FROM players seller_squad
@@ -3939,6 +3940,7 @@ def start_market_negotiations(
     target_free_agent=player["club_id"] is None or (
         player["contract_end"] is not None and player["contract_end"]<game_date
     )
+    exchange_cash_from_seller=max(0,int(body.get("exchange_cash_from_seller") or 0))
     if action=="club_offer":
         raw_ids=body.get("exchange_player_ids")
         if raw_ids is None: raw_ids=[body.get("exchange_player_id")] if body.get("exchange_player_id") else []
@@ -3946,6 +3948,8 @@ def start_market_negotiations(
         try: exchange_player_ids=list(dict.fromkeys(str(uuid.UUID(str(v))) for v in raw_ids if v))
         except (ValueError,TypeError,AttributeError): raise HTTPException(status_code=422,detail="Некорректный игрок для обмена")
         if len(exchange_player_ids)>5: raise HTTPException(status_code=422,detail="В одном обмене можно предложить не более пяти игроков")
+        if exchange_cash_from_seller and not exchange_player_ids:
+            raise HTTPException(status_code=422,detail="Доплата с их стороны доступна только при обмене игроками")
         if str(player["id"]) in exchange_player_ids: raise HTTPException(status_code=422,detail="Нельзя обменять игрока на самого себя")
         if exchange_player_ids:
             if target_free_agent: raise HTTPException(status_code=409,detail="Свободному агенту нельзя предложить обмен")
@@ -4016,8 +4020,10 @@ def start_market_negotiations(
                            f"{counter:,}".replace(",", " ") + " в неделю.",
             }
         fee = int(current_deal["transfer_fee"] or 0)
+        seller_cash = int(current_deal.get("exchange_cash_from_seller") or 0)
+        net_cash = fee-seller_cash
         installments = max(1, min(6, int(current_deal["installments"] or 1)))
-        first_installment = (fee + installments - 1) // installments
+        first_installment = (abs(net_cash) + installments - 1) // installments
         signing_bonus = max(0,int(body.get("signing_bonus") or 0))
         appearance_bonus = max(0,int(body.get("appearance_bonus") or 0))
         goal_bonus = 0 if str(player.get("position") or "").upper()=="GK" else max(0,int(body.get("goal_bonus") or 0))
@@ -4028,8 +4034,10 @@ def start_market_negotiations(
         clean_sheet_bonus_threshold = max(0, int(body.get("clean_sheet_bonus_threshold") or 0)) if str(player.get("position") or "").upper()=="GK" else 0
         if (appearance_bonus and appearance_bonus_threshold < 1) or (goal_bonus and goal_bonus_threshold < 1) or (clean_sheet_bonus and clean_sheet_bonus_threshold < 1):
             raise HTTPException(status_code=422, detail="Для каждого бонуса укажи порог матчей, голов или сухих матчей.")
-        if int(player["buyer_budget"] or 0) < first_installment + signing_bonus:
+        if net_cash>=0 and int(player["buyer_budget"] or 0) < first_installment + signing_bonus:
             raise HTTPException(status_code=409, detail="Недостаточно средств для первого платежа и подписного бонуса")
+        if net_cash<0 and int(player.get("seller_budget") or 0) < first_installment:
+            raise HTTPException(status_code=409, detail="У продающего клуба недостаточно средств для встречной доплаты")
         arrival_on = game_date + timedelta(days=random.randint(2, 3))
         conn.execute(
             """UPDATE sm27_transfer_deals
@@ -4049,12 +4057,14 @@ def start_market_negotiations(
             "UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
             (signing_bonus, player["buyer_id"], save["id"]),
         )
-        if fee > 0 and current_deal["selling_club_id"]:
-            base_payment, remainder = divmod(fee, installments)
+        if net_cash and current_deal["selling_club_id"]:
+            payment_payer = player["buyer_id"] if net_cash>0 else current_deal["selling_club_id"]
+            payment_receiver = current_deal["selling_club_id"] if net_cash>0 else player["buyer_id"]
+            base_payment, remainder = divmod(abs(net_cash), installments)
             schedule = [
                 (
-                    save["id"], current_deal["id"], player["buyer_id"],
-                    current_deal["selling_club_id"],
+                    save["id"], current_deal["id"], payment_payer,
+                    payment_receiver,
                     arrival_on + timedelta(days=30 * installment_index),
                     base_payment + (1 if installment_index < remainder else 0),
                 )
@@ -4102,7 +4112,11 @@ def start_market_negotiations(
     if amount <= 0 and not free_agent and not exchange_players:
         raise HTTPException(status_code=422,detail="Укажи денежную доплату или игроков для обмена")
     exchange_value=sum(int(row.get("market_value") or 0) for row in exchange_players)
-    effective_offer_value=amount+exchange_value
+    effective_offer_value=amount+exchange_value-exchange_cash_from_seller
+    if exchange_cash_from_seller and (free_agent or pay_release_clause):
+        raise HTTPException(status_code=422,detail="Доплата с их стороны недоступна свободному агенту или при выплате отступных")
+    if exchange_cash_from_seller>int(player.get("seller_budget") or 0):
+        raise HTTPException(status_code=409,detail="У продающего клуба недостаточно бюджета для такой доплаты")
     if free_agent or pay_release_clause:
         accepted_by_club = True
         counter_amount = amount
@@ -4144,7 +4158,7 @@ def start_market_negotiations(
             )
             return {"ok": True, "stage": "rejected", "message": "Клуб окончательно отказался от переговоров."}
         counter_floor = max(minimum_acceptable, market_value * (1.45 if historic_rivalry else 0.98))
-        counter_amount = max(0, int(counter_floor) - exchange_value)
+        counter_amount = max(0, int(counter_floor) - exchange_value + exchange_cash_from_seller)
     next_stage = "player" if accepted_by_club else "club"
     message = (
         "Клуб согласился. Теперь согласуй зарплату и срок личного контракта."
@@ -4155,20 +4169,21 @@ def start_market_negotiations(
         conn.execute(
             """UPDATE sm27_transfer_deals SET transfer_fee=%s,signing_bonus=%s,
                    installments=%s,exchange_player_id=%s,exchange_player_ids=%s::uuid[],
-                   stage=%s,last_message=%s,updated_at=now()
+                   exchange_cash_from_seller=%s,stage=%s,last_message=%s,updated_at=now()
                WHERE id=%s""",
             (amount,bonus,installments,uuid.UUID(exchange_player_ids[0]) if exchange_player_ids else None,
-             [uuid.UUID(v) for v in exchange_player_ids],next_stage,message,current_deal["id"]),
+             [uuid.UUID(v) for v in exchange_player_ids],exchange_cash_from_seller,next_stage,message,current_deal["id"]),
         )
     else:
         conn.execute(
             """INSERT INTO sm27_transfer_deals
                    (game_state_id,player_id,player_source_id,selling_club_id,buying_club_id,
-                    deal_type,stage,transfer_fee,signing_bonus,installments,exchange_player_id,exchange_player_ids,proposed_on,last_message)
-               VALUES (%s,%s,%s,%s,%s,'permanent',%s,%s,%s,%s,%s,%s::uuid[],%s,%s)""",
+                    deal_type,stage,transfer_fee,signing_bonus,installments,exchange_player_id,exchange_player_ids,
+                    exchange_cash_from_seller,proposed_on,last_message)
+               VALUES (%s,%s,%s,%s,%s,'permanent',%s,%s,%s,%s,%s,%s::uuid[],%s,%s,%s)""",
             (save["id"],player["id"],source_id,player["club_id"],player["buyer_id"],
              next_stage,amount,bonus,installments,uuid.UUID(exchange_player_ids[0]) if exchange_player_ids else None,
-             [uuid.UUID(v) for v in exchange_player_ids],game_date,message),
+             [uuid.UUID(v) for v in exchange_player_ids],exchange_cash_from_seller,game_date,message),
         )
     conn.execute(
         """INSERT INTO sm27_market_actions
@@ -4355,7 +4370,7 @@ def market_transfer_history(
     game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     rows = conn.execute(
         """SELECT d.player_source_id AS source_id,p.name,p.nationality,p.overall,p.contract_end,
-                  d.proposed_on,d.stage,d.transfer_fee,d.deal_type,d.loan_months,d.arrival_on AS transferred_at,
+                  d.proposed_on,d.stage,d.transfer_fee,d.exchange_cash_from_seller,d.deal_type,d.loan_months,d.arrival_on AS transferred_at,
                   seller.name AS from_club,seller.logo_url AS from_logo,seller.league AS from_league,
                   buyer.name AS to_club,buyer.logo_url AS to_logo,buyer.league AS to_league
            FROM sm27_transfer_deals d
@@ -4372,6 +4387,30 @@ def market_transfer_history(
     for row in rows:
         item = dict(row)
         item["nationality_flag"] = flag_for_nationality(item.get("nationality"))
+        items.append(item)
+    exchange_rows = conn.execute(
+        """SELECT coalesce(ep.external_id,ep.id::text) AS source_id,ep.name,ep.nationality,
+                  ep.overall,ep.contract_end,d.proposed_on,d.stage,0::bigint AS transfer_fee,
+                  'permanent'::text AS deal_type,0::int AS loan_months,d.arrival_on AS transferred_at,
+                  buyer.name AS from_club,buyer.logo_url AS from_logo,buyer.league AS from_league,
+                  seller.name AS to_club,seller.logo_url AS to_logo,seller.league AS to_league
+           FROM sm27_transfer_deals d
+           CROSS JOIN LATERAL unnest(
+               coalesce(nullif(d.exchange_player_ids,'{}'::uuid[]),ARRAY[d.exchange_player_id])
+           ) AS exchange(player_id)
+           JOIN players ep ON ep.id=exchange.player_id AND ep.game_state_id=d.game_state_id
+           LEFT JOIN clubs buyer ON buyer.id=d.buying_club_id
+           LEFT JOIN clubs seller ON seller.id=d.selling_club_id
+           WHERE d.game_state_id=%s AND d.stage IN ('pending_arrival','completed')
+             AND (d.selling_club_id=%s OR d.buying_club_id=%s)
+             AND (d.stage='pending_arrival' OR d.visible_on<=%s)
+           ORDER BY d.arrival_on DESC,ep.name""",
+        (save["id"],save["managed_club_id"],save["managed_club_id"],game_date),
+    ).fetchall()
+    for row in exchange_rows:
+        item=dict(row)
+        item["nationality_flag"]=flag_for_nationality(item.get("nationality"))
+        item["is_exchange"]=True
         items.append(item)
     world_rows = conn.execute(
         """SELECT d.player_source_id AS source_id,w.name,w.nationality,
@@ -7931,7 +7970,7 @@ def _market_destination_allowed(
 def process_world_transfer_market(
     conn: Connection, game_state_id: str, game_date: date
 ) -> None:
-    """Generate 10–15 cross-league transfers daily during the active windows."""
+    """Generate up to 25 combined world/career transfers per processed game day."""
     conn.execute(
         """UPDATE sm27_world_transfer_deals
            SET stage='completed',visible_on=arrival_on,updated_at=now()
@@ -7944,7 +7983,9 @@ def process_world_transfer_market(
     if not _claim_transfer_market_day(conn, game_state_id, game_date, "world"):
         return
 
-    target_count = random.randint(10, 15)
+    target_count = min(random.randint(14, 17),_remaining_transfer_slots(conn,game_state_id,game_date))
+    elite_target_count = min(random.randint(1, 2),target_count)
+    elite_generated = 0
     generated = 0
     candidates = conn.execute(
         """WITH latest_move AS (
@@ -8033,18 +8074,37 @@ def process_world_transfer_market(
                  WHERE career_player.game_state_id=%s
                    AND career_player.external_id=w.source_id
              )
-           ORDER BY random() LIMIT 240""",
+           ORDER BY CASE
+                      WHEN coalesce(b.baseline_overall,b.fc27_overall,60)>=85
+                       AND coalesce(nullif(w.market_value_eur,0),b.baseline_market_value,0)>=50000000
+                      THEN 0 ELSE 1 END,
+                    random() LIMIT 240""",
         (game_state_id, game_date, game_state_id, game_date,
          game_state_id, game_state_id,
          game_date, game_date, game_date, game_state_id, game_state_id),
     ).fetchall()
     if candidates:
-        random.shuffle(candidates)
+        elite_candidates = [
+            candidate for candidate in candidates
+            if int(candidate["overall"] or 0)>=85 and int(candidate["market_value"] or 0)>=50_000_000
+        ]
+        elite_source_ids = {str(candidate["source_id"]) for candidate in elite_candidates}
+        regular_candidates = [
+            candidate for candidate in candidates if str(candidate["source_id"]) not in elite_source_ids
+        ]
+        random.shuffle(elite_candidates)
+        random.shuffle(regular_candidates)
+        candidates = elite_candidates + regular_candidates
         attempted_sources: set[str] = set()
         seller_adjustments: dict[str, int] = {}
         for _ in range(target_count):
             moved = False
             for candidate in candidates:
+                is_elite_candidate = (
+                    int(candidate["overall"] or 0)>=85 and int(candidate["market_value"] or 0)>=50_000_000
+                )
+                if is_elite_candidate and elite_generated>=elite_target_count:
+                    continue
                 source_id = str(candidate["source_id"])
                 if source_id in attempted_sources:
                     continue
@@ -8140,6 +8200,8 @@ def process_world_transfer_market(
                 buyer_source_id = str(buyer["source_id"])
                 seller_adjustments[buyer_source_id] = seller_adjustments.get(buyer_source_id, 0) + 1
                 generated += 1
+                if is_elite_candidate:
+                    elite_generated += 1
                 moved = True
                 break
             if not moved:
@@ -8191,6 +8253,20 @@ def _claim_transfer_market_day(
     return claimed is not None
 
 
+def _remaining_transfer_slots(conn: Connection, game_state_id: str, game_date: date) -> int:
+    row = conn.execute(
+        """SELECT
+               (SELECT count(*) FROM sm27_world_transfer_deals
+                WHERE game_state_id=%s AND proposed_on=%s
+                  AND stage IN ('pending_arrival','completed'))
+             + (SELECT count(*) FROM sm27_transfer_deals
+                WHERE game_state_id=%s AND proposed_on=%s
+                  AND stage IN ('pending_arrival','completed')) AS n""",
+        (game_state_id,game_date,game_state_id,game_date),
+    ).fetchone()
+    return max(0,25-int(row["n"] or 0))
+
+
 def process_ai_free_agent_signings(
     conn: Connection, game_state_id: str, game_date: date, managed_club_id: str
 ) -> int:
@@ -8225,6 +8301,9 @@ def process_ai_free_agent_signings(
     ).fetchall()
     if not buyers:
         return 0
+    daily_limit = min(2,_remaining_transfer_slots(conn,game_state_id,game_date))
+    if daily_limit<=0:
+        return 0
     free_agents=list(free_agents)
     random.shuffle(free_agents)
     signed=0
@@ -8255,7 +8334,7 @@ def process_ai_free_agent_signings(
                 continue
             positional_need=max(0,3-int(depth["n"] or 0))
             strength_gap=int(buyer["reputation"] or 40)-int(player["overall"] or 40)
-            chance=0.12+min(0.18,positional_need*0.06)+max(0,min(0.12,strength_gap*0.004))
+            chance=min(0.90,0.28+min(0.30,positional_need*0.10)+max(0,min(0.18,strength_gap*0.006)))
             candidates.append((chance,buyer,wage,signing_bonus))
         random.shuffle(candidates)
         for chance,buyer,wage,signing_bonus in candidates:
@@ -8279,9 +8358,20 @@ def process_ai_free_agent_signings(
             )
             buyer["budget"]=int(buyer["budget"] or 0)-signing_bonus
             buyer["squad_size"]=int(buyer["squad_size"] or 0)+1
+            conn.execute(
+                """INSERT INTO sm27_news_items
+                   (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+                   VALUES (%s,%s,'transfer',%s,%s,%s,%s)
+                   ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+                (game_state_id,"free-agent-agreed:"+str(player["id"]),
+                 player["name"]+" согласовал переход в "+buyer["name"],
+                 player["name"]+" согласовал контракт с клубом "+buyer["name"]+
+                 ". Прибытие ожидается "+arrival.isoformat()+".",
+                 game_date,player["external_id"]),
+            )
             signed+=1
             break
-        if signed>=2:
+        if signed>=daily_limit:
             break
     return signed
 
@@ -8647,7 +8737,9 @@ def process_career_transfer_market(
     window = _transfer_window_name(game_date)
     if not window:
         return
-    target_count = random.randint(1, 2)
+    target_count = min(random.randint(5, 6),_remaining_transfer_slots(conn,game_state_id,game_date))
+    elite_target_count = min(random.randint(1, 2),target_count)
+    elite_generated = 0
     generated = 0
     offers_generated = 0
     for _ in range(target_count):
@@ -8688,18 +8780,36 @@ def process_career_transfer_market(
                        AND active.player_source_id=p.external_id
                        AND active.stage IN ('club','player','pending_arrival')
                  )
-               ORDER BY (
-                   CASE WHEN coalesce(p.age,24)<=23 THEN 18 ELSE GREATEST(0,32-coalesce(p.age,32)) END
-                   + GREATEST(0,coalesce(p.potential,p.overall)-p.overall)*0.85
-                   + p.overall*0.10 + random()*10
-               ) DESC LIMIT 60""",
+               ORDER BY CASE
+                          WHEN coalesce(p.overall,0)>=85 AND coalesce(p.market_value,0)>=50000000
+                          THEN 0 ELSE 1 END,
+                        (
+                           CASE WHEN coalesce(p.age,24)<=23 THEN 18 ELSE GREATEST(0,32-coalesce(p.age,32)) END
+                           + GREATEST(0,coalesce(p.potential,p.overall)-p.overall)*0.85
+                           + p.overall*0.10 + random()*10
+                        ) DESC LIMIT 120""",
             (game_state_id, managed_club_id, game_date, game_date),
         ).fetchall()
         if not candidates:
             break
         moved = False
-        random.shuffle(candidates)
+        elite_candidates = [
+            candidate for candidate in candidates
+            if int(candidate["overall"] or 0)>=85 and int(candidate["market_value"] or 0)>=50_000_000
+        ]
+        elite_source_ids = {str(candidate["id"]) for candidate in elite_candidates}
+        regular_candidates = [
+            candidate for candidate in candidates if str(candidate["id"]) not in elite_source_ids
+        ]
+        random.shuffle(elite_candidates)
+        random.shuffle(regular_candidates)
+        candidates = elite_candidates + regular_candidates
         for candidate in candidates:
+            is_elite_candidate = (
+                int(candidate["overall"] or 0)>=85 and int(candidate["market_value"] or 0)>=50_000_000
+            )
+            if is_elite_candidate and elite_generated>=elite_target_count:
+                continue
             if int(candidate["squad_size"] or 0) <= 16:
                 continue
             remaining_squad = int(candidate["squad_size"] or 0) - int(candidate.get("pending_departures") or 0)
@@ -8858,6 +8968,8 @@ def process_career_transfer_market(
                  game_date, candidate["external_id"]),
             )
             generated += 1
+            if is_elite_candidate:
+                elite_generated += 1
             moved = True
             break
         if not moved:

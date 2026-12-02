@@ -1820,6 +1820,14 @@ body {
 .negotiation-user-club{border-color:rgba(65,217,139,.25);background:rgba(65,217,139,.055)}
 .negotiation-field{display:flex;flex-direction:column;gap:7px;margin:0 0 15px;color:#dfe9e3;font-size:12px;font-weight:700}
 .negotiation-field .search-input,.negotiation-field .select-input{width:100%;min-height:44px}
+.negotiation-exchange-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;max-height:240px;overflow:auto;padding:2px}
+.negotiation-exchange-choice{display:flex;align-items:center;gap:10px;min-width:0;padding:9px 10px;border:1px solid rgba(255,255,255,.09);border-radius:8px;background:rgba(255,255,255,.025);cursor:pointer}
+.negotiation-exchange-choice:has(input:checked){border-color:rgba(65,217,139,.55);background:rgba(65,217,139,.09)}
+.negotiation-exchange-choice input{width:18px;height:18px;flex:0 0 18px;accent-color:#41d98b}
+.negotiation-exchange-choice span{display:grid;gap:3px;min-width:0}
+.negotiation-exchange-choice b{font-size:11px;overflow-wrap:anywhere}
+.negotiation-exchange-choice small{font-size:9px;color:var(--muted,#9aaba2)}
+.negotiation-field[hidden]{display:none!important}
 .negotiation-fields-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
 .negotiation-player-summary{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:14px 16px;margin-bottom:18px;border-radius:10px;background:rgba(255,255,255,.045)}
 .negotiation-player-summary b{font-size:17px}
@@ -1832,6 +1840,7 @@ body {
  .market-negotiation-modal{width:100%;max-width:none;max-height:100dvh;height:100%;border-radius:0;padding:22px 16px calc(22px + env(safe-area-inset-bottom))}
  .negotiation-club-columns{grid-template-columns:1fr}
  .negotiation-fields-grid{grid-template-columns:1fr}
+ .negotiation-exchange-list{grid-template-columns:1fr;max-height:220px}
  .negotiation-player-summary{align-items:flex-start;flex-direction:column}
  .negotiation-actions{position:sticky;bottom:-22px;background:#0a1712;padding:14px 0 calc(14px + env(safe-area-inset-bottom))}
 }
@@ -1895,13 +1904,22 @@ body {
 .overview-competition-heading .tournament-mark{width:34px;height:34px;flex:0 0 34px}
 .overview-competition-heading select{max-width:48%;min-width:125px}
 .overview-standings-wrap{padding:0 12px 8px}
-.overview-standings-wrap .table-wrap{overflow-x:auto}
-.overview-standings-wrap .league-standings{min-width:640px}
-.overview-standings-wrap .league-standings th,.overview-standings-wrap .league-standings td{padding:7px 6px;font-size:10px}
-.overview-standings-wrap .league-standings .team-cell .crest{width:23px;height:23px;flex-basis:23px}
+.overview-standings-wrap .table-wrap{overflow:visible}
+.overview-standings-wrap .league-standings{width:100%;min-width:0;table-layout:fixed}
+.overview-standings-wrap .league-standings th,.overview-standings-wrap .league-standings td{padding:12.25px 10.5px;font-size:17.5px;line-height:1.35}
+.overview-standings-wrap .league-standings th:first-child,.overview-standings-wrap .league-standings td:first-child{width:42px}
+.overview-standings-wrap .league-standings th:nth-child(3),.overview-standings-wrap .league-standings td:nth-child(3){width:58px;text-align:center}
+.overview-standings-wrap .league-standings th:nth-child(4),.overview-standings-wrap .league-standings td:nth-child(4){width:78px;text-align:right}
+.overview-standings-wrap .league-standings .team-cell{min-width:0;gap:12px;white-space:normal;overflow-wrap:anywhere}
+.overview-standings-wrap .league-standings .team-cell .crest{width:40px;height:40px;flex:0 0 40px}
+.overview-standings-wrap .table-position{font-size:16px}
 .overview-standings-wrap .standings-form .form-square{width:8px;height:8px;flex-basis:8px}
 .overview-me-row{outline:1px solid rgba(65,217,139,.75);outline-offset:-1px}
+.overview-mini-table .league-standings{table-layout:fixed}
+.overview-mini-table .league-standings th:nth-child(2),.overview-mini-table .league-standings td:nth-child(2){width:auto;text-align:left}
+.overview-mini-table .league-standings td:nth-child(2){font-weight:700}
 .overview-table-position{padding:8px 5px;color:var(--green-bright);font-size:10px;font-weight:800;text-align:right}
+.transfer-fee-note{display:block;color:var(--muted);font-size:9px;white-space:normal;margin-top:3px}
 .overview-full-table{margin:0 14px 12px}
 .overview-theme-ucl{border-top-color:#5689f6;background:linear-gradient(145deg,rgba(28,55,111,.22),transparent 50%)}
 .overview-theme-uel{border-top-color:#f29a37;background:linear-gradient(145deg,rgba(130,73,17,.22),transparent 50%)}

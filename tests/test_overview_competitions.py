@@ -3,18 +3,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_overview_loads_all_competitions_and_shows_each_upcoming_fixture():
+def test_overview_loads_competitions_and_follows_upcoming_competition_without_extra_list():
     js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
     main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
     home=js.split("function renderHome(data)",1)[1].split("function renderSquad(",1)[0]
+    current=js.split("if (tab === 'home')",1)[1].split("} else if (tab === 'squad')",1)[0]
     assert "api('/api/tournaments')" in js
     assert "api('/api/fixtures?limit=400')" in js
-    assert "data.selectedCompetition=chosen" in js
-    assert "earliestCompetition" in js
-    assert "overview-tournament-select" in home
-    assert "Ближайшие матчи по турнирам" in home
-    assert "competitionRoundLabel(t,f)" in home
+    assert "earliestCompetition" in current
+    assert "const selectedCompetition = earliestCompetition" in current
+    assert "overview-tournament-select" not in home
+    assert "Ближайшие матчи по турнирам" not in home
     assert "competitionRoundLabel(matchTournament,match)" in home
+    assert "renderTournamentStandings(detail.standings||[],t,{managedClubId:save.managed_club_id,compact:true})" in home
     assert "AS is_managed" in main.split("def tournament_details(",1)[1].split("def standings(",1)[0]
 
 
@@ -23,6 +24,8 @@ def test_overview_standings_are_centred_on_managed_club_and_first_place_stays_at
     fn=js.split("function renderTournamentStandings(",1)[1].split("function renderTopTen(",1)[0]
     assert "managedIndex-3" in fn
     assert "allRows.slice(offset,offset+6)" in fn
+    assert "overview-compact-standings" in fn
+    assert "<th>И</th><th>ОЧКИ</th>" in fn
     assert "Math.max(0" in fn
     assert "options.managedClubId" in fn
 
@@ -39,12 +42,12 @@ def test_overview_cup_ties_are_highlighted_and_european_competitions_have_distin
 
 def test_overview_defaults_to_earliest_competition_and_featured_match_is_global():
     js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
-    home=js.split("function renderHome(data)",1)[1].split("function bindOverviewTournamentSelect",1)[0]
+    home=js.split("function renderHome(data)",1)[1].split("function renderSquad(",1)[0]
     current=js.split("if (tab === 'home')",1)[1].split("} else if (tab === 'squad')",1)[0]
     assert "const match=fixtures.find(f=>f.status==='scheduled')" in home
     assert "competitionRoundLabel(matchTournament,match)" in home
     assert "const earliestUpcoming = data.fixtures.find(item => item.status === 'scheduled')" in current
-    assert "|| earliestCompetition" in current
+    assert "const selectedCompetition = earliestCompetition" in current
     assert "ОБЩИЙ ЭТАП · ТУР " in js
 
 

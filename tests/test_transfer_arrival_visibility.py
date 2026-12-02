@@ -56,3 +56,39 @@ def test_turkish_nationality_variants_always_resolve_to_iso_tr():
     )[0]
     assert 'raw_key in {"turkey", "turkiye", "turkish", "tur"}' in flags
     assert 'return "tr"' in flags
+
+
+
+def test_multi_player_exchange_history_creates_a_zero_fee_row_for_every_outgoing_player():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    history = main.split('@app.get("/api/market/transfers")', 1)[1].split(
+        '@app.post("/api/market/incoming-offers/{offer_id}")', 1
+    )[0]
+    assert "CROSS JOIN LATERAL unnest(" in history
+    assert "0::bigint AS transfer_fee" in history
+    assert "buyer.name AS from_club" in history
+    assert "seller.name AS to_club" in history
+    assert 'item["is_exchange"]=True' in history
+
+
+def test_exchange_picker_can_add_and_remove_multiple_players_and_request_seller_cash():
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    css = (ROOT / "app" / "static" / "app.css").read_text(encoding="utf-8")
+    assert "data-exchange-player" in js
+    assert "selectedExchange().map(option=>option.value).slice(0,5)" in js
+    assert "Доплата с их стороны (€)" in js
+    assert "exchange_cash_from_seller" in js and "exchange_cash_from_seller" in main
+    assert "exchange_cash_from_seller=%s" in main
+    assert "net_cash = fee-seller_cash" in main
+    assert ".negotiation-exchange-choice:has(input:checked)" in css
+
+
+def test_ai_free_agent_agreement_is_visible_as_news_before_arrival():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    free_agents = main.split("def process_ai_free_agent_signings(", 1)[1].split(
+        "def ai_contract_renewal_probability(", 1
+    )[0]
+    assert "free-agent-agreed:" in free_agents
+    assert "daily_limit = min(2,_remaining_transfer_slots" in free_agents
+    assert "chance=min(0.90,0.28+" in free_agents

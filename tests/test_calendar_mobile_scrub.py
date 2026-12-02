@@ -22,3 +22,15 @@ def test_short_mobile_calendar_tap_still_selects_a_date():
     )[0]
     assert "state.selectedCalendarDate = button.dataset.calendarDate" in click_handler
     assert "renderCurrent()" in click_handler
+
+
+
+def test_calendar_results_update_visible_scores_without_reloading_the_tab():
+    source = Path("app/static/app.js").read_text(encoding="utf-8")
+    apply_results = source.split("function applyCalendarResults(results)", 1)[1].split(
+        "function setupCalendarInteractions()", 1
+    )[0]
+    assert 'dayCell?.querySelector(".calendar-day-score")' in apply_results
+    assert 'selectedMatch?.querySelector(".calendar-match-score")' in apply_results
+    assert "state.tabCache.fixtures = state.fixtures" in apply_results
+    assert "node.textContent = scoreText" in apply_results
