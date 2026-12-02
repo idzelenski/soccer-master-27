@@ -745,3 +745,15 @@
 - GitHub Actions run `46930530759` passed: **285 tests in 1.34s**, Python `compileall`, and `node --check app/static/app.js`.
 - Render deploy `dep-dc84sdd6e07s739k1nt0` is `live` on application commit `d6ff5efaed5a407d73e935a4704e001bdf1e0f21`. Logs confirm application startup and `GET /` returned `200 OK`.
 - The user's existing career was not reset as part of verification, so the exact post-migration reset duration has not been measured. The added indexes target the repeated foreign-key scans identified in the existing Neon schema; verify elapsed time on the next user-initiated reset.
+
+
+## 2026-12-02 — CALENDAR, OVERVIEW AND TRANSFER MARKET
+- Calendar result handling now updates both the fixture day cell and selected-match score immediately after the advance-to-date response. The in-memory fixture cache is updated at the same time.
+- Overview no longer shows the per-competition upcoming-match list or competition dropdown. The competition panel follows the tournament of the next scheduled fixture; the compact table has only position, club, games played and points, with no horizontal scrolling and approximately 1.75× row sizing.
+- World and career transfer generation now share a hard limit of 25 confirmed transfers per in-game date. The world market targets 14–17 moves and the career market targets 5–6, subject to remaining daily capacity. A small number of 85+ OVR / €50m+ transfers are prioritised, while the rest of the market remains mixed.
+- AI free-agent offers are more likely to complete and publish news immediately when agreed. Existing pending AI free-agent deals in the active career were backfilled into news without duplicates.
+- Exchange negotiations now use reversible checkbox selection for up to five players. Selecting at least one player reveals “Доплата с их стороны”; this amount is included in the net offer, club budget checks, and installment schedule.
+- Transfer history now creates a separate zero-fee outgoing record for each player included in an exchange. The incoming player retains the main transfer fee, and any seller-side cash contribution is also displayed.
+- Added idempotent additive migration `sql/030_exchange_seller_cash.sql`. Applied and verified in Neon: `sm27_transfer_deals.exchange_cash_from_seller BIGINT NOT NULL DEFAULT 0`; the nonnegative constraint was added; existing AI free-agent agreement news was backfilled. Verified active-save headlines include Jordan Henderson → Real Sociedad and Cole Palmer → U.S. Cremonese.
+- Regression checks: GitHub Actions run 46940333745 passed on commit `3f4de24256d1c1144f72e63011e6992d4c561a42`; 289 pytest tests passed and `node --check app/static/app.js` passed. Python compileall passed.
+- Deployment status: Render service `soccer-master-27` has auto-deploy enabled, but the latest observed live deploy remains `dep-dc852ijrjlhs738f7ghg` on commit `0ab00c2dafaba0e27ceeb387764462be1cddc475`. Do not claim the new app version is live until a Render deploy on the newer commit is confirmed.
