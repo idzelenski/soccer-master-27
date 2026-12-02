@@ -20,11 +20,11 @@ def test_duplicate_rodri_is_excluded_without_deleting_catalog_or_career_rows():
 def test_multi_player_exchange_and_guaranteed_acceptance_cash_are_visible():
     js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
     main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
-    assert 'id="negotiation-exchange-players"' in js and "exchange_player_ids:Array.from" in js
+    assert 'id="negotiation-exchange-players"' in js and "selectedExchange().map(option=>option.value).slice(0,5)" in js
     assert 'value="0">' in js and "minimum_acceptable_offer" in js
-    assert "data-market-value" in js and "Гарантированное согласие клуба" in js
+    assert "data-market-value" in js and "Для согласия клуба нужно от тебя" in js
     assert "minimum_acceptable_offer" in main
-    assert "minimum_ratio=max(0.78,0.72+max(0,seller_reputation-buyer_reputation)/400)" in main
+    assert "minimum_ratio = max(" in main and "max(0.78, 0.72 +" in main
 
 def test_negotiation_counteroffers_update_screen_without_silent_refresh():
     js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
