@@ -698,3 +698,10 @@
 - A second-yellow dismissal now records the second yellow event as well as the red event and increments the player's yellow-card count. Match player rows show card icons only (`🟨🟨🟥` etc.), without numeric suffixes.
 - Overview, tournament table and Other Tournaments screens now share competition-specific themes for the principal European leagues, domestic cups, Champions League, Europa League and Conference League; UEFA panels use their official competition marks as background artwork. The standings continue to centre the managed club while keeping first place at the top.
 - Added regression tests for the earliest upcoming competition, UEFA knockout brackets, scorer/assist formatting, card markers and all eight rounds of the four-pot draw. Source changes remain subject to CI and Render checks; no live deployment is claimed yet.
+
+
+## 2026-12-02 — FINAL VERIFICATION: UEFA DRAW AND MULTI-COMPETITION OVERVIEW
+- Code commit: `c8279dde4adf635444668f8ad5cc1b05387a7534`.
+- GitHub Actions run `46876515411` passed: 273 tests, `python -m compileall -q app scripts`, and `node --check app/static/app.js`.
+- Render service `soccer-master-27` did not auto-start a deploy after the verified source push despite autoDeploy being enabled. A manual deploy for the exact code commit `c8279dde4adf635444668f8ad5cc1b05387a7534` was started as `dep-dc80gv68bjmc73d3g0pg` on 2026-12-02 at 12:01 UTC. Its build completed successfully at 12:02:11 UTC; the last observed deploy state was `update_in_progress`, with no final `deploy_ended` event yet. Do not treat this as confirmed live until Render reports `live`.
+- No SQL migration, Neon data write, career reset, or modification of existing UEFA fixture rows was performed. New fixture schedules use the four-pot draw; existing schedules are preserved.
