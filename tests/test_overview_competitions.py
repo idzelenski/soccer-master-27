@@ -103,6 +103,7 @@ def test_tournament_endpoint_sql_has_no_unescaped_psycopg_percent_literals():
     main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
     endpoint=main.split('@app.get("/api/tournaments")',1)[1].split('@app.get("/api/tournaments/{tournament_id}")',1)[0]
     assert "LIKE '%" not in endpoint
+    assert "%" not in endpoint.replace("%s","").replace("%b","").replace("%t","")
     assert "position('super cup' in lower(t.name))>0" in endpoint
     assert "position('суперкубок' in lower(t.name))>0" in endpoint
 
