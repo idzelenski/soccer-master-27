@@ -642,3 +642,14 @@
 - GitHub Actions run 46733524192 completed successfully: Python compileall passed, 255 pytest tests passed, and Node `node --check app/static/app.js` passed.
 - No database migration or destructive SQL was executed in this follow-up. Existing career and catalog rows were preserved; the duplicate player is excluded at application level only.
 - Render service `soccer-master-27` remains on Free, with autoDeploy reported as enabled for main. At final verification the newest live deployment was still commit 3b84d7a4f63251d16f0e5e13233902e4a38c5a5c (deploy dep-dc7hc4mi0phs73bls0lg); no Render deployment for commit 2960512497870be7c0816268e8edea85dee91ca5 or its parent was listed. Production is therefore not confirmed to contain these latest changes; do not claim a live deploy.
+
+
+## 2026-12-02 — SIMULATION, LEAGUE TABLE, WORLD MARKET AND GRID FIXES
+- Render runtime logs at 2026-12-02 05:03:25 UTC confirmed the simulation failure: `update_matchday_tables()` assigned `club_tournaments.goal_difference`, which PostgreSQL defines as a generated column. Removed the manual assignment; the database recalculates it from goals for/against.
+- Fixed the Overview standings query to resolve the managed club's own `tournament_type='league'` membership and return only that league's clubs. Cup and continental competition entries can no longer be mixed into the league position/team count.
+- World transfer generation now targets 10–15 transfers per in-game day during January and summer transfer windows. The world-player candidate query runs once for the day (up to 240 candidates) and is reused for deal selection; same-day seller squad changes are tracked so a seller is not reduced below 17 players.
+- Removed the blocking world-market POST from first entry to the Transfers history tab. The tab now loads existing history directly; markets continue to process as the game date advances through simulation.
+- Removed the CSS-added white image background from club crests. Real crest wrappers are transparent, while missing-logo fallback badges retain their dark-green styling.
+- Fixed domestic-cup bracket spacing: the logo column matches the 42px crest width, with a 38px mobile layout, so names no longer overlap emblems.
+- Added regression assertions for generated-column safety, league-only Overview standings, nonblocking market-tab loading, world-transfer volume/query reuse, crest backgrounds and bracket spacing. No SQL migration or destructive career-data operation was required.
+- Application code and `summary.txt` have been updated together. CI and Render deployment verification are recorded in the follow-up entry once completed.

@@ -251,7 +251,7 @@ function crest(name, logo, size = 'normal') {
   const fallback = esc(initials(name));
   const selectedLogo = crestLogoOverride(name, logo);
   const safeLogo = typeof selectedLogo === 'string' && (/^https:\/\//i.test(selectedLogo) || selectedLogo.startsWith('/static/')) ? selectedLogo : '';
-  return '<span class="crest ' + (size === 'large' ? 'crest-large' : '') + '" role="img" aria-label="Эмблема ' + esc(name) + '">' +
+  return '<span class="crest ' + (size === 'large' ? 'crest-large' : '') + (safeLogo ? ' crest-has-logo' : '') + '" role="img" aria-label="Эмблема ' + esc(name) + '">' +
     '<span class="crest-fallback"' + (safeLogo ? ' hidden' : '') + '>' + fallback + '</span>' +
     (safeLogo ? '<img src="' + esc(safeLogo) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.previousElementSibling.hidden=false">' : '') +
     '</span>';
@@ -2878,7 +2878,6 @@ async function renderCurrent() {
       bindMarketPlayerRows();
       setupMarketScouting();
     } else if (tab === 'market-transfers') {
-      await api('/api/market/world-transfers/process',{method:'POST'});
       const payload=await api('/api/market/transfers');
       shell(renderMarketTransfers(payload),'Трансферы');
       bindMarketPlayerRows();

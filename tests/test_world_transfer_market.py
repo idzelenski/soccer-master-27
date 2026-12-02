@@ -34,7 +34,10 @@ def test_world_ai_market_uses_all_catalog_clubs_and_generates_cross_league_moves
     assert "target_flow.incoming" in helper
     assert "stage IN ('completed','pending_arrival')" in helper
     assert "target.squad_count" in helper
-    assert "target_count = random.randint(1, 2)" in helper
+    assert "target_count = random.randint(10, 15)" in helper
+    assert "LIMIT 240" in helper
+    assert helper.index("candidates = conn.execute") < helper.index("for _ in range(target_count)")
+    assert "attempted_sources" in helper
     assert "AND abs(coalesce(target.team_strength,50)-%s)<=22" in helper
     assert "pending.stage='pending_arrival'" in helper
     assert "arrival_on<=%s" in helper
