@@ -723,3 +723,16 @@
 - GitHub Actions run `46914600695` passed: 279 tests; Python compileall and JavaScript syntax check passed.
 - Render deploy `dep-dc83ibk9v7es73817hq0` completed successfully at 2026-12-02 15:29:37 UTC with status `live`, deploying the exact application commit above. Render logs confirm Uvicorn startup and `GET /` returned `200 OK`.
 - No database migration or Neon data mutation was performed. Existing careers and existing UEFA fixture rows were not reset or rewritten.
+
+
+## 2026-12-02 — TOURNAMENT 500, CAREER HEADER AND SIMULATION WORKLOAD
+- Merged PR #21; application commit: `fd2001b56f3ecc76572728b3682459ff2f2453f7`.
+- Fixed the recurring `GET /api/tournaments` HTTP 500. Render traceback identified Psycopg interpreting the raw percent wildcards in `LIKE '%super cup%'` as query placeholders. Replaced the test with `position(... in lower(t.name))`, and verified the equivalent ordered tournament query against Neon.
+- Extended `/api/me` with the managed club name, league, country and logo. The active saves in Neon all have a valid managed club; the “Без клуба” label was a frontend state symptom after the overview's `Promise.all` was rejected by the tournament 500.
+- Overview now loads dashboard/save data first and uses `Promise.allSettled` for optional news, tournaments and fixture requests, so one optional API failure no longer prevents the club header and dashboard shell from rendering.
+- Narrowed AI weekly training selection: for the newest active save checked, it is 31 managed-club players plus 182 AI players whose clubs completed matches since their last training date (about 213 candidates instead of scanning all 9,376 players in that save).
+- Batched player suspension return-date queries once per fixture rather than issuing one query per newly suspended player.
+- Added simulation stage timing logs: lineup preparation, match detail generation and persistence, with total runtime. Actual per-stage seconds are not claimed until a live simulation produces a measured log.
+- GitHub Actions: initial run `46925962493` caught one outdated assertion for the old `duration_ms` label. Updated it in PR #22; final run `46926422349` passed: **283 tests**, Python compileall and JavaScript syntax check.
+- Render deploy `dep-dc84euh7lnhs738rsi4g` is `live` on commit `fd2001b56f3ecc76572728b3682459ff2f2453f7`; logs confirm application startup and `GET /` returned `200 OK`. No SQL migration, Neon data write, or career reset was performed.
+- PR #22 changes only the CI assertion for the new simulation timing fields; production application code is already deployed from the preceding commit.
