@@ -705,3 +705,9 @@
 - GitHub Actions run `46876515411` passed: 273 tests, `python -m compileall -q app scripts`, and `node --check app/static/app.js`.
 - Render service `soccer-master-27` did not auto-start a deploy after the verified source push despite autoDeploy being enabled. A manual deploy for the exact code commit `c8279dde4adf635444668f8ad5cc1b05387a7534` was started as `dep-dc80gv68bjmc73d3g0pg` on 2026-12-02 at 12:01 UTC. Its build completed successfully at 12:02:11 UTC; the last observed deploy state was `update_in_progress`, with no final `deploy_ended` event yet. Do not treat this as confirmed live until Render reports `live`.
 - No SQL migration, Neon data write, career reset, or modification of existing UEFA fixture rows was performed. New fixture schedules use the four-pot draw; existing schedules are preserved.
+
+
+## 2026-12-02 — RENDER DEPLOYMENT CONFIRMED LIVE
+- Render deploy `dep-dc80gv68bjmc73d3g0pg` completed successfully at 2026-12-02 12:02:59 UTC with status `live`.
+- The live application commit is `c8279dde4adf635444668f8ad5cc1b05387a7534`; this is the verified source commit covered by GitHub Actions run `46876515411` (273 tests passed; Python compileall and JavaScript syntax check passed).
+- The follow-up commit updates only this summary file and is marked `[skip render]`; it does not change the live application code.
