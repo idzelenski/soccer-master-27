@@ -25,6 +25,7 @@ def test_multi_player_exchange_and_guaranteed_acceptance_cash_are_visible():
     assert "data-market-value" in js and "Для согласия клуба нужно от тебя" in js
     assert "minimum_acceptable_offer" in main
     assert "minimum_ratio = max(" in main and "max(0.78, 0.72 +" in main
+    assert "exchange_cash_from_seller" in main
 
 def test_negotiation_counteroffers_update_screen_without_silent_refresh():
     js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
