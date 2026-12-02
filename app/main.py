@@ -6304,22 +6304,38 @@ def advance_individual_training(
         """SELECT id,club_id,external_id,position,secondary_positions,overall,potential,age,
                   attributes,market_value,original_data,training_focus,training_progress,
                   training_last_date
-           FROM players
-           WHERE game_state_id=%s AND (%s::uuid IS NULL OR club_id=%s)
+           FROM players p
+           WHERE p.game_state_id=%s AND (%s::uuid IS NULL OR p.club_id=%s)
              AND (
                  (
-                     training_focus IS NOT NULL
-                     AND (training_last_date IS NULL
-                          OR training_last_date<=%s::date-interval '7 days')
+                     p.training_focus IS NOT NULL
+                     AND (p.training_last_date IS NULL
+                          OR p.training_last_date<=%s::date-interval '7 days')
                  )
                  OR (
-                     club_id IS NOT NULL AND %s::uuid IS NOT NULL
-                     AND club_id<>%s::uuid AND training_focus IS NULL
+                     p.club_id IS NOT NULL AND %s::uuid IS NOT NULL
+                     AND p.club_id<>%s::uuid AND p.training_focus IS NULL
                  )
              )
-             AND coalesce(original_data->>'roster_excluded','false')<>'true'
-           ORDER BY club_id,id""",
-        (game_state_id,club_id,club_id,training_date,managed_club_id,managed_club_id),
+             AND (
+                 %s::uuid IS NULL
+                 OR p.club_id=%s::uuid
+                 OR EXISTS (
+                     SELECT 1 FROM fixtures f
+                     WHERE f.game_state_id=p.game_state_id AND f.status='completed'
+                       AND (f.home_club_id=p.club_id OR f.away_club_id=p.club_id)
+                       AND f.match_date::date>coalesce(
+                           p.training_last_date,%s::date-interval '7 days'
+                       )
+                       AND f.match_date::date<=%s::date
+                 )
+             )
+             AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
+           ORDER BY p.club_id,p.id""",
+        (
+            game_state_id,club_id,club_id,training_date,managed_club_id,managed_club_id,
+            managed_club_id,managed_club_id,training_date,training_date,
+        ),
     ).fetchall()
     updates: list[tuple] = []
     field_focuses = ("pace","shooting","passing","dribbling","defending","physical")
