@@ -1982,9 +1982,12 @@ function renderCupBracket(matches, tournamentId, overview = false) {
 function renderTable(tournaments, detail = null, detailError = '', selectionKey = 'selectedTournamentId') {
   const competitionOrder = item => {
     const name=String(item.name||'').toLowerCase();
-    if (item.tournament_type==='league' && String(item.continent||'').toUpperCase()!=='UEFA') return 0;
+    const code=String(item.code||'').toUpperCase();
+    const isEuropean=/champions league|europa league|conference league/.test(name) ||
+      /^SM27-(UCL|UEL|UECL)$/.test(code) || item.tournament_type==='continental_cup';
+    if (item.tournament_type==='league' && !isEuropean) return 0;
     if (/super cup|supercup|суперкубок/.test(name)) return 3;
-    if (String(item.continent||'').toUpperCase()==='UEFA') return 1;
+    if (isEuropean) return 1;
     if (item.tournament_type==='domestic_cup') return 2;
     return 4;
   };
