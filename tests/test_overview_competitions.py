@@ -127,3 +127,13 @@ def test_ai_training_only_scans_players_in_clubs_with_recent_completed_fixtures(
     assert "f.status='completed'" in fn
     assert "f.home_club_id=p.club_id OR f.away_club_id=p.club_id" in fn
     assert "p.training_last_date" in fn
+
+
+def test_match_simulation_batches_suspension_return_date_queries_and_profiles_stages():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    detail=main.split("def _record_match_detail(",1)[1].split("def update_players_after_matchday(",1)[0]
+    simulation=main.split("def simulate_matchday(",1)[1].split("def publish_2026_ballondor_news(",1)[0]
+    assert "return_offsets: dict[str, int]" in detail
+    assert "FROM (VALUES " in detail
+    assert "return_row = conn.execute(" not in detail
+    assert "lineups_ms=%.1f detail_ms=%.1f persist_ms=%.1f total_ms=%.1f" in simulation
