@@ -653,3 +653,11 @@
 - Fixed domestic-cup bracket spacing: the logo column matches the 42px crest width, with a 38px mobile layout, so names no longer overlap emblems.
 - Added regression assertions for generated-column safety, league-only Overview standings, nonblocking market-tab loading, world-transfer volume/query reuse, crest backgrounds and bracket spacing. No SQL migration or destructive career-data operation was required.
 - Application code and `summary.txt` have been updated together. CI and Render deployment verification are recorded in the follow-up entry once completed.
+
+
+## 2026-12-02 — FINAL CI AND RENDER DEPLOYMENT STATUS FOR SIMULATION/MARKET/UI FIXES
+- Final application/test commit: `d7cfd0783b9102fda2c8947deafe7207f14f7c0a` (main).
+- GitHub Actions run `46815251919` completed successfully: `259 passed in 1.09s`; Python `compileall` and JavaScript `node --check app/static/app.js` both passed.
+- The initial CI runs exposed a Python indentation issue in the extracted buyer query and one stale test that still expected a blocking market-processing POST. Both were corrected before the successful run.
+- Render service still reports `autoDeploy=yes` on `main`, but the latest deploy list at final verification still shows live commit `e340b5e398c013bbb980450a20ddcc1c229e6fb7` (`dep-dc7q6ql9el5s738te320`, 2026-12-02 04:50:57 UTC). No deploy for `d7cfd0783b9102fda2c8947deafe7207f14f7c0a` was present. The new code is CI-verified in GitHub but **not confirmed live on Render**; production behavior remains unverified until the matching commit is deployed and smoke-tested.
+- No Neon schema or career data was modified in this work. The simulation fix removes an invalid generated-column assignment in application code only.
