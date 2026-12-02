@@ -108,7 +108,7 @@ def test_fixture_details_liverpool_and_premier_league_marks_and_favicon_are_wire
     assert "LIVERPOOL_BIRD_LOGO" in js
     assert "liverpool" in js and "crestLogoOverride" in js
     assert 'return "https://commons.wikimedia.org/wiki/Special:FilePath/Pl-logo-light.svg"' in main
-    assert "LIVERPOOL_BIRD_LOGO = 'https://media.api-sports.io/football/teams/40.png'" in js
+    assert "LIVERPOOL_BIRD_LOGO = 'https://raw.githubusercontent.com/JoseArroyave/football-logos/main/logos/england/Liverpool_FC.svg'" in js
     assert "/static/favicon.svg" in html
     assert (ROOT / "app" / "static" / "favicon.svg").exists()
 
@@ -193,7 +193,7 @@ def test_liverpool_crest_uses_verified_api_football_logo():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert "media.api-sports.io/football/teams/40.png" in main
-    assert "media.api-sports.io/football/teams/40.png" in js
+    assert "Liverpool_FC.svg" in js
 
 
 def test_young_regular_good_performers_can_gain_ovr_even_with_low_condition():
@@ -586,7 +586,9 @@ def test_domestic_cups_use_one_bracket_engine_and_include_the_full_championship(
     bracket=main.split("def advance_domestic_cup_bracket(",1)[1].split(
         "CORE_EUROPEAN_LEAGUES = (",1
     )[0]
-    assert "timedelta(days=10)" in bracket
+    assert "_domestic_cup_stage_date(" in bracket
+    assert "timedelta(days=14)" in bracket
+    assert "timedelta(days=10)" not in bracket
     assert "reschedule_fixtures_with_rest(" not in bracket
     assert "home_penalties" in bracket and "away_penalties" in bracket
 
@@ -729,9 +731,10 @@ def test_secondary_division_never_relegates_without_a_real_third_tier():
     assert "tournament?.has_lower_division && position>teamCount-3" in zone
 
 
-def test_cup_stage_selector_only_exposes_current_and_drawn_next_round():
+def test_cup_stage_selector_exposes_all_rounds_including_previous_stages():
     js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
     selector=js.split("function renderCupBracket(",1)[1].split("function renderTable(",1)[0]
     assert "const firstPending=" in selector
-    assert "availableIndices=[activeIndex,...(sortedRounds[activeIndex+1]?[activeIndex+1]:[])]" in selector
-    assert "availableIndices.map(index=>" in selector
+    assert "const stageOptions=sortedRounds.map((_,index)=>index).map(index=>" in selector
+    assert "const selectedIndex=sortedRounds.some((_,index)=>index===storedIndex)?storedIndex:activeIndex;" in selector
+    assert "availableIndices" not in selector

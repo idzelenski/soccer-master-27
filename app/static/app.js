@@ -1436,7 +1436,8 @@ function setupCalendarInteractions() {
         advancedDate = String(result.game_date || key).slice(0,10);
         if (state.save) state.save.game_date = advancedDate;
         applyCalendarResults(result.results || []);
-        if (result.manager_result) lastManagerResult = result.manager_result;
+        const ownMatch = result.manager_result || (result.results || []).slice(-1)[0];
+        if (result.manager_result && ownMatch) lastManagerResult = ownMatch;
         return result;
       };
       let cursor = new Date(start);
