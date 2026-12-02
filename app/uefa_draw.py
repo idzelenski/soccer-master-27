@@ -89,7 +89,7 @@ def _orient_cross_matches(
         graph[b].append(backward)
         return forward
 
-    choices: list[tuple[list[int], list[int]]] = []
+    choices: list[tuple[list[int], list[int]] | None] = [None] * game_count
     game_order = list(range(game_count))
     rng.shuffle(game_order)
     for index in game_order:
@@ -99,7 +99,7 @@ def _orient_cross_matches(
         rng.shuffle(options)
         edge_a = add_edge(game_start + index, club_start + club_index[options[0][0]], 1)
         edge_b = add_edge(game_start + index, club_start + club_index[options[1][0]], 1)
-        choices.append((edge_a, edge_b))
+        choices[index] = (edge_a, edge_b)
     for club in clubs:
         add_edge(club_start + club_index[club], sink, int(target_home[club]))
 
@@ -128,7 +128,10 @@ def _orient_cross_matches(
     oriented: list[tuple[str, str] | None] = [None] * game_count
     for index, (a, b, round_index) in enumerate(games):
         # A saturated game->club edge identifies the selected home side.
-        first, second = choices[index]
+        selected = choices[index]
+        if selected is None:
+            return None
+        first, second = selected
         if first[2] == 0:
             home = clubs[first[0] - club_start]
         elif second[2] == 0:
@@ -279,8 +282,8 @@ def _validate_draw(
         if home_counts[club] != expected_matches // 2:
             raise ValueError(f"UEFA club {club} has an invalid home-match count")
         if expected_matches == 6:
-            if [*home_by_pot[club]] != [1] * 6:
-                raise ValueError(f"UEFA club {club} must host one opponent from each pot")
+            if [home_by_pot[club][i] + away_by_pot[club][i] for i in range(6)] != [1] * 6:
+                raise ValueError(f"UEFA club {club} must face one opponent from every pot")
             opponent_pots = [pot_by_club[opponent] for opponent in opponents[club]]
             if sorted(opponent_pots) != list(range(6)):
                 raise ValueError(f"UEFA club {club} must face one opponent from every pot")
