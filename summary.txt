@@ -736,3 +736,12 @@
 - GitHub Actions: initial run `46925962493` caught one outdated assertion for the old `duration_ms` label. Updated it in PR #22; final run `46926422349` passed: **283 tests**, Python compileall and JavaScript syntax check.
 - Render deploy `dep-dc84euh7lnhs738rsi4g` is `live` on commit `fd2001b56f3ecc76572728b3682459ff2f2453f7`; logs confirm application startup and `GET /` returned `200 OK`. No SQL migration, Neon data write, or career reset was performed.
 - PR #22 changes only the CI assertion for the new simulation timing fields; production application code is already deployed from the preceding commit.
+
+## 2026-12-02 — FIX OVERVIEW FIXTURES AND SPEED UP CAREER RESET
+- Application commit: `d6ff5efaed5a407d73e935a4704e001bdf1e0f21`. The overview now finds the earliest scheduled fixture in `data.fixtures`, the value populated by the `Promise.allSettled` result; this removes the undefined `fixtures` reference and the resulting overview crash.
+- Added regression coverage for the overview variable scope and reset-performance indexes. Updated the old overview test expectation in test-only commit `78b34f613e0c70c40f1b681a028b21f3d0734ca7` (`[skip render]`).
+- Added idempotent migration `sql/029_career_reset_fk_indexes.sql` with 11 supporting indexes for previously unindexed foreign-key columns in fixture statistics, match events, fixtures and player/club relations. The migration only adds indexes; no career, player, fixture or match-result rows were deleted or rewritten.
+- Neon confirms migration `029_career_reset_fk_indexes.sql` applied at `2026-12-02 16:59:13 UTC` and all 11 indexes exist.
+- GitHub Actions run `46930530759` passed: **285 tests in 1.34s**, Python `compileall`, and `node --check app/static/app.js`.
+- Render deploy `dep-dc84sdd6e07s739k1nt0` is `live` on application commit `d6ff5efaed5a407d73e935a4704e001bdf1e0f21`. Logs confirm application startup and `GET /` returned `200 OK`.
+- The user's existing career was not reset as part of verification, so the exact post-migration reset duration has not been measured. The added indexes target the repeated foreign-key scans identified in the existing Neon schema; verify elapsed time on the next user-initiated reset.
