@@ -71,15 +71,17 @@ def _intra_pot_pairs(
     return pairs if pair_remaining(clubs) else None
 
 
-def _orient_cross_matches(
-    games: list[tuple[str, str, int]], target_home: Mapping[str, int],
+def _orient_six_pot_matches(
+    games: list[tuple[str, str, int]], pot_by_club: Mapping[str, int],
     rng: random.Random,
 ) -> list[tuple[str, str]] | None:
-    """Choose one home side per game with exactly 2/3 cross-game homes per club."""
-    clubs = sorted(target_home)
+    """Orient matches so every club hosts exactly one game in each paired-pot group."""
+    clubs = sorted(pot_by_club)
     club_index = {club: index for index, club in enumerate(clubs)}
-    game_count, club_count = len(games), len(clubs)
-    source, game_start, club_start, sink = 0, 1, 1 + game_count, 1 + game_count + club_count
+    game_count = len(games)
+    group_count = len(clubs) * 3
+    source, game_start, group_start = 0, 1, 1 + game_count
+    sink = group_start + group_count
     graph: list[list[list[int]]] = [[] for _ in range(sink + 1)]
 
     def add_edge(a: int, b: int, cap: int) -> list[int]:
@@ -95,13 +97,15 @@ def _orient_cross_matches(
     for index in game_order:
         add_edge(source, game_start + index, 1)
         a, b, _ = games[index]
-        options = [(a, b), (b, a)]
+        a_group = club_index[a] * 3 + pot_by_club[b] // 2
+        b_group = club_index[b] * 3 + pot_by_club[a] // 2
+        options = [(a_group, b_group), (b_group, a_group)]
         rng.shuffle(options)
-        edge_a = add_edge(game_start + index, club_start + club_index[options[0][0]], 1)
-        edge_b = add_edge(game_start + index, club_start + club_index[options[1][0]], 1)
+        edge_a = add_edge(game_start + index, group_start + options[0][0], 1)
+        edge_b = add_edge(game_start + index, group_start + options[1][0], 1)
         choices[index] = (edge_a, edge_b)
-    for club in clubs:
-        add_edge(club_start + club_index[club], sink, int(target_home[club]))
+    for group_index in range(group_count):
+        add_edge(group_start + group_index, sink, 1)
 
     flow = 0
     while flow < game_count:
@@ -126,16 +130,15 @@ def _orient_cross_matches(
         flow += 1
 
     oriented: list[tuple[str, str] | None] = [None] * game_count
-    for index, (a, b, round_index) in enumerate(games):
-        # A saturated game->club edge identifies the selected home side.
+    for index, (a, b, _) in enumerate(games):
         selected = choices[index]
         if selected is None:
             return None
         first, second = selected
         if first[2] == 0:
-            home = clubs[first[0] - club_start]
+            home = a if first[0] == group_start + club_index[a] * 3 + pot_by_club[b] // 2 else b
         elif second[2] == 0:
-            home = clubs[second[0] - club_start]
+            home = a if second[0] == group_start + club_index[a] * 3 + pot_by_club[b] // 2 else b
         else:
             return None
         away = b if home == a else a
@@ -176,37 +179,33 @@ def _build_six_pot_draw(
             break
         else:
             intra_pairs: list[tuple[str, str, int]] = []
-            target_home: dict[str, int] = {}
             valid = True
-            for pot_index, pot in enumerate(seeded_pots):
+            for pot in seeded_pots:
                 pairs = _intra_pot_pairs(pot, country_by_club, attempt_rng)
                 if pairs is None:
                     valid = False
                     break
-                for first, second in pairs:
-                    # first needs two homes in cross-pot games and is at home intra-pot.
-                    if attempt_rng.random() < 0.5:
-                        home_two, away_three = first, second
-                    else:
-                        home_two, away_three = second, first
-                    target_home[home_two] = 2
-                    target_home[away_three] = 3
-                    intra_pairs.append((home_two, away_three, 5))
+                intra_pairs.extend((first, second, 5) for first, second in pairs)
             if not valid:
                 continue
-            flat_cross = [game for round_games in cross_rounds for game in round_games]
-            oriented = _orient_cross_matches(flat_cross, target_home, attempt_rng)
+            pot_by_club = {
+                club: pot_index
+                for pot_index, pot in enumerate(seeded_pots)
+                for club in pot
+            }
+            flat_games = [game for round_games in cross_rounds for game in round_games] + intra_pairs
+            oriented = _orient_six_pot_matches(flat_games, pot_by_club, attempt_rng)
             if oriented is None:
                 continue
-            # The orientation helper returns games in its shuffled flow order;
-            # recover their round from the undirected fixture identity.
             oriented_by_pair = {frozenset((a, b)): (a, b) for a, b in oriented}
             rounds: list[list[tuple[str, str]]] = []
             for round_games in cross_rounds:
                 rounds.append([
                     oriented_by_pair[frozenset((a, b))] for a, b, _ in round_games
                 ])
-            rounds.append([(a, b) for a, b, _ in intra_pairs])
+            rounds.append([
+                oriented_by_pair[frozenset((a, b))] for a, b, _ in intra_pairs
+            ])
             _validate_draw(rounds, seeded_pots, 6, country_by_club)
             return rounds
     raise ValueError("Не удалось составить жеребьёвку Лиги конференций без клубов из одной страны")
@@ -284,9 +283,11 @@ def _validate_draw(
         if expected_matches == 6:
             if [home_by_pot[club][i] + away_by_pot[club][i] for i in range(6)] != [1] * 6:
                 raise ValueError(f"UEFA club {club} must face one opponent from every pot")
-            opponent_pots = [pot_by_club[opponent] for opponent in opponents[club]]
-            if sorted(opponent_pots) != list(range(6)):
-                raise ValueError(f"UEFA club {club} must face one opponent from every pot")
+            for pair_start in (0, 2, 4):
+                if home_by_pot[club][pair_start] + home_by_pot[club][pair_start+1] != 1:
+                    raise ValueError(f"UEFA club {club} must host one match in each paired-pot group")
+                if away_by_pot[club][pair_start] + away_by_pot[club][pair_start+1] != 1:
+                    raise ValueError(f"UEFA club {club} must play away once in each paired-pot group")
         elif home_by_pot[club] != [1] * 4 or away_by_pot[club] != [1] * 4:
             raise ValueError(f"UEFA club {club} must play one home and one away against every pot")
 
