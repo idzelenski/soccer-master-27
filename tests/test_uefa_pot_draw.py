@@ -29,6 +29,10 @@ def test_uefa_four_pot_draw_has_eight_matches_per_club_and_four_home_away():
             assert opponents_by_pot == Counter({0: 2, 1: 2, 2: 2, 3: 2})
             assert sum(home == club for home, _ in matches) == 4
             assert sum(away == club for _, away in matches) == 4
+            home_by_pot = Counter(club_to_pot[away] for home, away in matches if home == club)
+            away_by_pot = Counter(club_to_pot[home] for home, away in matches if away == club)
+            assert home_by_pot == Counter({0: 1, 1: 1, 2: 1, 3: 1})
+            assert away_by_pot == Counter({0: 1, 1: 1, 2: 1, 3: 1})
 
 
 def test_uefa_four_pot_draw_is_deterministic_and_rejects_invalid_pots():

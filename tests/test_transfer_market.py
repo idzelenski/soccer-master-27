@@ -10,7 +10,7 @@ def test_press_feed_is_on_overview_not_a_separate_tab():
     assert '"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"' in main
     assert '"Pragma": "no-cache"' in main
     assert "Новости СМИ" in js
-    assert "renderNewsCards(data.news || [])" in js
+    assert "renderNewsCards(data.news||[])" in js
     assert "api('/api/news?limit=8')" in js
     assert "['news','Новости СМИ']" not in js
     assert "if (tab === 'news')" not in js

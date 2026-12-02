@@ -736,5 +736,6 @@ def test_cup_stage_selector_exposes_all_rounds_including_previous_stages():
     selector=js.split("function renderCupBracket(",1)[1].split("function renderTable(",1)[0]
     assert "const firstPending=" in selector
     assert "const stageOptions=sortedRounds.map((_,index)=>index).map(index=>" in selector
-    assert "const selectedIndex=sortedRounds.some((_,index)=>index===storedIndex)?storedIndex:activeIndex;" in selector
+    assert "const selectedIndex=overview?activeIndex:(sortedRounds.some((_,index)=>index===storedIndex)?storedIndex:activeIndex);" in selector
+    assert "managedPending" in selector
     assert "availableIndices" not in selector

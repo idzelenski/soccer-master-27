@@ -10187,8 +10187,7 @@ def tournament_details(
     is_knockout_cup = tournament_type in {"domestic_cup", "continental_cup"}
     tournament_format = tournament.get("format") or {}
     is_uefa_swiss = (
-        str(tournament.get("continent") or "").upper() == "UEFA"
-        and isinstance(tournament_format, dict)
+        isinstance(tournament_format, dict)
         and tournament_format.get("competition_format") == "uefa_swiss"
     )
     if is_knockout_cup or is_uefa_swiss:

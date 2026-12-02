@@ -9,7 +9,8 @@ def test_overview_loads_all_competitions_and_shows_each_upcoming_fixture():
     home=js.split("function renderHome(data)",1)[1].split("function renderSquad(",1)[0]
     assert "api('/api/tournaments')" in js
     assert "api('/api/fixtures?limit=400')" in js
-    assert "data.selectedCompetition.id" in js
+    assert "data.selectedCompetition = chosen" in js
+    assert "earliestCompetition" in js
     assert "overview-tournament-select" in home
     assert "Ближайшие матчи по турнирам" in home
     assert "f.matchday" in home and "f.stage" in home

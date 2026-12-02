@@ -54,6 +54,9 @@ def build_uefa_pot_draw(
     appearances: dict[str, list[int]] = {club_id: [] for club_id in flattened}
     opponents: dict[str, list[str]] = {club_id: [] for club_id in flattened}
     home_counts = {club_id: 0 for club_id in flattened}
+    home_by_pot = {club_id: [0, 0, 0, 0] for club_id in flattened}
+    away_by_pot = {club_id: [0, 0, 0, 0] for club_id in flattened}
+    pot_by_club = {str(club_id): pot_index for pot_index, pot in enumerate(seeded_pots) for club_id in pot}
     for round_index, games in enumerate(rounds):
         if len(games) != 18:
             raise ValueError(f"UEFA round {round_index + 1} must contain 18 matches")
@@ -63,6 +66,8 @@ def build_uefa_pot_draw(
             opponents[home_id].append(away_id)
             opponents[away_id].append(home_id)
             home_counts[home_id] += 1
+            home_by_pot[home_id][pot_by_club[away_id]] += 1
+            away_by_pot[away_id][pot_by_club[home_id]] += 1
     for club_id in flattened:
         if len(appearances[club_id]) != 8 or len(set(appearances[club_id])) != 8:
             raise ValueError(f"UEFA club {club_id} does not play exactly once per round")
@@ -70,4 +75,6 @@ def build_uefa_pot_draw(
             raise ValueError(f"UEFA club {club_id} has a duplicate opponent")
         if home_counts[club_id] != 4:
             raise ValueError(f"UEFA club {club_id} must have four home matches")
+        if home_by_pot[club_id] != [1, 1, 1, 1] or away_by_pot[club_id] != [1, 1, 1, 1]:
+            raise ValueError(f"UEFA club {club_id} must play one home and one away against every pot")
     return rounds

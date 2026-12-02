@@ -530,10 +530,14 @@ function competitionTheme(t) {
   if(/belgian pro league|pro league/.test(name)&&(/belgium|belgique/.test(country)||code.includes('BEL')))return 'belgian';
   return 'league';
 }
+function isUefaCompetition(t) {
+  return t?.format?.competition_format==='uefa_swiss'
+    || /champions league|europa league|conference league/.test(String(t?.name||'').toLowerCase());
+}
 function competitionRoundLabel(t, fixture) {
   if(!fixture)return '';
   const stage=String(fixture.stage||'');
-  if(String(t?.continent||'').toUpperCase()==='UEFA' && /league phase/i.test(stage)){
+  if(isUefaCompetition(t) && /league phase/i.test(stage)){
     return 'ОБЩИЙ ЭТАП · ТУР '+(fixture.matchday||'—');
   }
   if(t?.tournament_type==='league')return 'ТУР '+(fixture.matchday||'—');
@@ -561,12 +565,15 @@ function renderHome(data) {
   const matchTheme=competitionTheme(matchTournament);
   const matchCard=match?'<section class="panel hero-match overview-hero-match overview-theme-'+matchTheme+'"><div class="match-top"><span class="live-tag">СЛЕДУЮЩИЙ МАТЧ · '+esc(round)+'</span><span class="match-date">'+dateLabel(match.match_date)+'</span></div><div class="overview-match-competition">'+tournamentMark(matchTournament?.name||match.tournament_name,matchTournament?.logo_url||match.tournament_logo)+'<b>'+esc(matchTournament?.name||match.tournament_name||'ТУРНИР')+'</b></div><div class="match-teams"><div class="match-team">'+crest(match.home_name,match.home_logo,'large')+'<b>'+esc(match.home_name)+'</b><small>'+(match.is_home?'Хозяева':'Гости')+'</small></div><div class="vs">VS</div><div class="match-team">'+crest(match.away_name,match.away_logo,'large')+'<b>'+esc(match.away_name)+'</b><small>'+(match.is_home?'Гости':'Хозяева')+'</small></div></div><div class="match-bottom"><small>Время продолжить сезон</small><button class="btn-primary" id="advance-game" type="button">Сыграть матч →</button></div></section>':'<section class="panel hero-match"><div class="empty-state">Запланированных матчей нет.</div></section>';
   const isCup=['domestic_cup','continental_cup'].includes(t?.tournament_type)
-    ||(String(t?.continent||'').toUpperCase()==='UEFA'&&Array.isArray(detail.matches)&&detail.matches.length>0);
+    ||(isUefaCompetition(t)&&Array.isArray(detail.matches)&&detail.matches.length>0);
   const theme=competitionTheme(t);
+  const selectedStandings=detail.standings||[];
+  const managedStandingIndex=selectedStandings.findIndex(row=>String(row.club_id||row.id)===String(save.managed_club_id));
+  const overviewPosition=!isCup&&managedStandingIndex>=0?managedStandingIndex+1:null;
   const tournamentView=t?'<section class="panel overview-competition-panel overview-theme-'+theme+'"><div class="overview-competition-heading"><div>'+tournamentMark(t.name,t.logo_url)+'<span><b>'+esc(t.name)+'</b><small>'+esc(t.season||save.season||'')+' · '+Number(t.teams||0)+' команд</small></span></div><select class="select-input" id="overview-tournament-select" aria-label="Выбрать турнир">'+competitions.map(item=>'<option value="'+esc(item.id)+'" '+(String(item.id)===String(t.id)?'selected':'')+'>'+esc(item.name)+'</option>').join('')+'</select></div>'+(isCup?'<div class="overview-cup-grid">'+renderCupBracket(detail.matches,t.id,true)+'</div>':'<div class="overview-standings-wrap">'+renderTournamentStandings(detail.standings||[],t,{managedClubId:save.managed_club_id,compact:true})+'</div>')+'<button class="btn-quiet overview-full-table" data-nav="table" type="button">Открыть турнир полностью →</button></section>':'';
   return `${pageHead('ЦЕНТР УПРАВЛЕНИЯ','Добро пожаловать, '+(state.manager?.name||'тренер'),`${esc(save.club_name)} · ${esc(save.league)} · ${dateLabel(save.game_date)}`)}
     <div class="grid-main"><div>${matchCard}<section class="panel overview-all-matches"><div class="panel-head"><h3>Ближайшие матчи по турнирам</h3><span>${matchCards?' '+competitions.length+' ТУРНИРОВ':'НЕТ МАТЧЕЙ'}</span></div><div class="overview-next-competition-list">${matchCards||'<div class="empty-state">Нет запланированных матчей</div>'}</div></section>
-    <div class="stats-strip"><div class="stat-card"><span>МЕСТО В ЛИГЕ</span><b>${data.my_position||'—'}<small style="font-size:11px;color:var(--muted)"> / ${data.standings.length}</small></b><small>Текущая позиция</small></div><div class="stat-card"><span>СОСТАВ</span><b>${data.squad.players}</b><small>Игроков в команде</small></div><div class="stat-card"><span>СРЕДНИЙ OVERALL</span><b>${data.squad.avg_overall||'—'}</b><small>Оценка Soccer Master</small></div></div>
+    <div class="stats-strip"><div class="stat-card"><span>МЕСТО В ТУРНИРЕ</span><b>${overviewPosition||'—'}<small style="font-size:11px;color:var(--muted)"> / ${isCup?'—':selectedStandings.length}</small></b><small>Текущая позиция</small></div><div class="stat-card"><span>СОСТАВ</span><b>${data.squad.players}</b><small>Игроков в команде</small></div><div class="stat-card"><span>СРЕДНИЙ OVERALL</span><b>${data.squad.avg_overall||'—'}</b><small>Оценка Soccer Master</small></div></div>
     <section class="panel office-news-panel" style="margin-top:17px"><div class="panel-head"><h3>Новости СМИ</h3><span>${(data.news||[]).length} НОВОСТЕЙ</span></div><section class="news-feed">${renderNewsCards(data.news||[])}</section></section></div><div class="overview-right-column">${tournamentView}</div></div>`;
 }
 
@@ -1995,7 +2002,7 @@ function renderTable(tournaments, detail = null, detailError = '', selectionKey 
   const teamStats = detail.teams || [];
   const theme = competitionTheme(t);
   const themedSelector = selector.replace('class="panel tournament-selector"','class="panel tournament-selector tournament-theme-'+theme+'"');
-  const isUefaKnockout = String(t.continent||'').toUpperCase()==='UEFA' && Array.isArray(detail.matches) && detail.matches.length>0;
+  const isUefaKnockout = isUefaCompetition(t) && Array.isArray(detail.matches) && detail.matches.length>0;
   if (t.tournament_type === 'domestic_cup' || t.tournament_type === 'continental_cup' || isUefaKnockout) {
     return `${pageHead('СОРЕВНОВАНИЯ','Кубок','Сетка национального кубка и результаты раундов.')}
       ${themedSelector}
