@@ -43,7 +43,7 @@ def test_overview_defaults_to_earliest_competition_and_featured_match_is_global(
     current=js.split("if (tab === 'home')",1)[1].split("} else if (tab === 'squad')",1)[0]
     assert "const match=fixtures.find(f=>f.status==='scheduled')" in home
     assert "competitionRoundLabel(matchTournament,match)" in home
-    assert "const earliestUpcoming = fixtures.find(item => item.status === 'scheduled')" in current
+    assert "const earliestUpcoming = data.fixtures.find(item => item.status === 'scheduled')" in current
     assert "|| earliestCompetition" in current
     assert "ОБЩИЙ ЭТАП · ТУР " in js
 
