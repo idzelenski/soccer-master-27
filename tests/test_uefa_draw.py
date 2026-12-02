@@ -77,6 +77,30 @@ def test_europa_and_champions_league_draws_remain_eight_matches_and_country_safe
     _assert_no_country_clashes(rounds, countries)
 
 
+
+def test_eight_match_draw_handles_realistic_country_distribution():
+    country_counts = [
+        ("England", 5), ("Spain", 5), ("Germany", 4), ("Italy", 4),
+        ("France", 3), ("Norway", 2), ("Turkey", 2), ("Netherlands", 2),
+        ("Portugal", 2), ("Greece", 1), ("Belgium", 1), ("Austria", 1),
+        ("Azerbaijan", 1), ("Ukraine", 1), ("Czechia", 1), ("Slovakia", 1),
+    ]
+    country_by_club = {}
+    pots = [[] for _ in range(4)]
+    index = 0
+    for country, count in country_counts:
+        for _ in range(count):
+            pot_index = index % 4
+            club_id = f"realistic-{index}"
+            pots[pot_index].append(club_id)
+            country_by_club[club_id] = country
+            index += 1
+
+    rounds = build_uefa_pot_draw(pots, 20261204, country_by_club)
+
+    assert len(rounds) == 8
+    _assert_no_country_clashes(rounds, country_by_club)
+
 def test_conference_league_rejects_wrong_pot_sizes():
     with pytest.raises(ValueError):
         build_uefa_pot_draw([[f"{pot}-{club}" for club in range(12)] for pot in range(3)], 1)
