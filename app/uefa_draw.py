@@ -211,13 +211,7 @@ def _build_six_pot_draw(
     raise ValueError("Не удалось составить жеребьёвку Лиги конференций без клубов из одной страны")
 
 
-def _build_four_pot_draw_unchecked(
-    pots: Sequence[Sequence[str]], seed: int,
-) -> list[list[tuple[str, str]]]:
-    rng = random.Random(int(seed))
-    seeded_pots = [list(map(str, pot)) for pot in pots]
-    for pot in seeded_pots:
-        rng.shuffle(pot)
+def _build_four_pot_draw_from_order(seeded_pots: Sequence[Sequence[str]]) -> list[list[tuple[str, str]]]:
     rounds: list[list[tuple[str, str]]] = [[] for _ in range(8)]
     for pot in seeded_pots:
         for home_index, away_index in ((0, 1), (2, 3), (4, 5), (6, 7)):
@@ -245,6 +239,73 @@ def _build_four_pot_draw_unchecked(
                 home_id, away_id = (upper_id, lower_id) if upper_hosts else (lower_id, upper_id)
                 rounds[round_index].append((home_id, away_id))
     return rounds
+
+
+def _build_four_pot_draw_unchecked(
+    pots: Sequence[Sequence[str]], seed: int,
+) -> list[list[tuple[str, str]]]:
+    rng = random.Random(int(seed))
+    seeded_pots = [list(map(str, pot)) for pot in pots]
+    for pot in seeded_pots:
+        rng.shuffle(pot)
+    return _build_four_pot_draw_from_order(seeded_pots)
+
+
+def _country_clashes(
+    rounds: Sequence[Sequence[tuple[str, str]]], country_by_club: Mapping[str, str] | None,
+) -> int:
+    if not country_by_club:
+        return 0
+    return sum(
+        1 for games in rounds for home, away in games
+        if _country(country_by_club, home)
+        and _country(country_by_club, home) == _country(country_by_club, away)
+    )
+
+
+def _build_country_safe_four_pot_draw(
+    pots: Sequence[Sequence[str]], seed: int, country_by_club: Mapping[str, str],
+) -> list[list[tuple[str, str]]] | None:
+    rng = random.Random(int(seed))
+    best_score = 10**9
+    best_rounds = None
+    # Simulated annealing repairs country clashes by swapping seeded clubs only
+    # inside their own pots; all UEFA pot and home/away constraints stay intact.
+    for restart in range(18):
+        ordered = [list(map(str, pot)) for pot in pots]
+        for pot in ordered:
+            rng.shuffle(pot)
+        rounds = _build_four_pot_draw_from_order(ordered)
+        score = _country_clashes(rounds, country_by_club)
+        if score < best_score:
+            best_score, best_rounds = score, rounds
+        if score == 0:
+            return rounds
+        steps = 5000
+        for step in range(steps):
+            pot_index = rng.randrange(4)
+            left, right = rng.sample(range(9), 2)
+            ordered[pot_index][left], ordered[pot_index][right] = (
+                ordered[pot_index][right], ordered[pot_index][left]
+            )
+            candidate = _build_four_pot_draw_from_order(ordered)
+            candidate_score = _country_clashes(candidate, country_by_club)
+            if candidate_score <= score:
+                accept = True
+            else:
+                temperature = max(0.08, 1.25 * (1 - step / steps))
+                accept = rng.random() < __import__("math").exp((score-candidate_score)/temperature)
+            if accept:
+                rounds, score = candidate, candidate_score
+                if score < best_score:
+                    best_score, best_rounds = score, rounds
+                if score == 0:
+                    return rounds
+            else:
+                ordered[pot_index][left], ordered[pot_index][right] = (
+                    ordered[pot_index][right], ordered[pot_index][left]
+                )
+    return best_rounds if best_score == 0 else None
 
 
 def _validate_draw(
@@ -304,11 +365,12 @@ def build_uefa_pot_draw(
         return _build_six_pot_draw(pots, seed, country_by_club)
     if len(pots) != 4 or any(len(pot) != 9 for pot in pots):
         raise ValueError("UEFA draw requires four pots of nine or six pots of six clubs")
-    for attempt in range(20000 if country_by_club else 1):
-        rounds = _build_four_pot_draw_unchecked(pots, int(seed) + attempt * 104729)
-        try:
+    if country_by_club:
+        rounds = _build_country_safe_four_pot_draw(pots, seed, country_by_club)
+        if rounds is not None:
             _validate_draw(rounds, pots, 8, country_by_club)
             return rounds
-        except ValueError:
-            continue
-    raise ValueError("Не удалось составить жеребьёвку еврокубка без клубов из одной страны")
+        raise ValueError("Не удалось составить жеребьёвку еврокубка без клубов из одной страны")
+    rounds = _build_four_pot_draw_unchecked(pots, seed)
+    _validate_draw(rounds, pots, 8, None)
+    return rounds
