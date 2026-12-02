@@ -7341,7 +7341,7 @@ def _record_match_detail(
             for player_id, offset in return_offsets.items()
             for value in (player_id, offset)
         ]
-        return_rows = conn.execute(
+        return_sql = (
             """SELECT affected.player_id,
                       (
                         SELECT f.match_date::date
@@ -7353,7 +7353,10 @@ def _record_match_detail(
                         ORDER BY f.match_date
                         OFFSET affected.suspension_offset LIMIT 1
                       ) AS return_date
-               FROM (VALUES {values_sql}) AS affected(player_id,suspension_offset)
+               FROM (VALUES """ + values_sql + """) AS affected(player_id,suspension_offset)"""
+        )
+        return_rows = conn.execute(
+            return_sql,
             [save["id"],fixture["tournament_id"],fixture["season"],match_date,*values_params],
         ).fetchall()
         for row in return_rows:
