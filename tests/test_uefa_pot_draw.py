@@ -42,3 +42,11 @@ def test_uefa_four_pot_draw_is_deterministic_and_rejects_invalid_pots():
         build_uefa_pot_draw(pots[:3], 42)
     with pytest.raises(ValueError):
         build_uefa_pot_draw([pots[0], pots[1], pots[2], pots[0]], 42)
+
+
+def test_all_three_uefa_competitions_use_eight_matches_per_club():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app"/"main.py").read_text(encoding="utf-8")
+    competitions=source.split("UEFA_COMPETITIONS = (",1)[1].split(")",1)[0]
+    assert competitions.count(", 8)") == 3
+    assert ", 6)" not in competitions
