@@ -74,3 +74,16 @@ def test_overview_and_tournament_pages_have_league_specific_themes():
     assert "function competitionTheme(t)" in js
     for theme in ("pl","laliga","bundesliga","seriea","ligue1","rpl","ucl","uel","uecl"):
         assert f"tournament-theme-{theme}" in js or f"overview-theme-{theme}" in css
+
+
+def test_career_table_dropdown_defaults_to_domestic_league_then_europe_then_cups():
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    sort_fn=js.split("function sortCareerTournaments(",1)[1].split("function renderTable(",1)[0]
+    current=js.split("} else if (tab === 'table' || tab === 'other-tournaments')",1)[1].split("} else if (tab === 'transfers')",1)[0]
+    assert "type==='league'&&!isUefaCompetition(t)" in sort_fn
+    assert "if(isUefaCompetition(t))return 1" in sort_fn
+    assert "type==='domestic_cup'||type==='continental_cup'" in sort_fn
+    assert "type.includes('super')" in sort_fn
+    assert "sortCareerTournaments(allRows.filter(item => item.is_participant))" in current
+    select=js.split("async function selectClub(",1)[1].split("const CAREER_NAV_GROUPS",1)[0]
+    assert "state.selectedTournamentId=null" in select
