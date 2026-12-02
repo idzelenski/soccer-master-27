@@ -7310,6 +7310,7 @@ def _record_match_detail(
             (save["id"], fixture["tournament_id"], fixture["season"], disciplined_ids),
         ).fetchall()
         existing_discipline = {str(row["player_id"]): dict(row) for row in existing_rows}
+    return_offsets: dict[str, int] = {}
     for player_id in disciplined_ids:
         current = existing_discipline.get(player_id)
         old_yellows = int(current["yellow_cards"]) if current else 0
@@ -7322,26 +7323,43 @@ def _record_match_detail(
             red_reason_by_player.get(player_id) if player_id in red_by_player
             else "Пятая жёлтая карточка в турнире" if added_ban else None
         )
-        return_row = None
         if added_ban:
-            return_row = conn.execute(
-                """SELECT match_date::date AS return_date
-                   FROM fixtures
-                   WHERE game_state_id=%s AND tournament_id=%s AND season=%s AND status='scheduled'
-                     AND match_date::date>%s
-                     AND (home_club_id=(SELECT club_id FROM players WHERE id=%s)
-                          OR away_club_id=(SELECT club_id FROM players WHERE id=%s))
-                   ORDER BY match_date OFFSET %s LIMIT 1""",
-                (save["id"],fixture["tournament_id"],fixture["season"],match_date,player_id,player_id,old_suspensions + added_ban),
-            ).fetchone()
+            return_offsets[player_id] = old_suspensions + added_ban
         discipline_changes[player_id] = {
             "yellow_cards": old_yellows + added_yellows,
             "red_cards": old_reds + added_reds,
             "suspension_matches": old_suspensions + added_ban,
             "added_ban": added_ban,
             "suspension_reason": ban_reason,
-            "suspension_return_date": return_row["return_date"] if return_row else None,
+            "suspension_return_date": None,
         }
+    # Resolve all new suspension return dates with one database round trip.
+    if return_offsets and fixture.get("tournament_id"):
+        values_sql = ", ".join(["(%s::uuid,%s::int)"] * len(return_offsets))
+        values_params = [
+            value
+            for player_id, offset in return_offsets.items()
+            for value in (player_id, offset)
+        ]
+        return_rows = conn.execute(
+            """SELECT affected.player_id,
+                      (
+                        SELECT f.match_date::date
+                        FROM fixtures f
+                        JOIN players p ON p.id=affected.player_id AND p.game_state_id=f.game_state_id
+                        WHERE f.game_state_id=%s AND f.tournament_id=%s AND f.season=%s
+                          AND f.status='scheduled' AND f.match_date::date>%s
+                          AND (f.home_club_id=p.club_id OR f.away_club_id=p.club_id)
+                        ORDER BY f.match_date
+                        OFFSET affected.suspension_offset LIMIT 1
+                      ) AS return_date
+               FROM (VALUES {values_sql}) AS affected(player_id,suspension_offset)
+            [save["id"],fixture["tournament_id"],fixture["season"],match_date,*values_params],
+        ).fetchall()
+        for row in return_rows:
+            player_id = str(row["player_id"])
+            if player_id in discipline_changes:
+                discipline_changes[player_id]["suspension_return_date"] = row["return_date"]
     if discipline_changes:
         with conn.cursor() as cursor:
             cursor.executemany(
