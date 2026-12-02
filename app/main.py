@@ -7876,52 +7876,52 @@ def process_world_transfer_market(
                     continue
                 value = int(candidate["market_value"] or 0)
                 base_fee = max(50000, int(value * random.uniform(0.78, 1.12)))
-            buyer_candidates = conn.execute(
-                """WITH club_transfer_flow AS (
-                       SELECT club_source_id,sum(incoming)::int AS incoming,sum(outgoing)::int AS outgoing
-                       FROM (
-                           SELECT to_club_source_id AS club_source_id,1 AS incoming,0 AS outgoing
-                           FROM sm27_world_transfer_deals
-                           WHERE game_state_id=%s AND stage IN ('completed','pending_arrival')
-                             AND deal_type='permanent'
-                           UNION ALL
-                           SELECT from_club_source_id AS club_source_id,0 AS incoming,1 AS outgoing
-                           FROM sm27_world_transfer_deals
-                           WHERE game_state_id=%s AND stage IN ('completed','pending_arrival')
-                             AND deal_type='permanent'
-                       ) movement GROUP BY club_source_id
-                   )
-                   SELECT target.source_id,target.club_name,target.league_name,target.country,target.continent,
-                          coalesce(target.league_level,1)::int AS buyer_league_level,
-                           coalesce(target.team_strength,50)::int AS strength,
-                          (SELECT count(*) FROM world_player_catalog positional
-                           WHERE positional.club_source_id=target.source_id
-                             AND positional.position=%s)::int AS position_depth
-                   FROM sm27_club_pool target
-                   LEFT JOIN club_transfer_flow target_flow ON target_flow.club_source_id=target.source_id
-                   WHERE target.has_squad IS TRUE
-                     AND target.source_id<>%s
-                     AND target.league_code<>%s
-                     AND (coalesce(target.squad_count,0)+coalesce(target_flow.incoming,0)-coalesce(target_flow.outgoing,0)) BETWEEN 17 AND 31
-                     AND abs(coalesce(target.team_strength,50)-%s)<=22
-                     AND coalesce(target.team_strength,50)>=%s-18
-                     AND coalesce(target.team_strength,50)<=%s+22
-                     AND GREATEST(
-                           2000000::bigint,
-                           coalesce(target.team_strength,50)::bigint *
-                           coalesce(target.team_strength,50)::bigint * 18000
-                         ) >= %s
-                     AND (SELECT count(*) FROM world_player_catalog positional
-                          WHERE positional.club_source_id=target.source_id
-                            AND positional.position=%s) <= CASE WHEN %s='GK' THEN 2 ELSE 4 END
-                   ORDER BY position_depth,abs(coalesce(target.team_strength,50)-%s),random()
-                   LIMIT 24""",
-                (game_state_id,game_state_id,candidate["position"],
-                 candidate["seller_source_id"], candidate["seller_league_code"],
-                 candidate["seller_strength"], candidate["overall"],
-                 candidate["overall"], fee, candidate["position"],
-                 candidate["position"], candidate["seller_strength"]),
-            ).fetchall()
+                buyer_candidates = conn.execute(
+                    """WITH club_transfer_flow AS (
+                           SELECT club_source_id,sum(incoming)::int AS incoming,sum(outgoing)::int AS outgoing
+                           FROM (
+                               SELECT to_club_source_id AS club_source_id,1 AS incoming,0 AS outgoing
+                               FROM sm27_world_transfer_deals
+                               WHERE game_state_id=%s AND stage IN ('completed','pending_arrival')
+                                 AND deal_type='permanent'
+                               UNION ALL
+                               SELECT from_club_source_id AS club_source_id,0 AS incoming,1 AS outgoing
+                               FROM sm27_world_transfer_deals
+                               WHERE game_state_id=%s AND stage IN ('completed','pending_arrival')
+                                 AND deal_type='permanent'
+                           ) movement GROUP BY club_source_id
+                       )
+                       SELECT target.source_id,target.club_name,target.league_name,target.country,target.continent,
+                              coalesce(target.league_level,1)::int AS buyer_league_level,
+                               coalesce(target.team_strength,50)::int AS strength,
+                              (SELECT count(*) FROM world_player_catalog positional
+                               WHERE positional.club_source_id=target.source_id
+                                 AND positional.position=%s)::int AS position_depth
+                       FROM sm27_club_pool target
+                       LEFT JOIN club_transfer_flow target_flow ON target_flow.club_source_id=target.source_id
+                       WHERE target.has_squad IS TRUE
+                         AND target.source_id<>%s
+                         AND target.league_code<>%s
+                         AND (coalesce(target.squad_count,0)+coalesce(target_flow.incoming,0)-coalesce(target_flow.outgoing,0)) BETWEEN 17 AND 31
+                         AND abs(coalesce(target.team_strength,50)-%s)<=22
+                         AND coalesce(target.team_strength,50)>=%s-18
+                         AND coalesce(target.team_strength,50)<=%s+22
+                         AND GREATEST(
+                               2000000::bigint,
+                               coalesce(target.team_strength,50)::bigint *
+                               coalesce(target.team_strength,50)::bigint * 18000
+                             ) >= %s
+                         AND (SELECT count(*) FROM world_player_catalog positional
+                              WHERE positional.club_source_id=target.source_id
+                                AND positional.position=%s) <= CASE WHEN %s='GK' THEN 2 ELSE 4 END
+                       ORDER BY position_depth,abs(coalesce(target.team_strength,50)-%s),random()
+                       LIMIT 24""",
+                    (game_state_id,game_state_id,candidate["position"],
+                     candidate["seller_source_id"], candidate["seller_league_code"],
+                     candidate["seller_strength"], candidate["overall"],
+                     candidate["overall"], base_fee, candidate["position"],
+                     candidate["position"], candidate["seller_strength"]),
+                ).fetchall()
                 buyer = None
                 final_fee = base_fee
                 for target in buyer_candidates:
