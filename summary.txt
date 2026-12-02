@@ -721,5 +721,5 @@
 - Match simulation writes player statistics, events and injury updates in batches. Recent-form aggregation is restricted to players who appeared in the current simulation batch; redundant transfer-market and Ballon d'Or processing was removed from the date-advance path.
 - Tournament selector order is now domestic league → European competition → domestic cup → super cup.
 - GitHub Actions run `46914600695` passed: 279 tests; Python compileall and JavaScript syntax check passed.
-- Render deploy `dep-dc83ibk9v7es73817hq0` targets the exact application commit above. Its latest observed status at the time of this summary update is `build_in_progress`; do not treat it as live until Render reports `live`.
+- Render deploy `dep-dc83ibk9v7es73817hq0` completed successfully at 2026-12-02 15:29:37 UTC with status `live`, deploying the exact application commit above. Render logs confirm Uvicorn startup and `GET /` returned `200 OK`.
 - No database migration or Neon data mutation was performed. Existing careers and existing UEFA fixture rows were not reset or rewritten.
