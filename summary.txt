@@ -671,3 +671,11 @@
 - Liverpool's forced 64px PNG was replaced with its verified SVG crest from the same football-logos source used for the other Premier League club marks. General club crest image padding was removed so vector logos use the full display area.
 - Added regression tests for stage history visibility, cup-round dates, league-only matchday selection, live date advancement/stop guards, and vector logo rendering. No SQL migration, DB write, or career reset is required.
 - CI and production deploy status for this code change will be recorded after verification.
+
+
+## 2026-12-02 — FINAL CI AND RENDER STATUS: CUP/CALENDAR/UI FIXES
+- Application source commit: `933f54214f0443b24e1dbf422cfb723f098e2f54` on `main`.
+- GitHub Actions run `46865925624` completed successfully: `264 passed in 2.11s`; Python `compileall` and `node --check app/static/app.js` both passed.
+- Follow-up CI run corrected outdated assertions that still required the old Liverpool 64px PNG, ten-day cup-round interval, and current/next-only stage selector. The match notification fallback was retained while showing only the managed club's result.
+- Render service still has `autoDeploy=yes` on `main`, but the latest deployment history available after this commit still shows live commit `09a94cbf938c59fca574d92482e6bf65317fad37` (`dep-dc7qn0jm8hqs73dbbj4g`, deployment completed 2026-12-02 05:25:29 UTC). No Render deployment for `933f54214f0443b24e1dbf422cfb723f098e2f54` is present. The cup/calendar fixes are committed and CI-verified, but are **not confirmed live on Render**.
+- No SQL migration or Neon data mutation was used. Existing cup fixture schedules are adjusted only by application code when the career next advances; a cup stage with any completed match is deliberately left unchanged.
