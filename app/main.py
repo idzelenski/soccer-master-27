@@ -2394,11 +2394,7 @@ def create_uefa_league_phase_schedule(
     seed = int(hashlib.sha256(
         f"{game_state_id}:{tournament_id}:{season}:uefa-four-pots".encode("utf-8")
     ).hexdigest()[:8],16)
-    pots = [
-        [team_ids[index:index+9][pot_index] for index in range(4)]
-        for pot_index in range(4)
-        for _ in [0]
-    ]
+    pots = [team_ids[pot_index*9:(pot_index+1)*9] for pot_index in range(4)]
     rounds = build_uefa_pot_draw(pots,seed)
     rows=[]
     first_date=uefa_league_phase_start_date(season,start_date)
