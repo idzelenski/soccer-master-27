@@ -10188,13 +10188,14 @@ def tournament_details(
                 """SELECT f.id,f.matchday,f.stage,f.match_date::date AS match_date,
                           f.status,f.home_score,f.away_score,f.home_penalties,f.away_penalties,
                           home.name AS home_name,home.logo_url AS home_logo,
-                          away.name AS away_name,away.logo_url AS away_logo
+                          away.name AS away_name,away.logo_url AS away_logo,
+                          (f.home_club_id=%s OR f.away_club_id=%s) AS is_managed
                    FROM fixtures f
                    JOIN clubs home ON home.id=f.home_club_id AND home.game_state_id=f.game_state_id
                    JOIN clubs away ON away.id=f.away_club_id AND away.game_state_id=f.game_state_id
                    WHERE f.game_state_id=%s AND f.tournament_id=%s AND f.season=%s
                    ORDER BY f.matchday,f.match_date,f.id""",
-                (save["id"],tournament_id,save["season"]),
+                (save["id"],tournament_id,save["season"],save["managed_club_id"],save["managed_club_id"]),
             ).fetchall()
         ]
     totals = conn.execute(

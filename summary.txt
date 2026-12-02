@@ -679,3 +679,12 @@
 - Follow-up CI run corrected outdated assertions that still required the old Liverpool 64px PNG, ten-day cup-round interval, and current/next-only stage selector. The match notification fallback was retained while showing only the managed club's result.
 - Render service still has `autoDeploy=yes` on `main`, but the latest deployment history available after this commit still shows live commit `09a94cbf938c59fca574d92482e6bf65317fad37` (`dep-dc7qn0jm8hqs73dbbj4g`, deployment completed 2026-12-02 05:25:29 UTC). No Render deployment for `933f54214f0443b24e1dbf422cfb723f098e2f54` is present. The cup/calendar fixes are committed and CI-verified, but are **not confirmed live on Render**.
 - No SQL migration or Neon data mutation was used. Existing cup fixture schedules are adjusted only by application code when the career next advances; a cup stage with any completed match is deliberately left unchanged.
+
+
+## 2026-12-02 — OVERVIEW PER-COMPETITION CONTEXT AND MANAGED-CLUB HIGHLIGHT
+- Overview loads all competitions the managed club participates in and upcoming fixtures across all tournaments. A compact list shows the next match in each competition with the actual league round or cup/European stage. The featured next match follows the selected competition rather than always showing a league fixture.
+- Added a competition selector to the Overview. League selections show that competition's own table; domestic and continental cup selections show a compact, scrollable knockout bracket. League, Champions League, Europa League, Conference League and domestic cup panels use distinct visual themes.
+- The Overview table is centered on the managed club (three rows above and two below when possible); first place stays at the top. Full standings remain available in the full tournament page.
+- Cup fixture details now identify the managed club's ties; the bracket highlights those matches.
+- Added regression tests for multi-competition next fixtures, centered standings and cup highlights / competition themes. No schema migration or Neon data mutation.
+- CI and Render deployment status will be recorded after verification.

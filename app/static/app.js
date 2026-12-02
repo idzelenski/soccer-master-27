@@ -511,22 +511,42 @@ async function restartCareer() {
   } catch(err){toast(err.message,true);if(button)button.disabled=false;}
 }
 function renderHome(data) {
-  const save = data.save;
-  const match = data.next_match;
-  const matchCard = match ? `<section class="panel hero-match">
-    <div class="match-top"><span class="live-tag">СЛЕДУЮЩИЙ МАТЧ · ТУР ${esc(match.matchday||'—')}</span><span class="match-date">${dateLabel(match.match_date)}</span></div>
-    <div class="match-teams"><div class="match-team">${crest(match.home_name, match.home_logo, 'large')}<b>${esc(match.home_name)}</b><small>${match.is_home?'Хозяева':'Гости'}</small></div><div class="vs">VS</div><div class="match-team">${crest(match.away_name, match.away_logo, 'large')}<b>${esc(match.away_name)}</b><small>${match.is_home?'Гости':'Хозяева'}</small></div></div>
-    <div class="match-bottom"><small>Время продолжить сезон</small><button class="btn-primary" id="advance-game" type="button">Сыграть тур →</button></div>
-  </section>` : `<section class="panel hero-match"><div class="match-top"><span class="live-tag">СЕЗОН</span><span class="match-date">${esc(save.season || '—')}</span></div><div class="empty-state"><strong>Матчи сезона завершены</strong>Новая глава начнётся со следующего сезона.</div></section>`;
-  const standingRows = data.standings.slice(0,6).map((row,index) => `<tr class="${row.name===save.club_name?'me-row':''}"><td>${index+1}</td><td><div class="team-cell">${crest(row.name, row.logo_url)}${esc(row.name)}</div></td><td>${row.played}</td><td>${row.goal_difference || 0}</td><td><b>${row.points}</b></td></tr>`).join('');
-  return `${pageHead('ЦЕНТР УПРАВЛЕНИЯ', 'Добро пожаловать, '+(state.manager?.name || 'тренер'), `${esc(save.club_name)} · ${esc(save.league)} · ${dateLabel(save.game_date)}`)}
-    <div class="grid-main"><div>${matchCard}<div class="stats-strip">
-      <div class="stat-card"><span>МЕСТО В ЛИГЕ</span><b>${data.my_position || '—'}<small style="font-size:11px;color:var(--muted)"> / ${data.standings.length}</small></b><small>Текущая позиция</small></div>
-      <div class="stat-card"><span>СОСТАВ</span><b>${data.squad.players}</b><small>Игроков в команде</small></div>
-      <div class="stat-card"><span>СРЕДНИЙ OVERALL</span><b>${data.squad.avg_overall || '—'}</b><small>Оценка Soccer Master</small></div>
-    </div><section class="panel office-news-panel" style="margin-top:17px"><div class="panel-head"><h3>Новости СМИ</h3><span>${(data.news || []).length} НОВОСТЕЙ</span></div><section class="news-feed">${renderNewsCards(data.news || [])}</section></section></div>
-    <section class="panel"><div class="panel-head"><h3>Турнирная таблица</h3><button class="btn-quiet" data-nav="table" type="button">Вся таблица →</button></div><div class="table-wrap"><table><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>РМ</th><th>О</th></tr></thead><tbody>${standingRows || '<tr><td colspan="5">Таблица пока пустая</td></tr>'}</tbody></table></div></section></div>`;
+  const save=data.save, competitions=data.competitions||[], fixtures=data.fixtures||[];
+  const matchCards=competitions.map(t=>{
+    const f=fixtures.find(row=>String(row.tournament_id)===String(t.id)&&row.status==='scheduled');
+    if(!f)return '';
+    const round=t.tournament_type==='league'?'ТУР '+(f.matchday||'—'):(f.stage||t.name);
+    return '<article class="overview-next-competition"><div class="overview-next-competition-mark">'+tournamentMark(t.name,t.logo_url)+'</div><div class="overview-next-competition-info"><b>'+esc(t.name)+'</b><span>'+esc(round)+' · '+dateLabel(f.match_date)+'</span><small>'+esc(f.home_name)+' — '+esc(f.away_name)+'</small></div><strong>'+(f.is_home?'Д':'В')+'</strong></article>';
+  }).filter(Boolean).join('');
+  const t=data.selectedCompetition, detail=data.selectedCompetitionDetail||{};
+  const match=t?fixtures.find(f=>String(f.tournament_id)===String(t.id)&&f.status==='scheduled'):null;
+  const round=match?(t.tournament_type==='league'?'ТУР '+(match.matchday||'—'):(match.stage||t.name)):'';
+  const matchCard=match?'<section class="panel hero-match overview-hero-match"><div class="match-top"><span class="live-tag">СЛЕДУЮЩИЙ МАТЧ · '+esc(round)+'</span><span class="match-date">'+dateLabel(match.match_date)+'</span></div><div class="overview-match-competition">'+tournamentMark(t.name,t.logo_url)+'<b>'+esc(t.name)+'</b></div><div class="match-teams"><div class="match-team">'+crest(match.home_name,match.home_logo,'large')+'<b>'+esc(match.home_name)+'</b><small>'+(match.is_home?'Хозяева':'Гости')+'</small></div><div class="vs">VS</div><div class="match-team">'+crest(match.away_name,match.away_logo,'large')+'<b>'+esc(match.away_name)+'</b><small>'+(match.is_home?'Гости':'Хозяева')+'</small></div></div><div class="match-bottom"><small>Время продолжить сезон</small><button class="btn-primary" id="advance-game" type="button">Сыграть матч →</button></div></section>':'<section class="panel hero-match"><div class="empty-state">В выбранном турнире следующих матчей нет.</div></section>';
+  const isCup=['domestic_cup','continental_cup'].includes(t?.tournament_type);
+  const theme=isCup?'cup':/champions league/i.test(t?.name||'')?'ucl':/europa league/i.test(t?.name||'')?'uel':/conference league/i.test(t?.name||'')?'uecl':'league';
+  const tournamentView=t?'<section class="panel overview-competition-panel overview-theme-'+theme+'"><div class="overview-competition-heading"><div>'+tournamentMark(t.name,t.logo_url)+'<span><b>'+esc(t.name)+'</b><small>'+esc(t.season||save.season||'')+' · '+Number(t.teams||0)+' команд</small></span></div><select class="select-input" id="overview-tournament-select" aria-label="Выбрать турнир">'+competitions.map(item=>'<option value="'+esc(item.id)+'" '+(String(item.id)===String(t.id)?'selected':'')+'>'+esc(item.name)+'</option>').join('')+'</select></div>'+(isCup?'<div class="overview-cup-grid">'+renderCupBracket(detail.matches,t.id,true)+'</div>':'<div class="overview-standings-wrap">'+renderTournamentStandings(detail.standings||[],t,{managedClubId:save.managed_club_id,compact:true})+'</div>')+'<button class="btn-quiet overview-full-table" data-nav="table" type="button">Открыть турнир полностью →</button></section>':'';
+  return `${pageHead('ЦЕНТР УПРАВЛЕНИЯ','Добро пожаловать, '+(state.manager?.name||'тренер'),`${esc(save.club_name)} · ${esc(save.league)} · ${dateLabel(save.game_date)}`)}
+    <div class="grid-main"><div>${matchCard}<section class="panel overview-all-matches"><div class="panel-head"><h3>Ближайшие матчи по турнирам</h3><span>${matchCards?' '+competitions.length+' ТУРНИРОВ':'НЕТ МАТЧЕЙ'}</span></div><div class="overview-next-competition-list">${matchCards||'<div class="empty-state">Нет запланированных матчей</div>'}</div></section>
+    <div class="stats-strip"><div class="stat-card"><span>МЕСТО В ЛИГЕ</span><b>${data.my_position||'—'}<small style="font-size:11px;color:var(--muted)"> / ${data.standings.length}</small></b><small>Текущая позиция</small></div><div class="stat-card"><span>СОСТАВ</span><b>${data.squad.players}</b><small>Игроков в команде</small></div><div class="stat-card"><span>СРЕДНИЙ OVERALL</span><b>${data.squad.avg_overall||'—'}</b><small>Оценка Soccer Master</small></div></div>
+    <section class="panel office-news-panel" style="margin-top:17px"><div class="panel-head"><h3>Новости СМИ</h3><span>${(data.news||[]).length} НОВОСТЕЙ</span></div><section class="news-feed">${renderNewsCards(data.news||[])}</section></section></div><div class="overview-right-column">${tournamentView}</div></div>`;
 }
+async function bindOverviewTournamentSelect(data) {
+  const selector=document.getElementById('overview-tournament-select');
+  if(!selector)return;
+  selector.addEventListener('change',async event=>{
+    const chosen=data.competitions.find(item=>String(item.id)===String(event.target.value));
+    if(!chosen)return;
+    state.selectedOverviewTournamentId=String(chosen.id);
+    try{
+      data.selectedCompetition=chosen;
+      data.selectedCompetitionDetail=await loadTabData('overview-tournament:'+chosen.id,()=>api('/api/tournaments/'+encodeURIComponent(chosen.id)));
+      shell(renderHome(data),'Обзор');
+      document.getElementById('advance-game')?.addEventListener('click',advanceGame);
+      bindOverviewTournamentSelect(data);
+    }catch(error){toast(error.message,true);}
+  });
+}
+
 function renderSquad(players) {
   const rows = players.map((player) => {
     const hasValue = Number(player.market_value || 0) > 0;
@@ -1818,20 +1838,14 @@ function renderZoneLegend(tournament, standings = []) {
   const visible = labels.filter(([zone]) => activeZones.has(zone));
   return visible.length ? `<div class="table-zone-legend">${visible.map(([zone,label])=>`<span><i class="${zone}"></i>${label}</span>`).join('')}</div>` : '';
 }
-function renderTournamentStandings(rows, tournament) {
-  const teamCount = (rows || []).length;
-  const formLabel = {W:'Победа',D:'Ничья',L:'Поражение'};
-  const formMarkup = result => {
-    const value = String(result || '').toUpperCase();
-    const tone = value === 'W' ? 'win' : value === 'D' ? 'draw' : 'loss';
-    return '<span class="form-square form-' + tone + '" title="' + formLabel[value] + '" aria-label="' + formLabel[value] + '"></span>';
-  };
-  return `<div class="table-wrap"><table class="league-standings"><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>В</th><th>Н</th><th>П</th><th>ЗМ</th><th>ПМ</th><th>РМ</th><th>ОЧКИ</th><th>ФОРМА</th></tr></thead>
-    <tbody>${(rows || []).map((r,i)=>{const zone=leagueZone(tournament,i+1,teamCount);const form=Array.isArray(r.form)?r.form:[];return `<tr class="${zone} ${r.name===state.save?.club_name?'me-row':''}">
-      <td><span class="table-position">${i+1}</span></td><td><div class="team-cell">${crest(r.name,r.logo_url)}${esc(r.name)}</div></td>
-      <td>${r.played}</td><td>${r.won}</td><td>${r.drawn}</td><td>${r.lost}</td><td>${r.goals_for}</td><td>${r.goals_against}</td><td>${r.goal_difference}</td><td><b>${r.points}</b></td>
-      <td><div class="standings-form">${form.map(formMarkup).join('') || '<span class="form-empty">—</span>'}</div></td>
-    </tr>`;}).join('') || '<tr><td colspan="11">Таблица пока пустая</td></tr>'}</tbody></table></div>${renderZoneLegend(tournament,rows)}`;
+function renderTournamentStandings(rows, tournament, options = {}) {
+  const allRows=rows||[], teamCount=allRows.length;
+  const managedIndex=options.managedClubId?allRows.findIndex(row=>String(row.club_id||row.id)===String(options.managedClubId)):allRows.findIndex(row=>row.name===state.save?.club_name);
+  let visibleRows=allRows, offset=0;
+  if(options.compact&&managedIndex>=0&&allRows.length>6){offset=Math.max(0,Math.min(allRows.length-6,managedIndex-3));visibleRows=allRows.slice(offset,offset+6);}
+  const formLabel={W:'Победа',D:'Ничья',L:'Поражение'};
+  const formMarkup=result=>{const value=String(result||'').toUpperCase(),tone=value==='W'?'win':value==='D'?'draw':'loss';return '<span class="form-square form-'+tone+'" title="'+formLabel[value]+'" aria-label="'+formLabel[value]+'"></span>';};
+  return `<div class="table-wrap"><table class="league-standings"><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>В</th><th>Н</th><th>П</th><th>ЗМ</th><th>ПМ</th><th>РМ</th><th>ОЧКИ</th><th>ФОРМА</th></tr></thead><tbody>${visibleRows.map((r,i)=>{const position=offset+i+1,zone=leagueZone(tournament,position,teamCount),form=Array.isArray(r.form)?r.form:[],isManaged=options.managedClubId?String(r.club_id||r.id)===String(options.managedClubId):r.name===state.save?.club_name;return `<tr class="${zone} ${isManaged?'me-row overview-me-row':''}"><td><span class="table-position">${position}</span></td><td><div class="team-cell">${crest(r.name,r.logo_url)}${esc(r.name)}</div></td><td>${r.played}</td><td>${r.won}</td><td>${r.drawn}</td><td>${r.lost}</td><td>${r.goals_for}</td><td>${r.goals_against}</td><td>${r.goal_difference}</td><td><b>${r.points}</b></td><td><div class="standings-form">${form.map(formMarkup).join('')||'<span class="form-empty">—</span>'}</div></td></tr>`;}).join('')||'<tr><td colspan="11">Таблица пока пустая</td></tr>'}</tbody></table></div>${options.compact?'<div class="overview-table-position">Позиция '+(managedIndex+1)+' из '+teamCount+'</div>':renderZoneLegend(tournament,allRows)}`;
 }
 
 function renderTopTen(title, players, field, formatter = value => value, minimumAppearances = 0) {
@@ -1867,7 +1881,7 @@ function renderTournamentPlayers(players) {
   ];
   return `<div class="tournament-analytics player-leaderboards">${groups.map(([title,field,format,min])=>renderTopTen(title,players,field,format,min||0)).join('')}</div>`;
 }
-function renderCupBracket(matches, tournamentId) {
+function renderCupBracket(matches, tournamentId, overview = false) {
   const rows=Array.isArray(matches)?matches:[];
   if(!rows.length)return '<div class="empty-state">Жеребьёвка кубка появится после создания расписания.</div>';
   const rounds=new Map();
@@ -1880,12 +1894,12 @@ function renderCupBracket(matches, tournamentId) {
   const firstPending=sortedRounds.findIndex(([,fixtures])=>fixtures.some(match=>match.status!=='completed'));
   const activeIndex=firstPending>=0?firstPending:Math.max(0,sortedRounds.length-1);
   const storedIndex=Number(state.selectedCupStageByTournament?.[tournamentId]);
-  const selectedIndex=sortedRounds.some((_,index)=>index===storedIndex)?storedIndex:activeIndex;
+  const selectedIndex=overview?activeIndex:(sortedRounds.some((_,index)=>index===storedIndex)?storedIndex:activeIndex);
   const stageOptions=sortedRounds.map((_,index)=>index).map(index=>{
     const [round,fixtures]=sortedRounds[index];
     return `<option value="${index}" ${index===selectedIndex?'selected':''}>${esc(fixtures[0]?.stage||'Раунд '+round)}</option>`;
   }).join('');
-  const stageSelector=`<label class="cup-stage-select"><span>СТАДИЯ</span><select id="cup-stage-select" class="select-input">${stageOptions}</select></label>`;
+  const stageSelector=overview?'':`<label class="cup-stage-select"><span>СТАДИЯ</span><select id="cup-stage-select" class="select-input">${stageOptions}</select></label>`;
   const [round,fixtures]=sortedRounds[selectedIndex]||[];
   return stageSelector+'<div class="cup-bracket">'+(fixtures?[ [round,fixtures] ]:[]).map(([round,fixtures])=>{
     const stage=fixtures[0]?.stage || 'Раунд '+round;
@@ -1895,7 +1909,7 @@ function renderCupBracket(matches, tournamentId) {
         const awayScore=match.status==='completed' ? Number(match.away_score||0) : '—';
         const penalties=match.home_penalties!=null && match.away_penalties!=null
           ? '<small class="cup-penalties">Пен. '+Number(match.home_penalties)+':'+Number(match.away_penalties)+'</small>' : '';
-        return '<article class="cup-tie"><div class="cup-tie-date">'+dateLabel(match.match_date)+'</div>'+
+        return '<article class="cup-tie '+(match.is_managed?'cup-tie-managed':'')+'"><div class="cup-tie-date">'+dateLabel(match.match_date)+'</div>'+
           '<div class="cup-tie-team">'+crest(match.home_name,match.home_logo)+'<span>'+esc(match.home_name)+'</span><b>'+homeScore+'</b></div>'+
           '<div class="cup-tie-team">'+crest(match.away_name,match.away_logo)+'<span>'+esc(match.away_name)+'</span><b>'+awayScore+'</b></div>'+
           penalties+'</article>';
@@ -2820,14 +2834,27 @@ async function renderCurrent() {
   }
   try {
     if (tab === 'home') {
-      const [data, news] = await Promise.all([
+      const [data, news, competitions, fixtures] = await Promise.all([
         loadTabData('home', () => api('/api/dashboard')),
-        api('/api/news?limit=8')
+        api('/api/news?limit=8'),
+        loadTabData('tournaments', () => api('/api/tournaments')),
+        loadTabData('fixtures', () => api('/api/fixtures?limit=400'))
       ]);
       data.news = news;
+      data.competitions = competitions.filter(item => item.is_participant);
+      data.fixtures = fixtures;
       state.save = data.save;
+      const selectedCompetition = data.competitions.find(item => String(item.id) === String(state.selectedOverviewTournamentId))
+        || data.competitions.find(item => item.tournament_type === 'league')
+        || data.competitions[0];
+      if (selectedCompetition) {
+        state.selectedOverviewTournamentId = String(selectedCompetition.id);
+        data.selectedCompetition = selectedCompetition;
+        data.selectedCompetitionDetail = await loadTabData('overview-tournament:' + selectedCompetition.id, () => api('/api/tournaments/' + encodeURIComponent(selectedCompetition.id)));
+      }
       shell(renderHome(data), 'Обзор');
       document.getElementById('advance-game')?.addEventListener('click', advanceGame);
+      bindOverviewTournamentSelect(data);
     } else if (tab === 'squad') {
       const players = await loadTabData('squad', () => api('/api/squad'));
       state.squad = players;

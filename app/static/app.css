@@ -1882,3 +1882,48 @@ body {
 @media(max-width:1100px){.market-filter-top{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:760px){.market-filter-top{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.market-filter-top{grid-template-columns:1fr}.contract-counter-grid{grid-template-columns:1fr}.contract-counter-modal{padding:18px}}
+
+
+/* Overview competition-aware panels, manager-centric standings and cup highlight */
+.overview-right-column{min-width:0;display:grid;align-content:start;gap:14px}
+.overview-competition-panel{overflow:hidden;border-top:3px solid rgba(65,217,139,.5)}
+.overview-competition-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.overview-competition-heading>div{display:flex;align-items:center;gap:10px;min-width:0}
+.overview-competition-heading>div>span{display:grid;gap:3px;min-width:0}
+.overview-competition-heading b{font-size:13px}
+.overview-competition-heading small{font-size:9px;color:var(--muted)}
+.overview-competition-heading .tournament-mark{width:34px;height:34px;flex:0 0 34px}
+.overview-competition-heading select{max-width:48%;min-width:125px}
+.overview-standings-wrap{padding:0 12px 8px}
+.overview-standings-wrap .table-wrap{overflow-x:auto}
+.overview-standings-wrap .league-standings{min-width:640px}
+.overview-standings-wrap .league-standings th,.overview-standings-wrap .league-standings td{padding:7px 6px;font-size:10px}
+.overview-standings-wrap .league-standings .team-cell .crest{width:23px;height:23px;flex-basis:23px}
+.overview-standings-wrap .standings-form .form-square{width:8px;height:8px;flex-basis:8px}
+.overview-me-row{outline:1px solid rgba(65,217,139,.75);outline-offset:-1px}
+.overview-table-position{padding:8px 5px;color:var(--green-bright);font-size:10px;font-weight:800;text-align:right}
+.overview-full-table{margin:0 14px 12px}
+.overview-theme-ucl{border-top-color:#5689f6;background:linear-gradient(145deg,rgba(28,55,111,.22),transparent 50%)}
+.overview-theme-uel{border-top-color:#f29a37;background:linear-gradient(145deg,rgba(130,73,17,.22),transparent 50%)}
+.overview-theme-uecl{border-top-color:#4bc58b;background:linear-gradient(145deg,rgba(20,104,71,.22),transparent 50%)}
+.overview-theme-cup{border-top-color:#b69a67;background:linear-gradient(145deg,rgba(116,89,48,.18),transparent 50%)}
+.overview-theme-league{border-top-color:var(--green)}
+.overview-theme-ucl .overview-competition-heading{background:linear-gradient(90deg,rgba(38,82,172,.24),transparent)}
+.overview-theme-uel .overview-competition-heading{background:linear-gradient(90deg,rgba(163,93,23,.22),transparent)}
+.overview-theme-uecl .overview-competition-heading{background:linear-gradient(90deg,rgba(25,132,88,.22),transparent)}
+.overview-next-competition-list{display:grid}
+.overview-next-competition{display:grid;grid-template-columns:30px minmax(0,1fr) 22px;align-items:center;gap:9px;padding:9px 12px;border-top:1px solid var(--line);min-height:52px}
+.overview-next-competition-mark .tournament-mark{width:27px;height:27px}
+.overview-next-competition-info{display:grid;gap:2px;min-width:0}
+.overview-next-competition-info b{font-size:10px}
+.overview-next-competition-info span,.overview-next-competition-info small{font-size:9px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.overview-next-competition>strong{font-size:10px;color:var(--green-bright)}
+.overview-match-competition{display:flex;align-items:center;justify-content:center;gap:8px;padding:0 12px 10px;font-size:10px;color:var(--muted)}
+.overview-match-competition .tournament-mark{width:22px;height:22px}
+.overview-cup-grid{padding:12px;max-height:440px;overflow:auto}
+.overview-cup-grid .cup-bracket{grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px}
+.overview-cup-grid .cup-tie{padding:8px;background:rgba(5,12,24,.28)}
+.overview-cup-grid .cup-tie-team{grid-template-columns:26px minmax(0,1fr) 20px;gap:6px;font-size:10px}
+.overview-cup-grid .cup-tie-team .crest{width:26px;height:26px;flex-basis:26px}
+.overview-cup-grid .cup-tie-managed{border:1px solid var(--green-bright);background:rgba(65,217,139,.13);box-shadow:0 0 0 1px rgba(65,217,139,.14),0 0 18px rgba(65,217,139,.08)}
+.overview-cup-grid .cup-tie-managed .cup-tie-date:after{content:'ВАШ МАТЧ';float:right;color:var(--green-bright);font-weight:900}
