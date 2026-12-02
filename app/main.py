@@ -52,6 +52,7 @@ from app.engine import (
 from app.schemas import ContractRenewalIn, CreateSaveIn, IndividualTrainingIn, LoginIn, PositionTrainingIn, RegisterIn, TacticIn, TransferListingIn
 from app.researched_profiles import get_researched_profile
 from app.player_baselines import backfill_player_baseline_catalog
+from app.uefa_draw import build_uefa_pot_draw
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 LOGGER = logging.getLogger("sm27")
@@ -2367,16 +2368,21 @@ def create_uefa_league_phase_schedule(
     conn: Connection, game_state_id: str, tournament_id: str, season: str,
     start_date: date, matches_per_team: int,
 ) -> int:
-    """Create a 36-club UEFA-style Swiss league phase with balanced home/away games."""
+    """Create the UEFA league phase from four strength-ranked pots of nine."""
     memberships = conn.execute(
-        """SELECT club_id FROM club_tournaments
-           WHERE game_state_id=%s AND tournament_id=%s AND season=%s
-           ORDER BY club_id""",
+        """SELECT ct.club_id,coalesce(c.reputation,0)::int AS team_strength,c.name
+           FROM club_tournaments ct
+           JOIN clubs c ON c.id=ct.club_id AND c.game_state_id=ct.game_state_id
+           WHERE ct.game_state_id=%s AND ct.tournament_id=%s AND ct.season=%s
+           ORDER BY coalesce(c.reputation,0) DESC,c.name,ct.club_id""",
         (game_state_id,tournament_id,season),
     ).fetchall()
-    team_ids = [str(row["club_id"]) for row in memberships]
+    ranked_teams = [dict(row) for row in memberships]
+    team_ids = [str(row["club_id"]) for row in ranked_teams]
     if len(team_ids) != 36:
         raise ValueError(f"UEFA league phase requires 36 clubs, got {len(team_ids)}")
+    if int(matches_per_team) != 8:
+        raise ValueError("UEFA league phase requires exactly eight matches per club")
     existing = conn.execute(
         """SELECT count(*)::int AS n FROM fixtures
            WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
@@ -2386,63 +2392,24 @@ def create_uefa_league_phase_schedule(
         return 0
 
     seed = int(hashlib.sha256(
-        f"{game_state_id}:{tournament_id}:{season}:uefa-draw".encode("utf-8")
+        f"{game_state_id}:{tournament_id}:{season}:uefa-four-pots".encode("utf-8")
     ).hexdigest()[:8],16)
-    random.Random(seed).shuffle(team_ids)
-    rounds = round_robin(team_ids)[:matches_per_team]
-    edges: list[tuple[int,str,str]] = []
-    adjacency: dict[str,list[int]] = {team_id:[] for team_id in team_ids}
-    for round_index,games in enumerate(rounds):
-        for home_id,away_id in games:
-            edge_id=len(edges)
-            edges.append((round_index,home_id,away_id))
-            adjacency[home_id].append(edge_id)
-            adjacency[away_id].append(edge_id)
-
-    other_end: dict[int,dict[str,str]] = {
-        edge_id:{home_id:away_id,away_id:home_id}
-        for edge_id,(_,home_id,away_id) in enumerate(edges)
-    }
-    unused=set(range(len(edges)))
-    orientation: dict[int,tuple[str,str]]={}
-    while unused:
-        start=next(team_id for team_id in team_ids if any(edge in unused for edge in adjacency[team_id]))
-        stack=[start]
-        circuit=[]
-        while stack:
-            node=stack[-1]
-            edge_id=next((edge for edge in adjacency[node] if edge in unused),None)
-            if edge_id is None:
-                circuit.append(stack.pop())
-                continue
-            unused.remove(edge_id)
-            stack.append(other_end[edge_id][node])
-        circuit.reverse()
-        for left,right in zip(circuit,circuit[1:]):
-            edge_id=next(
-                edge for edge in adjacency[left]
-                if edge in unused or edge not in orientation
-                if other_end[edge][left]==right
-            )
-            orientation[edge_id]=(left,right)
-
-    # An Euler orientation gives every club exactly half of its games at home.
+    pots = [
+        [team_ids[index:index+9][pot_index] for index in range(4)]
+        for pot_index in range(4)
+        for _ in [0]
+    ]
+    rounds = build_uefa_pot_draw(pots,seed)
     rows=[]
-    year=int(str(season)[:4])
     first_date=uefa_league_phase_start_date(season,start_date)
-    for round_index in range(matches_per_team):
+    for round_index,games in enumerate(rounds):
         match_date=first_date+timedelta(days=18*round_index)
-        game_index=0
-        for edge_id,(edge_round,_,_) in enumerate(edges):
-            if edge_round!=round_index:
-                continue
-            home_id,away_id=orientation[edge_id]
+        for game_index,(home_id,away_id) in enumerate(games):
             kickoff=datetime.combine(match_date,datetime.min.time()).replace(tzinfo=timezone.utc)+timedelta(hours=17+(game_index%3))
             rows.append((
                 game_state_id,tournament_id,season,kickoff,round_index+1,
                 "League phase",1,home_id,away_id,
             ))
-            game_index+=1
     with conn.cursor() as cursor:
         cursor.executemany(
             """INSERT INTO fixtures (
@@ -6035,6 +6002,7 @@ def fixtures(manager: dict = Depends(manager_dep), conn: Connection = Depends(db
                   (f.home_club_id=%s) AS is_home,
                   CASE WHEN f.home_club_id=%s THEN a.name ELSE h.name END AS opponent_name,
                   CASE WHEN f.home_club_id=%s THEN a.logo_url ELSE h.logo_url END AS opponent_logo,
+                  goal_events.home_scorers,goal_events.away_scorers,
                   CASE WHEN f.status<>'completed' THEN NULL
                        WHEN f.home_score=f.away_score THEN 'draw'
                        WHEN (f.home_club_id=%s AND f.home_score>f.away_score)
@@ -6044,6 +6012,19 @@ def fixtures(manager: dict = Depends(manager_dep), conn: Connection = Depends(db
            JOIN clubs h ON h.id=f.home_club_id
            JOIN clubs a ON a.id=f.away_club_id
            LEFT JOIN tournaments t ON t.id=f.tournament_id
+           LEFT JOIN LATERAL (
+               SELECT
+                   coalesce(json_agg(json_build_object('name',p.name,'assist_name',assister.name)
+                       ORDER BY e.minute,e.added_time,e.id)
+                       FILTER (WHERE e.club_id=f.home_club_id),'[]'::json) AS home_scorers,
+                   coalesce(json_agg(json_build_object('name',p.name,'assist_name',assister.name)
+                       ORDER BY e.minute,e.added_time,e.id)
+                       FILTER (WHERE e.club_id=f.away_club_id),'[]'::json) AS away_scorers
+               FROM match_events e
+               JOIN players p ON p.id=e.player_id
+               LEFT JOIN players assister ON assister.id=e.assist_player_id
+               WHERE e.fixture_id=f.id AND e.event_type IN ('goal','penalty_goal','own_goal')
+           ) goal_events ON true
            WHERE f.game_state_id=%s AND (f.home_club_id=%s OR f.away_club_id=%s)
            ORDER BY f.match_date ASC LIMIT %s""",
         (save["league"], managed_club_id, managed_club_id, managed_club_id,
@@ -7144,6 +7125,30 @@ def _record_match_detail(
             record["rating"] -= 1.1
             team_cards[club_id]["red"] += 1
             second_yellow = red_player["id"] in yellow_by_player
+            if second_yellow:
+                # The dismissal includes the player's first caution, a second
+                # yellow event, and then the red card in the correct timeline order.
+                first_yellow_index = next(
+                    index for index,event in enumerate(event_rows)
+                    if event[2] == "yellow_card" and str(event[4]) == str(red_player["id"])
+                )
+                red_minute = max(rng.randint(22, 89), int(event_rows[first_yellow_index][1]) + 2)
+                if red_minute > 90:
+                    red_minute = 90
+                second_yellow_minute = red_minute - 1
+                if int(event_rows[first_yellow_index][1]) >= second_yellow_minute:
+                    first_event = event_rows[first_yellow_index]
+                    event_rows[first_yellow_index] = (
+                        first_event[0],second_yellow_minute-1,*first_event[2:]
+                    )
+                record["yellow_cards"] += 1
+                record["rating"] -= 0.22
+                team_cards[club_id]["yellow"] += 1
+                yellow_by_player[red_player["id"]] += 1
+                event_rows.append((
+                    fixture["id"],second_yellow_minute,"yellow_card",club_id,red_player["id"],None,
+                    Jsonb({"simulated":True,"reason":"Вторая жёлтая карточка"}),
+                ))
             ban_matches = 1 if second_yellow else (2 if rng.random() < 0.22 else 1)
             red_by_player[red_player["id"]] = ban_matches
             red_reason_by_player[red_player["id"]] = (
@@ -7151,7 +7156,7 @@ def _record_match_detail(
                 else "Прямая красная карточка за грубое нарушение" if ban_matches == 2
                 else "Прямая красная карточка"
             )
-            minute = rng.randint(22, 89)
+            minute = red_minute if second_yellow else rng.randint(22, 89)
             event_rows.append((
                 fixture["id"], minute, "red_card", club_id, red_player["id"], None,
                 Jsonb({"simulated": True, "reason": red_reason_by_player[red_player["id"]]}),
@@ -10099,7 +10104,7 @@ def tournament_details(
 ) -> dict:
     save = require_save(conn, str(manager["id"]))
     tournament = conn.execute(
-        """SELECT t.id,t.code,t.name,t.country,t.continent,t.tournament_type,t.logo_url,
+        """SELECT t.id,t.code,t.name,t.country,t.continent,t.tournament_type,t.logo_url,t.format,
                   ct.season
            FROM tournaments t
            JOIN club_tournaments ct ON ct.tournament_id=t.id
@@ -10182,7 +10187,16 @@ def tournament_details(
         (save["id"], tournament_id, save["season"]),
     ).fetchall()
     match_rows: list[dict] = []
-    if str(tournament.get("tournament_type") or "") in {"domestic_cup", "continental_cup"}:
+    tournament_type = str(tournament.get("tournament_type") or "")
+    is_knockout_cup = tournament_type in {"domestic_cup", "continental_cup"}
+    tournament_format = tournament.get("format") or {}
+    is_uefa_swiss = (
+        str(tournament.get("continent") or "").upper() == "UEFA"
+        and isinstance(tournament_format, dict)
+        and tournament_format.get("competition_format") == "uefa_swiss"
+    )
+    if is_knockout_cup or is_uefa_swiss:
+        stage_filter = "" if is_knockout_cup else " AND coalesce(f.stage,'') <> 'League phase'"
         match_rows = [
             dict(row) for row in conn.execute(
                 """SELECT f.id,f.matchday,f.stage,f.match_date::date AS match_date,
@@ -10193,9 +10207,9 @@ def tournament_details(
                    FROM fixtures f
                    JOIN clubs home ON home.id=f.home_club_id AND home.game_state_id=f.game_state_id
                    JOIN clubs away ON away.id=f.away_club_id AND away.game_state_id=f.game_state_id
-                   WHERE f.game_state_id=%s AND f.tournament_id=%s AND f.season=%s
+                   WHERE f.game_state_id=%s AND f.tournament_id=%s AND f.season=%s""" + stage_filter + """
                    ORDER BY f.matchday,f.match_date,f.id""",
-                (save["id"],tournament_id,save["season"],save["managed_club_id"],save["managed_club_id"]),
+                (save["managed_club_id"],save["managed_club_id"],save["id"],tournament_id,save["season"]),
             ).fetchall()
         ]
     totals = conn.execute(

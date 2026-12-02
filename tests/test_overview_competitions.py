@@ -33,3 +33,42 @@ def test_overview_cup_ties_are_highlighted_and_european_competitions_have_distin
     assert "renderCupBracket(detail.matches,t.id,true)" in js
     assert ".overview-theme-ucl" in css and ".overview-theme-uel" in css and ".overview-theme-uecl" in css
     assert ".cup-tie-managed" in css
+
+
+def test_overview_defaults_to_earliest_competition_and_featured_match_is_global():
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    home=js.split("function renderHome(data)",1)[1].split("function bindOverviewTournamentSelect",1)[0]
+    current=js.split("if (tab === 'home')",1)[1].split("} else if (tab === 'squad')",1)[0]
+    assert "const match=fixtures.find(f=>f.status==='scheduled')" in home
+    assert "competitionRoundLabel(matchTournament,match)" in home
+    assert "const earliestUpcoming = fixtures.find(item => item.status === 'scheduled')" in current
+    assert "|| earliestCompetition" in current
+    assert "ОБЩИЙ ЭТАП · ТУР " in js
+
+
+def test_uefa_knockout_rounds_are_available_as_highlighted_brackets():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    detail=main.split("def tournament_details(",1)[1].split("def standings(",1)[0]
+    assert "t.format" in detail
+    assert "is_uefa_swiss" in detail
+    assert "coalesce(f.stage,'') <> 'League phase'" in detail
+    assert "isUefaKnockout" in js
+    assert "managedPending" in js
+
+
+def test_match_scorers_assists_and_card_icons_use_requested_display():
+    main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    assert "goal_events.home_scorers" in main and "goal_events.away_scorers" in main
+    assert "scorerForEvent" in js and "' (' + event.assist_name + ')'" in js
+    assert "🟨'.repeat" in js and "'🟥'.repeat" in js
+    assert "Вторая жёлтая карточка" in main
+
+
+def test_overview_and_tournament_pages_have_league_specific_themes():
+    js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    css=(ROOT/"app"/"static"/"app.css").read_text(encoding="utf-8")
+    assert "function competitionTheme(t)" in js
+    for theme in ("pl","laliga","bundesliga","seriea","ligue1","rpl","ucl","uel","uecl"):
+        assert f"tournament-theme-{theme}" in js or f"overview-theme-{theme}" in css

@@ -688,3 +688,13 @@
 - Cup fixture details now identify the managed club's ties; the bracket highlights those matches.
 - Added regression tests for multi-competition next fixtures, centered standings and cup highlights / competition themes. No schema migration or Neon data mutation.
 - CI and Render deployment status will be recorded after verification.
+
+
+## 2026-12-02 — EUROPEAN DRAW, OVERVIEW NEXT MATCH, MATCH EVENTS AND COMPETITION THEMES
+- Overview's featured fixture now comes from the earliest scheduled match across all competitions, not the selected/primary league. On a fresh overview load, the selected competition panel defaults to the competition containing that earliest fixture; an explicit user selection remains respected. League matchdays and UEFA league-phase matchdays have separate labels.
+- Domestic-cup brackets now open on the next pending tie involving the managed club where possible. UEFA competitions switch from their league table to their knockout bracket once non-league-phase ties are scheduled; those rows include a managed-club flag for highlighting.
+- Added strength-ranked UEFA pots: participating clubs are sorted by club reputation/team strength into four groups of nine. The deterministic eight-round draw guarantees two opponents from each pot (including the club's own pot), exactly four home and four away matches, no repeated opponents, and 18 fixtures per round. Existing schedules with fixtures are intentionally left untouched.
+- Match cards and match timeline now show scorers as `Scorer (Assist)`, or only the scorer when there was no assist. The fixture API supplies both teams' scorer lists for completed calendar matches.
+- A second-yellow dismissal now records the second yellow event as well as the red event and increments the player's yellow-card count. Match player rows show card icons only (`🟨🟨🟥` etc.), without numeric suffixes.
+- Overview, tournament table and Other Tournaments screens now share competition-specific themes for the principal European leagues, domestic cups, Champions League, Europa League and Conference League; UEFA panels use their official competition marks as background artwork. The standings continue to centre the managed club while keeping first place at the top.
+- Added regression tests for the earliest upcoming competition, UEFA knockout brackets, scorer/assist formatting, card markers and all eight rounds of the four-pot draw. Source changes remain subject to CI and Render checks; no live deployment is claimed yet.

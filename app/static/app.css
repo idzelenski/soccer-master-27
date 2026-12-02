@@ -1927,3 +1927,55 @@ body {
 .overview-cup-grid .cup-tie-team .crest{width:26px;height:26px;flex-basis:26px}
 .overview-cup-grid .cup-tie-managed{border:1px solid var(--green-bright);background:rgba(65,217,139,.13);box-shadow:0 0 0 1px rgba(65,217,139,.14),0 0 18px rgba(65,217,139,.08)}
 .overview-cup-grid .cup-tie-managed .cup-tie-date:after{content:'ВАШ МАТЧ';float:right;color:var(--green-bright);font-weight:900}
+
+
+/* Competition-specific branding across Overview, Tables and Other Tournaments. */
+.overview-theme-ucl .overview-competition-heading{background-image:linear-gradient(90deg,rgba(38,82,172,.28),rgba(8,18,37,.05)),url("https://commons.wikimedia.org/wiki/Special:FilePath/UEFA%20Champions%20League%20logo.svg");background-repeat:no-repeat;background-position:center,right 14px center;background-size:cover,72px auto}
+.overview-theme-uel .overview-competition-heading{background-image:linear-gradient(90deg,rgba(163,93,23,.25),rgba(35,19,5,.04)),url("https://commons.wikimedia.org/wiki/Special:FilePath/Europa%20League%202021.svg");background-repeat:no-repeat;background-position:center,right 14px center;background-size:cover,72px auto}
+.overview-theme-uecl .overview-competition-heading{background-image:linear-gradient(90deg,rgba(25,132,88,.26),rgba(7,32,22,.04)),url("https://commons.wikimedia.org/wiki/Special:FilePath/UEFA%20Conference%20League%20logo.svg");background-repeat:no-repeat;background-position:center,right 14px center;background-size:cover,72px auto}
+.overview-theme-pl .overview-competition-heading{background:linear-gradient(110deg,rgba(106,72,154,.22),transparent),url("https://commons.wikimedia.org/wiki/Special:FilePath/Pl-logo-light.svg") no-repeat right 14px center;background-size:cover,62px auto}
+.overview-theme-laliga .overview-competition-heading{background:linear-gradient(110deg,rgba(218,73,66,.2),transparent)}
+.overview-theme-bundesliga .overview-competition-heading{background:linear-gradient(110deg,rgba(211,55,55,.2),transparent)}
+.overview-theme-seriea .overview-competition-heading{background:linear-gradient(110deg,rgba(40,110,203,.2),transparent)}
+.overview-theme-ligue1 .overview-competition-heading{background:linear-gradient(110deg,rgba(34,89,157,.2),transparent)}
+.overview-theme-rpl .overview-competition-heading{background:linear-gradient(110deg,rgba(47,99,184,.22),transparent)}
+.overview-theme-eredivisie .overview-competition-heading{background:linear-gradient(110deg,rgba(230,111,36,.2),transparent)}
+.overview-theme-superlig .overview-competition-heading{background:linear-gradient(110deg,rgba(214,48,58,.2),transparent)}
+.overview-theme-primeira .overview-competition-heading{background:linear-gradient(110deg,rgba(36,134,83,.2),transparent)}
+.overview-theme-belgian .overview-competition-heading{background:linear-gradient(110deg,rgba(192,62,48,.2),transparent)}
+.overview-next-competition.overview-theme-ucl{border-left:2px solid #5689f6}
+.overview-next-competition.overview-theme-uel{border-left:2px solid #f29a37}
+.overview-next-competition.overview-theme-uecl{border-left:2px solid #4bc58b}
+.overview-next-competition.overview-theme-cup{border-left:2px solid #b69a67}
+.tournament-hero[class*="tournament-theme-"]{position:relative;isolation:isolate;overflow:hidden}
+.tournament-hero[class*="tournament-theme-"]::after{content:"";position:absolute;z-index:-1;right:18px;top:50%;width:150px;height:110px;transform:translateY(-50%);background-repeat:no-repeat;background-position:center;background-size:contain;opacity:.13;pointer-events:none}
+.tournament-hero.tournament-theme-ucl{border-top:3px solid #5689f6;background:linear-gradient(115deg,rgba(34,72,150,.25),rgba(8,18,37,.1))}
+.tournament-hero.tournament-theme-ucl::after{background-image:url("https://commons.wikimedia.org/wiki/Special:FilePath/UEFA%20Champions%20League%20logo.svg")}
+.tournament-hero.tournament-theme-uel{border-top:3px solid #f29a37;background:linear-gradient(115deg,rgba(135,76,22,.25),rgba(36,19,5,.1))}
+.tournament-hero.tournament-theme-uel::after{background-image:url("https://commons.wikimedia.org/wiki/Special:FilePath/Europa%20League%202021.svg")}
+.tournament-hero.tournament-theme-uecl{border-top:3px solid #4bc58b;background:linear-gradient(115deg,rgba(21,103,70,.25),rgba(6,30,21,.1))}
+.tournament-hero.tournament-theme-uecl::after{background-image:url("https://commons.wikimedia.org/wiki/Special:FilePath/UEFA%20Conference%20League%20logo.svg")}
+.tournament-hero.tournament-theme-pl{border-top:3px solid #9873c6;background:linear-gradient(115deg,rgba(103,68,146,.24),transparent)}
+.tournament-hero.tournament-theme-pl::after{background-image:url("https://commons.wikimedia.org/wiki/Special:FilePath/Pl-logo-light.svg")}
+.tournament-hero.tournament-theme-laliga{border-top:3px solid #dc655e;background:linear-gradient(115deg,rgba(170,51,48,.22),transparent)}
+.tournament-hero.tournament-theme-bundesliga{border-top:3px solid #dc4545;background:linear-gradient(115deg,rgba(162,38,38,.22),transparent)}
+.tournament-hero.tournament-theme-seriea{border-top:3px solid #548dd0;background:linear-gradient(115deg,rgba(37,91,159,.22),transparent)}
+.tournament-hero.tournament-theme-ligue1{border-top:3px solid #4d9bd6;background:linear-gradient(115deg,rgba(31,91,145,.22),transparent)}
+.tournament-hero.tournament-theme-rpl{border-top:3px solid #4d7fbd;background:linear-gradient(115deg,rgba(41,81,143,.24),transparent)}
+.tournament-hero.tournament-theme-rpl::after{background-image:url("https://dezigma.com/files/logos/rpl/icon.svg")}
+.tournament-hero.tournament-theme-cup{border-top:3px solid #b69a67;background:linear-gradient(115deg,rgba(116,89,48,.2),transparent)}
+.tournament-hero.tournament-theme-eredivisie{border-top:3px solid #e67a31;background:linear-gradient(115deg,rgba(176,86,25,.2),transparent)}
+.tournament-hero.tournament-theme-superlig{border-top:3px solid #c74750;background:linear-gradient(115deg,rgba(157,42,50,.2),transparent)}
+.tournament-hero.tournament-theme-primeira{border-top:3px solid #399b6e;background:linear-gradient(115deg,rgba(35,125,82,.2),transparent)}
+.tournament-hero.tournament-theme-belgian{border-top:3px solid #c85b49;background:linear-gradient(115deg,rgba(150,55,43,.2),transparent)}
+.tournament-selector[class*="tournament-theme-"],.tournament-table-panel[class*="tournament-theme-"],.cup-bracket-panel[class*="tournament-theme-"]{border-top:2px solid rgba(65,217,139,.35)}
+.tournament-selector.tournament-theme-ucl,.tournament-table-panel.tournament-theme-ucl,.cup-bracket-panel.tournament-theme-ucl{border-top-color:#5689f6}
+.tournament-selector.tournament-theme-uel,.tournament-table-panel.tournament-theme-uel,.cup-bracket-panel.tournament-theme-uel{border-top-color:#f29a37}
+.tournament-selector.tournament-theme-uecl,.tournament-table-panel.tournament-theme-uecl,.cup-bracket-panel.tournament-theme-uecl{border-top-color:#4bc58b}
+.tournament-selector.tournament-theme-cup,.tournament-table-panel.tournament-theme-cup,.cup-bracket-panel.tournament-theme-cup{border-top-color:#b69a67}
+.match-score-scorers{display:block;max-width:190px;margin-top:5px;color:var(--muted);font-size:10px;font-weight:500;line-height:1.35;text-align:center;overflow-wrap:anywhere}
+.match-modal-scoreline>div{display:flex;flex-direction:column;align-items:center}
+.calendar-match-scorers{grid-column:1/-1;display:block;padding:2px 12px 6px;color:var(--muted);font-size:10px;line-height:1.45;text-align:left;overflow-wrap:anywhere}
+.cup-tie-managed{border:1px solid var(--green-bright)!important;background:rgba(65,217,139,.14)!important;box-shadow:0 0 0 1px rgba(65,217,139,.16),0 0 22px rgba(65,217,139,.1)}
+.cup-tie-managed .cup-tie-date{color:var(--green-bright);font-weight:900}
+@media(max-width:760px){.tournament-hero[class*="tournament-theme-"]::after{right:8px;width:96px;height:76px}.match-score-scorers{max-width:125px;font-size:9px}}

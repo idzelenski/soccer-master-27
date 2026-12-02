@@ -510,26 +510,66 @@ async function restartCareer() {
     toast('Карьера сброшена. Выбери клуб для новой карьеры.');
   } catch(err){toast(err.message,true);if(button)button.disabled=false;}
 }
+function competitionTheme(t) {
+  const name=String(t?.name||'').toLowerCase();
+  const country=String(t?.country||'').toLowerCase();
+  const code=String(t?.code||'').toUpperCase();
+  if(/champions league|лига чемпионов/.test(name))return 'ucl';
+  if(/europa league|лига европы/.test(name))return 'uel';
+  if(/conference league|лига конференций/.test(name))return 'uecl';
+  if(['domestic_cup','continental_cup'].includes(t?.tournament_type))return 'cup';
+  if(/russian premier|российская премьер|\bрпл\b/.test(name)||code.includes('RUS-'))return 'rpl';
+  if(/premier league/.test(name)&&(code.includes('ENG')||/england|kingdom|royaume/.test(country)))return 'pl';
+  if(/la liga|laliga/.test(name))return 'laliga';
+  if(/bundesliga/.test(name))return 'bundesliga';
+  if(/serie a/.test(name))return 'seriea';
+  if(/ligue 1/.test(name))return 'ligue1';
+  if(/eredivisie/.test(name))return 'eredivisie';
+  if(/süper lig|super lig/.test(name))return 'superlig';
+  if(/primeira liga|liga portugal/.test(name))return 'primeira';
+  if(/belgian pro league|pro league/.test(name)&&(/belgium|belgique/.test(country)||code.includes('BEL')))return 'belgian';
+  return 'league';
+}
+function competitionRoundLabel(t, fixture) {
+  if(!fixture)return '';
+  const stage=String(fixture.stage||'');
+  if(String(t?.continent||'').toUpperCase()==='UEFA' && /league phase/i.test(stage)){
+    return 'ОБЩИЙ ЭТАП · ТУР '+(fixture.matchday||'—');
+  }
+  if(t?.tournament_type==='league')return 'ТУР '+(fixture.matchday||'—');
+  return stage||t?.name||'МАТЧ';
+}
+function scorerNames(items) {
+  if(!Array.isArray(items))return '';
+  return items.map(item=>{
+    const name=String(item?.name||'');
+    return name+(item?.assist_name?' ('+item.assist_name+')':'');
+  }).filter(Boolean).map(esc).join(', ');
+}
 function renderHome(data) {
   const save=data.save, competitions=data.competitions||[], fixtures=data.fixtures||[];
   const matchCards=competitions.map(t=>{
     const f=fixtures.find(row=>String(row.tournament_id)===String(t.id)&&row.status==='scheduled');
     if(!f)return '';
-    const round=t.tournament_type==='league'?'ТУР '+(f.matchday||'—'):(f.stage||t.name);
-    return '<article class="overview-next-competition"><div class="overview-next-competition-mark">'+tournamentMark(t.name,t.logo_url)+'</div><div class="overview-next-competition-info"><b>'+esc(t.name)+'</b><span>'+esc(round)+' · '+dateLabel(f.match_date)+'</span><small>'+esc(f.home_name)+' — '+esc(f.away_name)+'</small></div><strong>'+(f.is_home?'Д':'В')+'</strong></article>';
+    const round=competitionRoundLabel(t,f);
+    return '<article class="overview-next-competition overview-theme-'+competitionTheme(t)+'"><div class="overview-next-competition-mark">'+tournamentMark(t.name,t.logo_url)+'</div><div class="overview-next-competition-info"><b>'+esc(t.name)+'</b><span>'+esc(round)+' · '+dateLabel(f.match_date)+'</span><small>'+esc(f.home_name)+' — '+esc(f.away_name)+'</small></div><strong>'+(f.is_home?'Д':'В')+'</strong></article>';
   }).filter(Boolean).join('');
   const t=data.selectedCompetition, detail=data.selectedCompetitionDetail||{};
-  const match=t?fixtures.find(f=>String(f.tournament_id)===String(t.id)&&f.status==='scheduled'):null;
-  const round=match?(t.tournament_type==='league'?'ТУР '+(match.matchday||'—'):(match.stage||t.name)):'';
-  const matchCard=match?'<section class="panel hero-match overview-hero-match"><div class="match-top"><span class="live-tag">СЛЕДУЮЩИЙ МАТЧ · '+esc(round)+'</span><span class="match-date">'+dateLabel(match.match_date)+'</span></div><div class="overview-match-competition">'+tournamentMark(t.name,t.logo_url)+'<b>'+esc(t.name)+'</b></div><div class="match-teams"><div class="match-team">'+crest(match.home_name,match.home_logo,'large')+'<b>'+esc(match.home_name)+'</b><small>'+(match.is_home?'Хозяева':'Гости')+'</small></div><div class="vs">VS</div><div class="match-team">'+crest(match.away_name,match.away_logo,'large')+'<b>'+esc(match.away_name)+'</b><small>'+(match.is_home?'Гости':'Хозяева')+'</small></div></div><div class="match-bottom"><small>Время продолжить сезон</small><button class="btn-primary" id="advance-game" type="button">Сыграть матч →</button></div></section>':'<section class="panel hero-match"><div class="empty-state">В выбранном турнире следующих матчей нет.</div></section>';
-  const isCup=['domestic_cup','continental_cup'].includes(t?.tournament_type);
-  const theme=isCup?'cup':/champions league/i.test(t?.name||'')?'ucl':/europa league/i.test(t?.name||'')?'uel':/conference league/i.test(t?.name||'')?'uecl':'league';
+  const match=fixtures.find(f=>f.status==='scheduled')||null;
+  const matchTournament=match?competitions.find(item=>String(item.id)===String(match.tournament_id)):null;
+  const round=competitionRoundLabel(matchTournament,match);
+  const matchTheme=competitionTheme(matchTournament);
+  const matchCard=match?'<section class="panel hero-match overview-hero-match overview-theme-'+matchTheme+'"><div class="match-top"><span class="live-tag">СЛЕДУЮЩИЙ МАТЧ · '+esc(round)+'</span><span class="match-date">'+dateLabel(match.match_date)+'</span></div><div class="overview-match-competition">'+tournamentMark(matchTournament?.name||match.tournament_name,matchTournament?.logo_url||match.tournament_logo)+'<b>'+esc(matchTournament?.name||match.tournament_name||'ТУРНИР')+'</b></div><div class="match-teams"><div class="match-team">'+crest(match.home_name,match.home_logo,'large')+'<b>'+esc(match.home_name)+'</b><small>'+(match.is_home?'Хозяева':'Гости')+'</small></div><div class="vs">VS</div><div class="match-team">'+crest(match.away_name,match.away_logo,'large')+'<b>'+esc(match.away_name)+'</b><small>'+(match.is_home?'Гости':'Хозяева')+'</small></div></div><div class="match-bottom"><small>Время продолжить сезон</small><button class="btn-primary" id="advance-game" type="button">Сыграть матч →</button></div></section>':'<section class="panel hero-match"><div class="empty-state">Запланированных матчей нет.</div></section>';
+  const isCup=['domestic_cup','continental_cup'].includes(t?.tournament_type)
+    ||(String(t?.continent||'').toUpperCase()==='UEFA'&&Array.isArray(detail.matches)&&detail.matches.length>0);
+  const theme=competitionTheme(t);
   const tournamentView=t?'<section class="panel overview-competition-panel overview-theme-'+theme+'"><div class="overview-competition-heading"><div>'+tournamentMark(t.name,t.logo_url)+'<span><b>'+esc(t.name)+'</b><small>'+esc(t.season||save.season||'')+' · '+Number(t.teams||0)+' команд</small></span></div><select class="select-input" id="overview-tournament-select" aria-label="Выбрать турнир">'+competitions.map(item=>'<option value="'+esc(item.id)+'" '+(String(item.id)===String(t.id)?'selected':'')+'>'+esc(item.name)+'</option>').join('')+'</select></div>'+(isCup?'<div class="overview-cup-grid">'+renderCupBracket(detail.matches,t.id,true)+'</div>':'<div class="overview-standings-wrap">'+renderTournamentStandings(detail.standings||[],t,{managedClubId:save.managed_club_id,compact:true})+'</div>')+'<button class="btn-quiet overview-full-table" data-nav="table" type="button">Открыть турнир полностью →</button></section>':'';
   return `${pageHead('ЦЕНТР УПРАВЛЕНИЯ','Добро пожаловать, '+(state.manager?.name||'тренер'),`${esc(save.club_name)} · ${esc(save.league)} · ${dateLabel(save.game_date)}`)}
     <div class="grid-main"><div>${matchCard}<section class="panel overview-all-matches"><div class="panel-head"><h3>Ближайшие матчи по турнирам</h3><span>${matchCards?' '+competitions.length+' ТУРНИРОВ':'НЕТ МАТЧЕЙ'}</span></div><div class="overview-next-competition-list">${matchCards||'<div class="empty-state">Нет запланированных матчей</div>'}</div></section>
     <div class="stats-strip"><div class="stat-card"><span>МЕСТО В ЛИГЕ</span><b>${data.my_position||'—'}<small style="font-size:11px;color:var(--muted)"> / ${data.standings.length}</small></b><small>Текущая позиция</small></div><div class="stat-card"><span>СОСТАВ</span><b>${data.squad.players}</b><small>Игроков в команде</small></div><div class="stat-card"><span>СРЕДНИЙ OVERALL</span><b>${data.squad.avg_overall||'—'}</b><small>Оценка Soccer Master</small></div></div>
     <section class="panel office-news-panel" style="margin-top:17px"><div class="panel-head"><h3>Новости СМИ</h3><span>${(data.news||[]).length} НОВОСТЕЙ</span></div><section class="news-feed">${renderNewsCards(data.news||[])}</section></section></div><div class="overview-right-column">${tournamentView}</div></div>`;
 }
+
 async function bindOverviewTournamentSelect(data) {
   const selector=document.getElementById('overview-tournament-select');
   if(!selector)return;
@@ -1358,13 +1398,16 @@ function renderFixtures(rows) {
       ? String(f.home_score) + " : " + String(f.away_score)
       : "— : —";
     const result = f.result || "scheduled";
+    const homeScorers=scorerNames(f.home_scorers),awayScorers=scorerNames(f.away_scorers);
+    const scorerLine=f.status==="completed"&&(homeScorers||awayScorers)
+      ? '<small class="calendar-match-scorers">'+(homeScorers||'—')+'<br>'+(awayScorers||'—')+'</small>' : '';
     return '<button type="button" class="calendar-match-row calendar-selected-match" data-fixture-id="' + esc(f.id) + '">' +
       '<div class="calendar-selected-opponent">' + crest(f.opponent_name, f.opponent_logo) +
       '<span><b>' + esc(f.opponent_name) + '</b><small>' + esc(f.tournament_name || "Турнир") +
       '</small></span></div><div class="calendar-match-details"><span>' +
       esc(f.stage_label || "МАТЧ") + '</span><span>' + (f.is_home ? "ДОМА" : "В ГОСТЯХ") +
       '</span></div><strong class="calendar-match-score ' + result + '">' + score +
-      '</strong><small>' + (f.status === "completed" ? "МАТЧ СЫГРАН · ПОДРОБНОСТИ ↗" : "ЗАПЛАНИРОВАН · ПРЕВЬЮ ↗") +
+      '</strong>'+scorerLine+'<small>' + (f.status === "completed" ? "МАТЧ СЫГРАН · ПОДРОБНОСТИ ↗" : "ЗАПЛАНИРОВАН · ПРЕВЬЮ ↗") +
       '</small></button>';
   }).join("") : '<div class="empty-state">На выбранную дату матчей нет</div>';
   const weekdays = ["ПН","ВТ","СР","ЧТ","ПТ","СБ","ВС"].map(day => '<span>' + day + '</span>').join("");
@@ -1643,17 +1686,25 @@ async function showMatchDetails(fixtureId) {
       penalty_miss: 'НЕЗАБИТЫЙ ПЕНАЛЬТИ',
       var: 'VAR'
     };
+    const scorerForEvent = event => event.player_name
+      ? event.player_name + (event.assist_name && ['goal','penalty_goal'].includes(event.event_type) ? ' (' + event.assist_name + ')' : '')
+      : '';
+    const scorerLines = club => events
+      .filter(event => event.club_name === club && ['goal','penalty_goal','own_goal'].includes(event.event_type))
+      .map(scorerForEvent).filter(Boolean).map(esc).join(', ');
     const timeline = events.map(event => {
       const detail = event.detail || {};
       const eventTitle = detail.name || detail.injury || detail.reason || timelineLabels[event.event_type] || event.event_type;
-      const assist = event.assist_name ? ' · пас: ' + esc(event.assist_name) : '';
+      const isGoal = ['goal','penalty_goal'].includes(event.event_type);
+      const actor = isGoal ? scorerForEvent(event) : (event.player_name || event.club_name || '');
+      const assist = !isGoal && event.assist_name ? ' · пас: ' + esc(event.assist_name) : '';
       const injuryName = detail.name ? ' · ' + esc(detail.name) : '';
       const days = detail.days_out ? ' · выбыл на ' + detail.days_out + ' дн.' : '';
       const returnDate = detail.return_date ? ' · возвращение ' + dateLabel(detail.return_date) : '';
       return `<div class="match-timeline-event event-${esc(event.event_type)}">
         <b>${Number(event.minute || 0)}'${event.added_time ? '+' + event.added_time : ''}</b>
         <span><strong>${esc(timelineLabels[event.event_type] || eventTitle)}</strong>
-        <small>${esc(event.player_name || event.club_name || '')}${injuryName}${assist}${days}${returnDate}</small></span>
+        <small>${esc(actor)}${injuryName}${assist}${days}${returnDate}</small></span>
         <em>${esc(event.club_name || '')}</em>
       </div>`;
     }).join('');
@@ -1669,15 +1720,18 @@ async function showMatchDetails(fixtureId) {
         '<td>' + esc(player.club_name) + '</td><td><b class="rating">' + Number(player.rating).toFixed(1) + '</b></td>' +
         '<td>' + Number(player.minutes_played || 0) + "'</td><td>" + Number(player.goals || 0) + '</td><td>' + Number(player.assists || 0) + '</td>' +
         '<td>' + Number(player.passes || 0) + '</td><td>' + Number(player.passes ? Math.round(Number(player.accurate_passes || 0) * 100 / Number(player.passes)) : 0) + '%</td>' +
-        '<td>' + specialStats + '</td><td>' + (player.yellow_cards ? '🟨 ' + player.yellow_cards : '—') + ' ' + (player.red_cards ? '🟥 ' + player.red_cards : '') + '</td></tr>';
+        '<td>' + specialStats + '</td><td title="Карточки">' +
+        ('🟨'.repeat(Math.min(2,Math.max(0,Number(player.yellow_cards||0)))) +
+         '🟥'.repeat(Math.min(1,Math.max(0,Number(player.red_cards||0)))) || '—') + '</td></tr>';
     }).join('');
     const keyMoments = events.filter(event => ['goal','penalty_goal','own_goal','penalty_miss','red_card'].includes(event.event_type));
     const teamKeyMoments = club => keyMoments.filter(event => event.club_name === club).map(event => {
       const detail = event.detail || {};
       const label = event.event_type === 'penalty_miss' ? 'Пенальти не забит' : event.event_type === 'red_card' ? 'Красная карточка' :
         event.event_type === 'own_goal' ? 'Автогол' : event.event_type === 'penalty_goal' ? 'Гол с пенальти' : 'Гол';
-      return '<div class="match-key-moment"><b>' + Number(event.minute || 0) + "'</b> " + esc(event.player_name || label) +
-        ' · ' + label + (event.assist_name ? ' · пас: ' + esc(event.assist_name) : '') +
+      const scorer = ['goal','penalty_goal'].includes(event.event_type) ? scorerForEvent(event) : (event.player_name || label);
+      return '<div class="match-key-moment"><b>' + Number(event.minute || 0) + "'</b> " + esc(scorer) +
+        ' · ' + label +
         (detail.reason ? ' · ' + esc(detail.reason) : '') + '</div>';
     }).join('') || '<small>Ключевых эпизодов нет</small>';
     const modal = document.createElement('div');
@@ -1687,9 +1741,9 @@ async function showMatchDetails(fixtureId) {
       <button type="button" class="modal-close" id="close-match-modal" aria-label="Закрыть">×</button>
       <div class="eyebrow">${esc(fixture.tournament_name || 'ТУРНИР')} · ${dateLabel(fixture.match_date)}</div>
       <div class="match-modal-scoreline">
-        <div>${crest(fixture.home_name,fixture.home_logo,'large')}<b>${esc(fixture.home_name)}</b></div>
+        <div>${crest(fixture.home_name,fixture.home_logo,'large')}<b>${esc(fixture.home_name)}</b>${scorerLines(fixture.home_name)?'<small class="match-score-scorers">'+scorerLines(fixture.home_name)+'</small>':''}</div>
         <strong>${fixture.status === 'completed' ? fixture.home_score + ' : ' + fixture.away_score : '— : —'}</strong>
-        <div>${crest(fixture.away_name,fixture.away_logo,'large')}<b>${esc(fixture.away_name)}</b></div>
+        <div>${crest(fixture.away_name,fixture.away_logo,'large')}<b>${esc(fixture.away_name)}</b>${scorerLines(fixture.away_name)?'<small class="match-score-scorers">'+scorerLines(fixture.away_name)+'</small>':''}</div>
       </div>
       ${hasStats ? '<section class="match-key-moments"><div><b>' + esc(fixture.home_name) + '</b>' + teamKeyMoments(fixture.home_name) + '</div><div><b>' + esc(fixture.away_name) + '</b>' + teamKeyMoments(fixture.away_name) + '</div></section>' : ''}
       ${data.historical_estimate ? '<div class="catalog-note estimate-note">Историческая реконструкция статистики. Итог матча сохранён, индивидуальные показатели и рейтинг рассчитаны приблизительно.</div>' : ''}
@@ -1891,8 +1945,9 @@ function renderCupBracket(matches, tournamentId, overview = false) {
     rounds.get(key).push(match);
   });
   const sortedRounds=[...rounds.entries()].sort((a,b)=>Number(a[0])-Number(b[0]));
+  const managedPending=sortedRounds.findIndex(([,fixtures])=>fixtures.some(match=>match.is_managed&&match.status!=='completed'));
   const firstPending=sortedRounds.findIndex(([,fixtures])=>fixtures.some(match=>match.status!=='completed'));
-  const activeIndex=firstPending>=0?firstPending:Math.max(0,sortedRounds.length-1);
+  const activeIndex=managedPending>=0?managedPending:firstPending>=0?firstPending:Math.max(0,sortedRounds.length-1);
   const storedIndex=Number(state.selectedCupStageByTournament?.[tournamentId]);
   const selectedIndex=overview?activeIndex:(sortedRounds.some((_,index)=>index===storedIndex)?storedIndex:activeIndex);
   const stageOptions=sortedRounds.map((_,index)=>index).map(index=>{
@@ -1938,25 +1993,28 @@ function renderTable(tournaments, detail = null, detailError = '', selectionKey 
   const t = {...(detail.tournament || {}),...tournamentMeta};
   const teamCount = t.teams || (detail.standings || []).length;
   const teamStats = detail.teams || [];
-  if (t.tournament_type === 'domestic_cup') {
+  const theme = competitionTheme(t);
+  const themedSelector = selector.replace('class="panel tournament-selector"','class="panel tournament-selector tournament-theme-'+theme+'"');
+  const isUefaKnockout = String(t.continent||'').toUpperCase()==='UEFA' && Array.isArray(detail.matches) && detail.matches.length>0;
+  if (t.tournament_type === 'domestic_cup' || t.tournament_type === 'continental_cup' || isUefaKnockout) {
     return `${pageHead('СОРЕВНОВАНИЯ','Кубок','Сетка национального кубка и результаты раундов.')}
-      ${selector}
-      <section class="panel tournament-hero">
+      ${themedSelector}
+      <section class="panel tournament-hero tournament-theme-${theme}">
         ${tournamentMark(t.name,t.logo_url)}
         <div><h2>${esc(t.name)}</h2><span>${esc(t.country || '')} · ${esc(t.season || '')} · ${teamCount} КОМАНД</span></div>
       </section>
-      <section class="panel cup-bracket-panel">
+      <section class="panel cup-bracket-panel tournament-theme-${theme}">
         <div class="panel-head"><h3>Сетка турнира</h3><span>ОДИН МАТЧ · ВЫЛЕТ</span></div>
         ${renderCupBracket(detail.matches,t.id)}
       </section>`;
   }
   return `${pageHead('СОРЕВНОВАНИЯ','Таблицы','Положение команд и статистические лидеры турнира.')}
-    ${selector}
-    <section class="panel tournament-hero">
+    ${themedSelector}
+    <section class="panel tournament-hero tournament-theme-${theme}">
       ${tournamentMark(t.name,t.logo_url)}
       <div><h2>${esc(t.name)}</h2><span>${esc(t.country || t.continent || '')} · ${esc(t.season || '')}</span></div>
     </section>
-    <section class="panel"><div class="panel-head"><h3>Турнирная таблица</h3><span>${teamCount} КОМАНД</span></div>
+    <section class="panel tournament-table-panel tournament-theme-${theme}"><div class="panel-head"><h3>Турнирная таблица</h3><span>${teamCount} КОМАНД</span></div>
       ${renderTournamentStandings(detail.standings,t)}
     </section>
     <section class="panel tournament-statistics-heading"><div class="eyebrow">СТАТИСТИКА ТУРНИРА</div><h2>Лидеры соревнования</h2><p>Отдельный рейтинг по каждому показателю — первые 10 мест.</p></section>
@@ -2844,7 +2902,12 @@ async function renderCurrent() {
       data.competitions = competitions.filter(item => item.is_participant);
       data.fixtures = fixtures;
       state.save = data.save;
+      const earliestUpcoming = fixtures.find(item => item.status === 'scheduled') || null;
+      const earliestCompetition = earliestUpcoming
+        ? data.competitions.find(item => String(item.id) === String(earliestUpcoming.tournament_id))
+        : null;
       const selectedCompetition = data.competitions.find(item => String(item.id) === String(state.selectedOverviewTournamentId))
+        || earliestCompetition
         || data.competitions.find(item => item.tournament_type === 'league')
         || data.competitions[0];
       if (selectedCompetition) {
