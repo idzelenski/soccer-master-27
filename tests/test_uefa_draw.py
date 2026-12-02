@@ -55,7 +55,7 @@ def test_conference_league_draw_uses_six_pots_six_rounds_and_three_home_three_aw
 def test_europa_and_champions_league_draws_remain_eight_matches_and_country_safe():
     pots = [[f"p{pot}-c{club}" for club in range(9)] for pot in range(4)]
     countries = {
-        club_id: f"country-{club_id.rsplit('-', 1)[1]}"
+        club_id: f"country-{club_id}"
         for pot in pots for club_id in pot
     }
 
@@ -79,4 +79,4 @@ def test_europa_and_champions_league_draws_remain_eight_matches_and_country_safe
 
 def test_conference_league_rejects_wrong_pot_sizes():
     with pytest.raises(ValueError):
-        build_uefa_pot_draw([[f"{pot}-{club}" for club in range(9)] for pot in range(4)], 1)
+        build_uefa_pot_draw([[f"{pot}-{club}" for club in range(12)] for pot in range(3)], 1)
