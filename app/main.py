@@ -2105,7 +2105,7 @@ EXPECTED_CLUBS_BY_LEAGUE = {
 UEFA_COMPETITIONS = (
     ("SM27-UCL", "UEFA Champions League", 8),
     ("SM27-UEL", "UEFA Europa League", 8),
-    ("SM27-UECL", "UEFA Conference League", 6),
+    ("SM27-UECL", "UEFA Conference League", 8),
 )
 
 UEFA_2026_SOURCE_IDS = {
@@ -6957,6 +6957,7 @@ def _record_match_detail(
     suspended_at_start: list[str],
     match_date: date,
     rng: random.Random,
+    write_batch: dict | None = None,
 ) -> dict:
     home_id, away_id = str(fixture["home_club_id"]), str(fixture["away_club_id"])
     player_records: dict[str, dict] = {}
@@ -7273,6 +7274,7 @@ def _record_match_detail(
             (save["id"], fixture["tournament_id"], fixture["season"], disciplined_ids),
         ).fetchall()
         existing_discipline = {str(row["player_id"]): dict(row) for row in existing_rows}
+    return_targets: list[tuple[str,int]] = []
     for player_id in disciplined_ids:
         current = existing_discipline.get(player_id)
         old_yellows = int(current["yellow_cards"]) if current else 0
@@ -7285,26 +7287,35 @@ def _record_match_detail(
             red_reason_by_player.get(player_id) if player_id in red_by_player
             else "Пятая жёлтая карточка в турнире" if added_ban else None
         )
-        return_row = None
         if added_ban:
-            return_row = conn.execute(
-                """SELECT match_date::date AS return_date
-                   FROM fixtures
-                   WHERE game_state_id=%s AND tournament_id=%s AND season=%s AND status='scheduled'
-                     AND match_date::date>%s
-                     AND (home_club_id=(SELECT club_id FROM players WHERE id=%s)
-                          OR away_club_id=(SELECT club_id FROM players WHERE id=%s))
-                   ORDER BY match_date OFFSET %s LIMIT 1""",
-                (save["id"],fixture["tournament_id"],fixture["season"],match_date,player_id,player_id,old_suspensions + added_ban),
-            ).fetchone()
+            return_targets.append((player_id,old_suspensions + added_ban))
         discipline_changes[player_id] = {
             "yellow_cards": old_yellows + added_yellows,
             "red_cards": old_reds + added_reds,
             "suspension_matches": old_suspensions + added_ban,
             "added_ban": added_ban,
             "suspension_reason": ban_reason,
-            "suspension_return_date": return_row["return_date"] if return_row else None,
+            "suspension_return_date": None,
         }
+    if return_targets and fixture.get("tournament_id"):
+        values=", ".join(["(%s::uuid,%s::int)"]*len(return_targets))
+        return_params=[value for row in return_targets for value in row]
+        return_rows=conn.execute(
+            """SELECT target.player_id,next_match.return_date
+               FROM (VALUES """+values+""") AS target(player_id,match_offset)
+               JOIN players p ON p.id=target.player_id AND p.game_state_id=%s
+               LEFT JOIN LATERAL (
+                   SELECT f.match_date::date AS return_date
+                   FROM fixtures f
+                   WHERE f.game_state_id=%s AND f.tournament_id=%s AND f.season=%s
+                     AND f.status='scheduled' AND f.match_date::date>%s
+                     AND (f.home_club_id=p.club_id OR f.away_club_id=p.club_id)
+                   ORDER BY f.match_date OFFSET target.match_offset LIMIT 1
+               ) next_match ON true""",
+            return_params+[save["id"],save["id"],fixture["tournament_id"],fixture["season"],match_date],
+        ).fetchall()
+        for return_row in return_rows:
+            discipline_changes[str(return_row["player_id"])]["suspension_return_date"]=return_row["return_date"]
     if discipline_changes:
         with conn.cursor() as cursor:
             cursor.executemany(
@@ -7338,7 +7349,12 @@ def _record_match_detail(
                     ban_updates,
                 )
 
-    if injury_updates:
+    if injury_updates and write_batch is not None:
+        write_batch["injuries"].extend(
+            (injury,until,player_id,match_date)
+            for injury,until,player_id in injury_updates
+        )
+    elif injury_updates:
         with conn.cursor() as cursor:
             cursor.executemany(
                 """UPDATE players SET injury_type=%s,injury_until=%s,updated_at=now()
@@ -7364,7 +7380,9 @@ def _record_match_detail(
         )
         for record in all_records
     ]
-    if insert_player_stats:
+    if insert_player_stats and write_batch is not None:
+        write_batch["player_stats"].extend(insert_player_stats)
+    elif insert_player_stats:
         with conn.cursor() as cursor:
             cursor.executemany(
                 """INSERT INTO fixture_player_stats (
@@ -7383,7 +7401,9 @@ def _record_match_detail(
                        is_estimate=false""",
                 insert_player_stats,
             )
-    if event_rows:
+    if event_rows and write_batch is not None:
+        write_batch["events"].extend(event_rows)
+    elif event_rows:
         with conn.cursor() as cursor:
             cursor.executemany(
                 """INSERT INTO match_events
@@ -7485,6 +7505,9 @@ def update_players_after_matchday(
                       row_number() OVER (PARTITION BY s.player_id ORDER BY f.match_date DESC,f.id DESC) AS rn
                FROM fixture_player_stats s
                JOIN fixtures f ON f.id=s.fixture_id AND f.game_state_id=s.game_state_id
+               JOIN players recent_player
+                 ON recent_player.id=s.player_id AND recent_player.game_state_id=s.game_state_id
+               JOIN relevant_clubs recent_club ON recent_club.club_id=recent_player.club_id
                WHERE s.game_state_id=%s AND f.status='completed' AND s.minutes_played>0
            ),
            recent_player_form AS (
@@ -8963,14 +8986,26 @@ def process_career_transfer_market(
 
 
 
-def announce_clinched_league_titles(conn: Connection, game_state_id: str, season: str, match_date: date) -> int:
-    """Publish league champions as soon as every rival's maximum possible points fall short."""
+def announce_clinched_league_titles(
+    conn: Connection, game_state_id: str, season: str, match_date: date,
+    tournament_ids: list[str] | None = None,
+) -> int:
+    """Publish champions only for leagues that had fixtures in this simulation batch."""
+    if tournament_ids is not None:
+        tournament_ids=sorted({str(item) for item in tournament_ids})
+        if not tournament_ids:
+            return 0
+        league_filter=" AND t.id=ANY(%s::uuid[])"
+        league_params=(game_state_id,season,[uuid.UUID(item) for item in tournament_ids])
+    else:
+        league_filter=""
+        league_params=(game_state_id,season)
     leagues = conn.execute(
         """SELECT t.id AS tournament_id,t.name
            FROM tournaments t JOIN club_tournaments ct ON ct.tournament_id=t.id
-           WHERE ct.game_state_id=%s AND ct.season=%s AND t.tournament_type='league'
+           WHERE ct.game_state_id=%s AND ct.season=%s AND t.tournament_type='league'"""+league_filter+"""
            GROUP BY t.id,t.name ORDER BY t.name""",
-        (game_state_id,season),
+        league_params,
     ).fetchall()
     announced = 0
     for league in leagues:
@@ -9006,6 +9041,52 @@ def announce_clinched_league_titles(conn: Connection, game_state_id: str, season
         if inserted:
             announced+=1
     return announced
+
+
+def _flush_match_detail_batch(conn: Connection, game_state_id: str, batch: dict) -> None:
+    """Persist player statistics, events and injuries once for the complete simulation range."""
+    if batch["injuries"]:
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """UPDATE players SET injury_type=%s,injury_until=%s,updated_at=now()
+                   WHERE id=%s AND game_state_id=%s
+                     AND (injury_until IS NULL OR injury_until<=%s)""",
+                [
+                    (injury,until,player_id,game_state_id,match_date)
+                    for injury,until,player_id,match_date in batch["injuries"]
+                ],
+            )
+    if batch["player_stats"]:
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """INSERT INTO fixture_player_stats (
+                       game_state_id,fixture_id,tournament_id,club_id,player_id,minutes_played,rating,
+                       goals,assists,shots,shots_on_target,passes,accurate_passes,tackles,interceptions,
+                       key_passes,yellow_cards,red_cards,saves,clean_sheet,is_mvp,is_estimate
+                   ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (fixture_id,player_id) DO UPDATE SET
+                       minutes_played=EXCLUDED.minutes_played,rating=EXCLUDED.rating,
+                       goals=EXCLUDED.goals,assists=EXCLUDED.assists,shots=EXCLUDED.shots,
+                       shots_on_target=EXCLUDED.shots_on_target,passes=EXCLUDED.passes,
+                       accurate_passes=EXCLUDED.accurate_passes,tackles=EXCLUDED.tackles,
+                       interceptions=EXCLUDED.interceptions,key_passes=EXCLUDED.key_passes,
+                       yellow_cards=EXCLUDED.yellow_cards,red_cards=EXCLUDED.red_cards,
+                       saves=EXCLUDED.saves,clean_sheet=EXCLUDED.clean_sheet,is_mvp=EXCLUDED.is_mvp,
+                       is_estimate=false""",
+                batch["player_stats"],
+            )
+    if batch["events"]:
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """INSERT INTO match_events
+                       (fixture_id,minute,event_type,club_id,player_id,assist_player_id,detail)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                batch["events"],
+            )
+    LOGGER.info(
+        "Simulation detail batch save=%s player_rows=%s events=%s injuries=%s",
+        game_state_id,len(batch["player_stats"]),len(batch["events"]),len(batch["injuries"]),
+    )
 
 
 def simulate_matchday(
@@ -9070,6 +9151,7 @@ def simulate_matchday(
             conn,str(save["id"]),market_date,managed_club_id
         )
 
+    detail_batch={"injuries":[],"player_stats":[],"events":[]}
     for row in rows:
         fixture = dict(row)
         fixture_date = (
@@ -9092,7 +9174,7 @@ def simulate_matchday(
             fixture["home_rep"],fixture["away_rep"],home_overall,away_overall,seed
         )
         details = _record_match_detail(
-            conn,save,fixture,result,lineups,suspended_ids,fixture_date,rng
+            conn,save,fixture,result,lineups,suspended_ids,fixture_date,rng,detail_batch
         )
         fixture.update(result)
         fixture_ids.append(uuid.UUID(str(fixture["id"])))
@@ -9117,6 +9199,7 @@ def simulate_matchday(
             manager_results.append(match_result)
 
     if completed:
+        _flush_match_detail_batch(conn,str(save["id"]),detail_batch)
         # Persist scores in one SQL statement for the complete batch.
         placeholders=", ".join(["(%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)"]*len(fixture_updates))
         fixture_params=[value for row in fixture_updates for value in row]
@@ -9141,8 +9224,18 @@ def simulate_matchday(
             conn,str(save["id"]),fixture_ids,sorted(club_ids)
         )
         update_players_after_matchday(conn,str(save["id"]),fixture_ids)
+        affected_league_ids=sorted({
+            str(fixture["tournament_id"])
+            for fixture in table_fixtures
+            if str(fixture.get("tournament_type") or "")=="league"
+            and (
+                dict(fixture.get("tournament_format") or {}).get("competition_format")!="uefa_swiss"
+                or str(fixture.get("stage") or "")=="League phase"
+            )
+        })
         announce_clinched_league_titles(
-            conn,str(save["id"]),str(save.get("season") or ""),last_match_date
+            conn,str(save["id"]),str(save.get("season") or ""),last_match_date,
+            affected_league_ids,
         )
 
         competition_pairs = sorted({
