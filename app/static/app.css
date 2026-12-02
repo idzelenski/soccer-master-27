@@ -85,7 +85,7 @@ a { color: inherit; text-decoration: none; }
 .club-mini { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 13px; background: rgba(255,255,255,.025); margin: 0 2px 14px; }
 .crest { width: 42px; height: 42px; flex: 0 0 42px; position: relative; display: inline-grid; place-items: center; vertical-align: middle; border-radius: 11px; background: linear-gradient(145deg,#245c40,#133626); color: var(--green-bright); font: 800 12px Manrope; border: 1px solid rgba(185,255,210,.14); overflow: hidden; box-sizing: border-box; }
 .crest .crest-fallback { position: absolute; inset: 0; display: grid; place-items: center; z-index: 0; }
-.crest img { position: absolute; inset: 0; z-index: 1; display: block; width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; object-position: center; padding: 4px; background: transparent; box-sizing: border-box; }
+.crest img { position: absolute; inset: 0; z-index: 1; display: block; width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; object-position: center; padding: 0; image-rendering: auto; background: transparent; box-sizing: border-box; }
 .crest.crest-has-logo { background: transparent; border-color: transparent; border-radius: 0; overflow: visible; }
 .crest-large { width: 58px; height: 58px; flex-basis: 58px; border-radius: 16px; font-size: 16px; }
 
@@ -1836,6 +1836,12 @@ body {
  .negotiation-actions{position:sticky;bottom:-22px;background:#0a1712;padding:14px 0 calc(14px + env(safe-area-inset-bottom))}
 }
 
+
+/* Live calendar simulation controls */
+.calendar-simulation-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.025)}
+.calendar-simulation-toolbar span{color:var(--text);font-size:11px;font-weight:800;font-variant-numeric:tabular-nums}
+.calendar-simulation-toolbar button[hidden]{display:none!important}
+@media(max-width:520px){.calendar-simulation-toolbar{align-items:stretch;flex-direction:column}.calendar-simulation-toolbar button{width:100%}}
 
 /* Domestic cup knockout bracket */
 .cup-bracket{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;align-items:start}

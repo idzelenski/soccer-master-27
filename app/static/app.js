@@ -23,7 +23,7 @@ document.addEventListener('touchmove', function(event) {
   const maxY = document.documentElement.scrollHeight - window.innerHeight;
   if ((y <= 0 && dy > 0) || (y >= maxY - 1 && dy < 0)) event.preventDefault();
 }, {passive:false});
-const state = { manager: null, save: null, summary: null, clubs: [], leagues: [], tab: 'home', squad: [], fixtures: [], tactics: null, search: '', league: '', clubTotal: 0, clubOffset: 0, calendarMonth: null, calendarRefreshPending: false, selectedCalendarDate: null, selectedTournamentId: null, selectedOtherTournamentId: null, selectedCupStageByTournament:{}, tacticSlots: [], tacticBench: [], selectedTacticSlot: null, selectedTacticPlayer: null, tacticReserve: [], tacticSettings: {}, tacticFormation: '4-3-3', tabCache: {}, tabLoads: {}, cacheEpoch: 0, preloadStarted: false, creatingSave: false, newsItems: [], marketSearch: '', marketPosition: '', marketFilters: {name:'',nationality:'',club:'',league:'',position:'',contractYear:0,freeAgents:false,ageMin:16,ageMax:50,valueMin:0,valueMax:1000000000,overallMin:40,overallMax:99,potentialMin:40,potentialMax:99}, marketFilterLabels:{}, marketOptions:null, marketSubmitted:false, marketResults:{items:[],total:0} };
+const state = { manager: null, save: null, summary: null, clubs: [], leagues: [], tab: 'home', squad: [], fixtures: [], tactics: null, search: '', league: '', clubTotal: 0, clubOffset: 0, calendarMonth: null, calendarRefreshPending: false, selectedCalendarDate: null, calendarSimulation: null, selectedTournamentId: null, selectedOtherTournamentId: null, selectedCupStageByTournament:{}, tacticSlots: [], tacticBench: [], selectedTacticSlot: null, selectedTacticPlayer: null, tacticReserve: [], tacticSettings: {}, tacticFormation: '4-3-3', tabCache: {}, tabLoads: {}, cacheEpoch: 0, preloadStarted: false, creatingSave: false, newsItems: [], marketSearch: '', marketPosition: '', marketFilters: {name:'',nationality:'',club:'',league:'',position:'',contractYear:0,freeAgents:false,ageMin:16,ageMax:50,valueMin:0,valueMax:1000000000,overallMin:40,overallMax:99,potentialMin:40,potentialMax:99}, marketFilterLabels:{}, marketOptions:null, marketSubmitted:false, marketResults:{items:[],total:0} };
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const initials = (value) => String(value || 'SM').split(/[\s-]+/).slice(0,2).map((part) => part[0] || '').join('').toUpperCase();
@@ -241,7 +241,7 @@ function marketValueSourceLabel(player) {
   if (player.market_value_source === 'SM27 estimate') return 'Оценка Soccer Master';
   return 'Источник не указан';
 }
-const LIVERPOOL_BIRD_LOGO = 'https://media.api-sports.io/football/teams/40.png';
+const LIVERPOOL_BIRD_LOGO = 'https://raw.githubusercontent.com/JoseArroyave/football-logos/main/logos/england/Liverpool_FC.svg';
 function crestLogoOverride(name, logo) {
   const identity = normalizeSearchText(name);
   if (identity.includes('liverpool')) return LIVERPOOL_BIRD_LOGO;
@@ -1352,6 +1352,7 @@ function renderFixtures(rows) {
     '<div class="calendar-layout panel"><section class="calendar-main">' +
     '<div class="calendar-month-nav"><button class="btn-quiet" id="calendar-prev">‹</button><h2>' + monthLabel +
     '</h2><button class="btn-quiet" id="calendar-next">›</button></div>' +
+    '<div class="calendar-simulation-toolbar"><span id="calendar-running-date">Текущая дата: ' + dateLabel(gameDate + "T12:00:00") + '</span><button type="button" id="calendar-simulation-stop" class="btn-secondary"' + (state.calendarSimulation?.running ? '' : ' hidden') + '>Остановить симуляцию</button></div>' +
     '<p class="calendar-scrub-hint">Зажми дату на полсекунды и веди пальцем по календарю, чтобы перемотать дни</p>' +
     '<div class="calendar-weekdays">' + weekdays + '</div><div class="calendar-grid">' + cells.join("") +
     '</div><div class="calendar-legend"><span class="calendar-score win">Победа</span>' +
@@ -1381,7 +1382,18 @@ function setupCalendarInteractions() {
     state.calendarMonth = new Date(state.calendarMonth.getFullYear(), state.calendarMonth.getMonth()+1, 1);
     renderCurrent();
   });
+  document.getElementById("calendar-simulation-stop")?.addEventListener("click", () => {
+    const simulation = state.calendarSimulation;
+    if (!simulation?.running) return;
+    simulation.cancelRequested = true;
+    const button = document.getElementById("calendar-simulation-stop");
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Останавливаем…";
+    }
+  });
   const advanceCalendarToDate = async targetDate => {
+    if (state.calendarSimulation?.running) return;
     const initialDate = String(state.save?.game_date || "2026-07-01").slice(0,10);
     if (targetDate < initialDate) {
       toast("Нельзя перемотать карьеру назад. Выбери текущую или будущую дату.",true);
@@ -1390,60 +1402,82 @@ function setupCalendarInteractions() {
     const start = new Date(initialDate + "T12:00:00");
     const end = new Date(targetDate + "T12:00:00");
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return;
+    const simulation = {running:true,cancelRequested:false,currentDate:initialDate};
+    state.calendarSimulation = simulation;
+    let advancedDate = initialDate;
+    let failed = false;
+    let lastManagerResult = null;
     state.calendarMonth = new Date(start.getFullYear(),start.getMonth(),1);
     state.selectedCalendarDate = initialDate;
-    await renderCurrent();
-    const matchDates = new Set((state.fixtures || [])
-      .map(row => String(row.match_date || "").slice(0,10))
-      .filter(day => day > initialDate && day <= targetDate));
-    let advancedDate = initialDate;
-    let cursor = new Date(start);
-    while (cursor <= end) {
-      const key = cursor.getFullYear() + "-" + String(cursor.getMonth()+1).padStart(2,"0") + "-" + String(cursor.getDate()).padStart(2,"0");
-      const monthKey = cursor.getFullYear() + "-" + cursor.getMonth();
-      if (state.calendarMonth.getFullYear() + "-" + state.calendarMonth.getMonth() !== monthKey) {
-        state.calendarMonth = new Date(cursor.getFullYear(),cursor.getMonth(),1);
-        await renderCurrent();
-      }
-      state.selectedCalendarDate = key;
-      document.querySelectorAll("[data-calendar-date]").forEach(cell => cell.classList.toggle("selected",cell.dataset.calendarDate===key));
-      await new Promise(resolve => setTimeout(resolve,28));
-      if (matchDates.has(key) && key > advancedDate) {
-        try {
-          const result = await api('/api/game/advance-to-date?target_date=' + encodeURIComponent(key), {method:'POST',body:'{}'});
-          if (state.save) state.save.game_date = result.game_date;
-          advancedDate = result.game_date;
-          applyCalendarResults(result.results || []);
-          const ownMatch = result.manager_result || (result.results || []).slice(-1)[0];
-          if (ownMatch) toast(ownMatch.home + ' ' + ownMatch.home_score + ':' + ownMatch.away_score + ' ' + ownMatch.away);
-          await renderCurrent();
-        } catch (err) {
-          toast(err.message,true);
-          await renderCurrent();
-          return;
-        }
-      }
-      cursor.setDate(cursor.getDate()+1);
-    }
-    if (targetDate > advancedDate) {
-      try {
-        const result = await api('/api/game/advance-to-date?target_date=' + encodeURIComponent(targetDate), {method:'POST',body:'{}'});
-        if (state.save) state.save.game_date = result.game_date;
+
+    try {
+      await renderCurrent();
+      const matchDates = new Set((state.fixtures || [])
+        .map(row => String(row.match_date || "").slice(0,10))
+        .filter(day => day > initialDate && day <= targetDate));
+      const updateVisibleDate = key => {
+        simulation.currentDate = key;
+        state.selectedCalendarDate = key;
+        if (state.save) state.save.game_date = key;
+        const label = dateLabel(key + "T12:00:00");
+        const runningDate = document.getElementById("calendar-running-date");
+        if (runningDate) runningDate.textContent = "Текущая дата: " + label;
+        const globalDate = document.querySelector(".career-date small");
+        if (globalDate) globalDate.textContent = label;
+        document.querySelectorAll("[data-calendar-date]").forEach(cell => {
+          const cellDate = cell.dataset.calendarDate;
+          cell.classList.toggle("selected",cellDate===key);
+          cell.classList.toggle("game-current",cellDate===key);
+          cell.classList.toggle("past-day",cellDate<key);
+        });
+      };
+      const persistThroughDate = async key => {
+        const result = await api('/api/game/advance-to-date?target_date=' + encodeURIComponent(key), {method:'POST',body:'{}'});
+        advancedDate = String(result.game_date || key).slice(0,10);
+        if (state.save) state.save.game_date = advancedDate;
         applyCalendarResults(result.results || []);
-        if (result.manager_result) {
-          const ownMatch = result.manager_result;
-          toast(ownMatch.home + ' ' + ownMatch.home_score + ':' + ownMatch.away_score + ' ' + ownMatch.away);
-        } else {
-          toast('Дата обновлена: ' + dateLabel(targetDate) + '. Твой клуб в этот день не играл.');
+        if (result.manager_result) lastManagerResult = result.manager_result;
+        return result;
+      };
+      let cursor = new Date(start);
+      while (cursor <= end) {
+        if (simulation.cancelRequested) break;
+        const key = cursor.getFullYear() + "-" + String(cursor.getMonth()+1).padStart(2,"0") + "-" + String(cursor.getDate()).padStart(2,"0");
+        const monthKey = cursor.getFullYear() + "-" + cursor.getMonth();
+        if (state.calendarMonth.getFullYear() + "-" + state.calendarMonth.getMonth() !== monthKey) {
+          state.calendarMonth = new Date(cursor.getFullYear(),cursor.getMonth(),1);
+          await renderCurrent();
         }
-      } catch (err) {
-        toast(err.message,true);
+        updateVisibleDate(key);
+        await new Promise(resolve => setTimeout(resolve,18));
+        if (simulation.cancelRequested) break;
+        if (matchDates.has(key) && key > advancedDate) await persistThroughDate(key);
+        cursor.setDate(cursor.getDate()+1);
+      }
+      if (simulation.currentDate > advancedDate) {
+        const result = await persistThroughDate(simulation.currentDate);
+        if (!simulation.cancelRequested && !result.manager_result) {
+          toast('Дата обновлена: ' + dateLabel(advancedDate + "T12:00:00") + '. Твой клуб в этот день не играл.');
+        }
+      }
+    } catch (err) {
+      failed = true;
+      if (state.save) state.save.game_date = advancedDate;
+      toast(err.message,true);
+    } finally {
+      if (state.save) state.save.game_date = advancedDate;
+      state.selectedCalendarDate = advancedDate;
+      state.calendarSimulation = null;
+      invalidateCareerTabs();
+      state.tabCache.fixtures = state.fixtures;
+      await renderCurrent();
+      if (!failed && lastManagerResult) {
+        toast(lastManagerResult.home + ' ' + lastManagerResult.home_score + ':' + lastManagerResult.away_score + ' ' + lastManagerResult.away);
+      }
+      if (!failed && simulation.cancelRequested) {
+        toast("Симуляция остановлена: " + dateLabel(advancedDate + "T12:00:00"));
       }
     }
-    state.selectedCalendarDate = targetDate;
-    invalidateCareerTabs();
-    state.tabCache.fixtures = state.fixtures;
-    await renderCurrent();
   };
   let activeCalendarPress = null;
   let suppressCalendarClickUntil = 0;
@@ -1461,6 +1495,10 @@ function setupCalendarInteractions() {
   };
   document.querySelectorAll("[data-calendar-date]").forEach(button => {
     button.addEventListener("click", event => {
+      if (state.calendarSimulation?.running) {
+        event.preventDefault();
+        return;
+      }
       if (Date.now() < suppressCalendarClickUntil) {
         event.preventDefault();
         return;
@@ -1470,9 +1508,11 @@ function setupCalendarInteractions() {
     });
     button.addEventListener("contextmenu", event => {
       event.preventDefault();
+      if (state.calendarSimulation?.running) return;
       advanceCalendarToDate(button.dataset.calendarDate);
     });
     button.addEventListener("pointerdown", event => {
+      if (state.calendarSimulation?.running) return;
       if (event.pointerType !== "touch" || !event.isPrimary) return;
       if (activeCalendarPress) clearCalendarScrub(activeCalendarPress);
 
@@ -1838,10 +1878,9 @@ function renderCupBracket(matches, tournamentId) {
   const sortedRounds=[...rounds.entries()].sort((a,b)=>Number(a[0])-Number(b[0]));
   const firstPending=sortedRounds.findIndex(([,fixtures])=>fixtures.some(match=>match.status!=='completed'));
   const activeIndex=firstPending>=0?firstPending:Math.max(0,sortedRounds.length-1);
-  const availableIndices=[activeIndex,...(sortedRounds[activeIndex+1]?[activeIndex+1]:[])];
   const storedIndex=Number(state.selectedCupStageByTournament?.[tournamentId]);
-  const selectedIndex=availableIndices.includes(storedIndex)?storedIndex:activeIndex;
-  const stageOptions=availableIndices.map(index=>{
+  const selectedIndex=sortedRounds.some((_,index)=>index===storedIndex)?storedIndex:activeIndex;
+  const stageOptions=sortedRounds.map((_,index)=>index).map(index=>{
     const [round,fixtures]=sortedRounds[index];
     return `<option value="${index}" ${index===selectedIndex?'selected':''}>${esc(fixtures[0]?.stage||'Раунд '+round)}</option>`;
   }).join('');

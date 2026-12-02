@@ -1390,7 +1390,9 @@ def create_domestic_cup_schedule(
                  AND club_id=ANY(%s)""",
             (game_state_id,tournament_id,season,[item["id"] for item in bye_clubs]),
         )
-    kickoff_date=start_date+timedelta(days=21)
+    tournament_code_row=conn.execute("SELECT code FROM tournaments WHERE id=%s",(tournament_id,)).fetchone()
+    tournament_code=str(tournament_code_row["code"]) if tournament_code_row else ""
+    kickoff_date=_domestic_cup_stage_date(season,tournament_code,team_count,1)
     rows=[]
     for index in range(0,len(entrants)-1,2):
         home=entrants[index]
@@ -1510,6 +1512,90 @@ def ensure_secondary_league_from_catalog(
     return teams
 
 
+
+def _domestic_cup_first_round_date(season: str) -> date:
+    """Start national cup draws on the first Saturday in August."""
+    year = int(str(season)[:4])
+    anchor = date(year, 8, 1)
+    return anchor + timedelta(days=(5 - anchor.weekday()) % 7)
+
+
+def _domestic_cup_final_date(tournament_code: str, season: str) -> date:
+    """Keep the EFL Cup final in late February and other national cup finals in May."""
+    final_year = int(str(season)[:4]) + 1
+    if str(tournament_code) == "SM27-ENG-EFL-CUP":
+        february_end = date(final_year, 3, 1) - timedelta(days=1)
+        return february_end - timedelta(days=(february_end.weekday() - 6) % 7)
+    may_anchor = date(final_year, 5, 15)
+    return may_anchor - timedelta(days=(may_anchor.weekday() - 5) % 7)
+
+
+def _domestic_cup_total_rounds(team_count: int) -> int:
+    """Count the preliminary round (when needed) and every knockout round through the final."""
+    count = max(2, int(team_count or 0))
+    target = 1 << (count.bit_length() - 1)
+    return target.bit_length() - 1 + (1 if count > target else 0)
+
+
+def _domestic_cup_stage_date(
+    season: str, tournament_code: str, team_count: int, stage_number: int,
+) -> date:
+    """Spread knockout rounds evenly from early August to the competition's final."""
+    first_date = _domestic_cup_first_round_date(season)
+    final_date = _domestic_cup_final_date(tournament_code, season)
+    total_rounds = _domestic_cup_total_rounds(team_count)
+    if total_rounds <= 1:
+        return final_date
+    stage = max(1, min(int(stage_number or 1), total_rounds))
+    span = (final_date - first_date).days
+    offset = round(span * (stage - 1) / (total_rounds - 1))
+    return first_date + timedelta(days=offset)
+
+
+def reschedule_scheduled_domestic_cup_rounds(
+    conn: Connection, game_state_id: str, season: str, current_date: date,
+) -> int:
+    """Move untouched future cup rounds onto their season-wide calendar without rewriting played ties."""
+    cups = conn.execute(
+        """SELECT t.id,t.code,count(ct.club_id)::int AS team_count
+           FROM tournaments t
+           JOIN club_tournaments ct ON ct.tournament_id=t.id
+           WHERE ct.game_state_id=%s AND ct.season=%s
+             AND t.tournament_type='domestic_cup'
+           GROUP BY t.id,t.code""",
+        (game_state_id, season),
+    ).fetchall()
+    updated = 0
+    for cup in cups:
+        stages = conn.execute(
+            """SELECT matchday,min(match_date::date) FILTER (WHERE status='scheduled') AS first_date,
+                      bool_or(status='completed') AS has_completed
+               FROM fixtures
+               WHERE game_state_id=%s AND tournament_id=%s AND season=%s
+               GROUP BY matchday ORDER BY matchday""",
+            (game_state_id, cup["id"], season),
+        ).fetchall()
+        for stage in stages:
+            if stage["first_date"] is None or stage["has_completed"]:
+                continue
+            planned_date = _domestic_cup_stage_date(
+                season, str(cup["code"]), int(cup["team_count"] or 0),
+                int(stage["matchday"] or 1),
+            )
+            planned_date = max(planned_date, current_date + timedelta(days=3))
+            shift_days = (planned_date - stage["first_date"]).days
+            if shift_days <= 0:
+                continue
+            result = conn.execute(
+                """UPDATE fixtures
+                   SET match_date=match_date+(%s * interval '1 day')
+                   WHERE game_state_id=%s AND tournament_id=%s AND season=%s
+                     AND matchday=%s AND status='scheduled'""",
+                (shift_days, game_state_id, cup["id"], season, stage["matchday"]),
+            )
+            updated += max(0, int(getattr(result, "rowcount", 0) or 0))
+    return updated
+
 def ensure_domestic_cups(
     conn: Connection, game_state_id: str, season: str, start_date: date,
 ) -> int:
@@ -1619,6 +1705,7 @@ def ensure_domestic_cups(
     existing_codes={str(row["code"]) for row in existing_rows}
     # Avoid repeating full world-roster imports and per-cup lookups on every matchday.
     if required_codes.issubset(existing_codes):
+        reschedule_scheduled_domestic_cup_rounds(conn,game_state_id,season,start_date)
         return 0
 
     # Import the complete 24-club Championship where the source has full squads.
@@ -1879,6 +1966,7 @@ def ensure_domestic_cups(
                 created+=create_domestic_cup_schedule(
                     conn,game_state_id,str(cup["id"]),season,club_list,start_date
                 )
+    reschedule_scheduled_domestic_cup_rounds(conn,game_state_id,season,start_date)
     return created
 
 
@@ -1893,6 +1981,15 @@ def advance_domestic_cup_bracket(
         (game_state_id,tournament_id,season),
     ).fetchone()
     if not last or last["matchday"] is None:
+        return {}
+    cup_meta=conn.execute(
+        """SELECT t.code,count(ct.club_id)::int AS team_count
+           FROM tournaments t JOIN club_tournaments ct ON ct.tournament_id=t.id
+           WHERE t.id=%s AND ct.game_state_id=%s AND ct.season=%s
+           GROUP BY t.id,t.code""",
+        (tournament_id,game_state_id,season),
+    ).fetchone()
+    if not cup_meta:
         return {}
     round_rows=conn.execute(
         """SELECT id,home_club_id,away_club_id,home_score,away_score,
@@ -1970,13 +2067,15 @@ def advance_domestic_cup_bracket(
     random.Random(seed).shuffle(winners)
     next_round_size=len(winners)
     stage=_cup_round_name(next_round_size)
-    next_date=(last["last_date"] or date.today())+timedelta(days=10)
+    next_round=int(last["matchday"])+1
+    planned_date=_domestic_cup_stage_date(season,str(cup_meta["code"]),int(cup_meta["team_count"] or 0),next_round)
+    next_date=max(planned_date,(last["last_date"] or date.today())+timedelta(days=14))
     rows=[]
     for index in range(0,len(winners),2):
         home_id,away_id=winners[index],winners[index+1]
         kickoff=_round_kickoff(next_date,index//2)
         rows.append((
-            game_state_id,tournament_id,season,kickoff,int(last["matchday"])+1,
+            game_state_id,tournament_id,season,kickoff,next_round,
             stage,1,home_id,away_id,
         ))
     with conn.cursor() as cursor:
@@ -5268,11 +5367,22 @@ def dashboard(manager: dict = Depends(manager_dep), conn: Connection = Depends(d
     next_match = conn.execute(
         """SELECT f.id,f.match_date,f.matchday,f.status,h.name AS home_name,a.name AS away_name,h.logo_url AS home_logo,a.logo_url AS away_logo,
                   f.home_score,f.away_score,(f.home_club_id=%s) AS is_home
-           FROM fixtures f JOIN clubs h ON h.id=f.home_club_id JOIN clubs a ON a.id=f.away_club_id
+           FROM fixtures f
+           JOIN tournaments t ON t.id=f.tournament_id AND t.tournament_type='league'
+           JOIN clubs h ON h.id=f.home_club_id
+           JOIN clubs a ON a.id=f.away_club_id
            WHERE f.game_state_id=%s AND f.status='scheduled'
              AND (f.home_club_id=%s OR f.away_club_id=%s)
+             AND f.tournament_id=(
+               SELECT own_ct.tournament_id
+               FROM club_tournaments own_ct
+               JOIN tournaments own_t ON own_t.id=own_ct.tournament_id
+               WHERE own_ct.game_state_id=%s AND own_ct.season=%s AND own_ct.club_id=%s
+                 AND own_t.tournament_type='league'
+               ORDER BY own_t.tier,own_t.name LIMIT 1
+             )
            ORDER BY f.match_date LIMIT 1""",
-        (club_id, game_state_id, club_id, club_id),
+        (club_id, game_state_id, club_id, club_id, game_state_id, save["season"], club_id),
     ).fetchone()
     standings = conn.execute(
         """SELECT c.id,c.name,c.logo_url,ct.played,ct.won,ct.drawn,ct.lost,ct.goals_for,

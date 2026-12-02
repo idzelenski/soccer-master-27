@@ -243,5 +243,5 @@ def test_favicon_route_and_local_liverpool_and_premier_league_marks():
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert '@app.get("/favicon.ico", include_in_schema=False)' in main
     assert 'FileResponse(STATIC_DIR / "favicon.svg", media_type="image/svg+xml")' in main
-    assert "LIVERPOOL_BIRD_LOGO = 'https://media.api-sports.io/football/teams/40.png'" in js
+    assert "LIVERPOOL_BIRD_LOGO = 'https://raw.githubusercontent.com/JoseArroyave/football-logos/main/logos/england/Liverpool_FC.svg'" in js
     assert 'return "https://commons.wikimedia.org/wiki/Special:FilePath/Pl-logo-light.svg"' in main

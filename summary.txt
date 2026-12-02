@@ -661,3 +661,13 @@
 - The initial CI runs exposed a Python indentation issue in the extracted buyer query and one stale test that still expected a blocking market-processing POST. Both were corrected before the successful run.
 - Render service still reports `autoDeploy=yes` on `main`, but the latest deploy list at final verification still shows live commit `e340b5e398c013bbb980450a20ddcc1c229e6fb7` (`dep-dc7q6ql9el5s738te320`, 2026-12-02 04:50:57 UTC). No deploy for `d7cfd0783b9102fda2c8947deafe7207f14f7c0a` was present. The new code is CI-verified in GitHub but **not confirmed live on Render**; production behavior remains unverified until the matching commit is deployed and smoke-tested.
 - No Neon schema or career data was modified in this work. The simulation fix removes an invalid generated-column assignment in application code only.
+
+
+## 2026-12-02 — CUP CALENDAR, INTERRUPTIBLE DATE SIMULATION, ROUND LABEL AND CREST QUALITY
+- Cup-stage dropdown now contains every scheduled/completed stage; the previous selector restricted options to the current and immediately upcoming stage, hiding past rounds.
+- Domestic cups are scheduled across the season instead of generating each successive round 10 days later. Initial cup fixtures are placed on the first Saturday in August; later rounds are distributed over the remaining calendar. Domestic cup finals target mid-May; the English EFL/Carabao Cup targets the last Sunday of February. Existing untouched future rounds in active saves are moved to this calendar. A round with any completed tie is left intact so played results are never rewritten.
+- The Overview next-match query now selects only the managed club's primary league tournament, preventing a cup matchday from being presented as an EPL/league round.
+- Calendar simulation changes the visible career date on each passed day, prevents duplicate right-click/long-press starts while a simulation is active, persists the last visible day when stopped, and exposes an explicit Stop button. Full page rerenders are removed from each matchday; the calendar rerenders only when crossing a month and at completion/stop.
+- Liverpool's forced 64px PNG was replaced with its verified SVG crest from the same football-logos source used for the other Premier League club marks. General club crest image padding was removed so vector logos use the full display area.
+- Added regression tests for stage history visibility, cup-round dates, league-only matchday selection, live date advancement/stop guards, and vector logo rendering. No SQL migration, DB write, or career reset is required.
+- CI and production deploy status for this code change will be recorded after verification.
