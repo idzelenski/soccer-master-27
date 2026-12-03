@@ -266,3 +266,16 @@ def test_world_market_never_selects_the_managed_club_as_an_ai_buyer():
     assert "managed_club.external_id=target.source_id" in world
     assert "managed_club.external_id=target.source_id" in career
     assert "process_world_transfer_market(conn, game_state_id, game_date, managed_club_id)" in career
+
+
+
+def test_world_market_blocks_elite_players_from_lower_stature_clubs_and_limits_spend():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    world = main.split("def process_world_transfer_market", 1)[1].split(
+        "def _transfer_window_name", 1
+    )[0]
+    assert "def ai_world_destination_allowed(" in main
+    assert "coalesce(target_finance.window_spend,0)::bigint AS window_spend" in world
+    assert "club_transfer_finance AS (" in world
+    assert "transfer_budget=max(1_500_000,int(estimated_budget*0.55))" in world
+    assert "ai_world_destination_allowed(" in world
