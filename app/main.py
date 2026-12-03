@@ -6370,7 +6370,7 @@ def update_table(conn: Connection, fixture: dict) -> None:
 
 
 def update_matchday_tables(conn: Connection, fixtures: list[dict]) -> None:
-    """Rebuild affected league tables from completed fixtures, avoiding multi-match UPDATE FROM loss."""
+    """Rebuild affected league tables from completed fixtures, including clubs with zero appearances."""
     affected = sorted({
         (str(fixture["game_state_id"]), str(fixture["tournament_id"]), str(fixture["season"]))
         for fixture in fixtures
@@ -6386,22 +6386,30 @@ def update_matchday_tables(conn: Connection, fixtures: list[dict]) -> None:
     placeholders = ", ".join(["(%s::uuid,%s::uuid,%s)"] * len(affected))
     params = [value for row in affected for value in row]
     conn.execute(
-        """WITH affected(game_state_id,tournament_id,season) AS (
+        """WITH affected_comp(game_state_id,tournament_id,season) AS (
                VALUES """ + placeholders + """
+           ),
+           affected AS (
+               SELECT ct.game_state_id,ct.tournament_id,ct.season,ct.club_id
+               FROM club_tournaments ct
+               JOIN affected_comp ac
+                 ON ac.game_state_id=ct.game_state_id
+                AND ac.tournament_id=ct.tournament_id
+                AND ac.season=ct.season
            ),
            sides AS (
                SELECT f.game_state_id,f.tournament_id,f.season,
                       f.home_club_id AS club_id,f.home_score AS scored,f.away_score AS conceded
-               FROM fixtures f JOIN affected a
-                 ON a.game_state_id=f.game_state_id
-                AND a.tournament_id=f.tournament_id AND a.season=f.season
+               FROM fixtures f JOIN affected_comp ac
+                 ON ac.game_state_id=f.game_state_id
+                AND ac.tournament_id=f.tournament_id AND ac.season=f.season
                WHERE f.status='completed'
                UNION ALL
                SELECT f.game_state_id,f.tournament_id,f.season,
                       f.away_club_id AS club_id,f.away_score AS scored,f.home_score AS conceded
-               FROM fixtures f JOIN affected a
-                 ON a.game_state_id=f.game_state_id
-                AND a.tournament_id=f.tournament_id AND a.season=f.season
+               FROM fixtures f JOIN affected_comp ac
+                 ON ac.game_state_id=f.game_state_id
+                AND ac.tournament_id=f.tournament_id AND ac.season=f.season
                WHERE f.status='completed'
            ),
            stats AS (
@@ -6428,10 +6436,11 @@ def update_matchday_tables(conn: Connection, fixtures: list[dict]) -> None:
              ON stats.game_state_id=a.game_state_id
             AND stats.tournament_id=a.tournament_id
             AND stats.season=a.season
+            AND stats.club_id=a.club_id
            WHERE ct.game_state_id=a.game_state_id
              AND ct.tournament_id=a.tournament_id
              AND ct.season=a.season
-             AND ct.club_id=coalesce(stats.club_id,ct.club_id)""",
+             AND ct.club_id=a.club_id""",
         params,
     )
 
