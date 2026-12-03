@@ -771,3 +771,12 @@
 
 - Final safety net: process_career_transfer_market() now cancels legacy AI pending-arrival deals addressed to the managed club before the arrival loop, refunds transfer fee and signing bonus, and records the cancellation. This prevents a deal created by an older running version from bypassing the new destination guard.
 - Player refusals now store the in-game refusal date in sm27_transfer_deals.rejected_on. Additive migration 031_player_negotiation_refusal_date.sql adds the column, backfills existing refusal rows, and creates a partial cooldown lookup index. Re-negotiation stays blocked until the relevant market period has ended even when the personal refusal happens after a club agreed or after the player changes clubs.
+
+
+## 2026-12-03 — FINAL CI, NEON REFUSAL MIGRATION AND UNAUTHORISED TRANSFER ROLLBACK
+- Final application source commit: bc47c3112b473e2cfa4736c2a79d0ee6e6fe9d3c. The immediately preceding app commit added the managed-club destination guard, transfer modal and restrained development; the final source commit adds legacy pending-AI-arrival cancellation and a correct refusal-period boundary across transfer windows.
+- GitHub Actions run 47128226249 passed: 297 pytest tests; Python compileall passed; Node syntax check for app/static/app.js passed.
+- Additive migration sql/031_player_negotiation_refusal_date.sql was applied to Neon project orange-dawn-68378257. Verified sm27_transfer_deals.rejected_on exists and partial index idx_sm27_transfer_player_refusal_cooldown exists. The migration is idempotent and can safely run again on Render startup.
+- In the active Real Madrid save, the unauthorized AI Rúben Dias deal was rolled back: player returned to Manchester City with the career-start snapshot restored (87 OVR, 89 POT, €75.8m value, original contract/wage); Real Madrid refunded €92,870,420 and Manchester City was debited the same amount; unauthorized arrival news was replaced by cancellation news. The Real Madrid starting XI was restored to eleven players by promoting Éder Militão from the bench. No match/fixture history was deleted.
+- A fresh Neon audit across all active saves found zero AI deals in pending_arrival or completed stage with the managed club as buyer.
+- Render remains on live commit 335218568606f766b4ef2bdb0b40e22614288fc4 as of final verification; no Render deployment for application commit bc47c3112b473e2cfa4736c2a79d0ee6e6fe9d3c is listed. Do not claim the new code is live until Render confirms a deploy on the newer commit and the live service is smoke-tested.
