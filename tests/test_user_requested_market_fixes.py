@@ -1,4 +1,7 @@
+from datetime import date
 from pathlib import Path
+
+from app.main import transfer_negotiation_period_start
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,3 +125,11 @@ def test_player_refusal_uses_a_dedicated_game_date_column():
     assert "rejected_on >= %s" in main
     assert "ADD COLUMN IF NOT EXISTS rejected_on DATE" in migration
     assert "rejected_on=proposed_on" in migration
+
+
+def test_player_refusal_cooldown_tracks_the_previous_window_until_the_next_opens():
+    assert transfer_negotiation_period_start(date(2026, 1, 15)) == date(2026, 1, 1)
+    assert transfer_negotiation_period_start(date(2026, 4, 30)) == date(2026, 1, 1)
+    assert transfer_negotiation_period_start(date(2026, 8, 31)) == date(2026, 6, 1)
+    assert transfer_negotiation_period_start(date(2026, 9, 2)) == date(2026, 6, 1)
+    assert transfer_negotiation_period_start(date(2026, 12, 31)) == date(2026, 6, 1)

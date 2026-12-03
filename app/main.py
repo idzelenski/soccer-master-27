@@ -8254,12 +8254,8 @@ def process_world_transfer_market(
     )
 
 def transfer_negotiation_period_start(game_date: date) -> date:
-    """Start date for the current market negotiation cooldown period."""
-    if game_date.month in (6, 7, 8):
-        return date(game_date.year, 6, 1)
-    if game_date.month == 1:
-        return date(game_date.year, 1, 1)
-    return date(game_date.year, game_date.month, 1)
+    """Start of the most recent transfer window, kept locked until the next window."""
+    return date(game_date.year, 1, 1) if game_date.month <= 5 else date(game_date.year, 6, 1)
 
 
 def _transfer_window_name(game_date: date) -> str | None:
