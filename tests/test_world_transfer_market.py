@@ -252,3 +252,17 @@ def test_favicon_route_and_local_liverpool_and_premier_league_marks():
     assert 'FileResponse(STATIC_DIR / "favicon.svg", media_type="image/svg+xml")' in main
     assert "LIVERPOOL_BIRD_LOGO = 'https://raw.githubusercontent.com/JoseArroyave/football-logos/main/logos/england/Liverpool_FC.svg'" in js
     assert 'return "https://commons.wikimedia.org/wiki/Special:FilePath/Pl-logo-light.svg"' in main
+
+
+def test_world_market_never_selects_the_managed_club_as_an_ai_buyer():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    world = main.split("def process_world_transfer_market", 1)[1].split(
+        "def transfer_negotiation_period_start", 1
+    )[0]
+    career = main.split("def process_career_transfer_market", 1)[1].split(
+        "def announce_clinched_league_titles", 1
+    )[0]
+    assert "managed_club_id: str | None = None" in main
+    assert "managed_club.external_id=target.source_id" in world
+    assert "managed_club.external_id=target.source_id" in career
+    assert "process_world_transfer_market(conn, game_state_id, game_date, managed_club_id)" in career

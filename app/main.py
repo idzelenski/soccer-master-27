@@ -3679,6 +3679,14 @@ def market_player_details(
              AND last_message LIKE 'Клуб окончательно отказался%%' LIMIT 1""",
         (save["id"],source_id),
     ).fetchone())
+    result["player_refused_this_window"] = bool(conn.execute(
+        """SELECT 1 FROM sm27_transfer_deals
+           WHERE game_state_id=%s AND player_source_id=%s AND stage='rejected'
+             AND proposed_on >= %s
+             AND last_message LIKE 'Игрок отказался от предложения по зарплате%%'
+           LIMIT 1""",
+        (save["id"],source_id,transfer_negotiation_period_start(game_date)),
+    ).fetchone())
     result["days_since_transfer"] = (game_date - last_transfer).days if last_transfer else None
     result["is_free_agent"] = bool(
         (
@@ -3927,6 +3935,19 @@ def start_market_negotiations(
     ).fetchone()
     if rejected_before:
         raise HTTPException(status_code=409,detail="Клуб окончательно отказался от переговоров по этому игроку. Новые предложения, включая аренду, недоступны.")
+    player_refused_this_period=conn.execute(
+        """SELECT 1 FROM sm27_transfer_deals
+           WHERE game_state_id=%s AND player_source_id=%s AND stage='rejected'
+             AND proposed_on >= %s
+             AND last_message LIKE 'Игрок отказался от предложения по зарплате%%'
+           LIMIT 1""",
+        (save["id"],source_id,transfer_negotiation_period_start(game_date)),
+    ).fetchone()
+    if player_refused_this_period:
+        raise HTTPException(
+            status_code=409,
+            detail="Игрок уже прервал переговоры. Вернуться к нему можно будет после окончания текущего трансферного периода.",
+        )
     current_deal = conn.execute(
         """SELECT * FROM sm27_transfer_deals
            WHERE game_state_id=%s AND player_source_id=%s
@@ -6349,7 +6370,7 @@ def advance_individual_training(
                  (
                      p.training_focus IS NOT NULL
                      AND (p.training_last_date IS NULL
-                          OR p.training_last_date<=%s::date-interval '7 days')
+                          OR p.training_last_date<=%s::date-interval '28 days')
                  )
                  OR (
                      p.club_id IS NOT NULL AND %s::uuid IS NOT NULL
@@ -6429,41 +6450,40 @@ def advance_individual_training(
             ))
             continue
 
-        sessions = max(0,(training_date-last_date).days//7)
+        sessions = max(0,(training_date-last_date).days//28)
         if sessions <= 0:
             continue
 
         old_attributes = dict(attributes)
         added_positions: list[str] = []
-        first_session_date = last_date + timedelta(days=7)
+        first_session_date = last_date + timedelta(days=28)
         for session_index in range(sessions):
-            session_date = first_session_date + timedelta(days=7*session_index)
+            session_date = first_session_date + timedelta(days=28*session_index)
             seed_text = f"{game_state_id}:{player_id}:{focus}:{session_date.isoformat()}"
             digest = hashlib.sha256(seed_text.encode("utf-8")).hexdigest()
             rng = random.Random(int(digest[:16],16))
 
-            # Every weekly session trains two related attributes, not one point
-            # after several months. The primary focus has a smaller extra boost.
+            # A monthly session gives one focused point; the secondary skill
+            # improves only once every three sessions.
             primary, secondary = codes
             attributes[primary] = min(99,int(attributes.get(primary) or overall)+1)
-            attributes[secondary] = min(99,int(attributes.get(secondary) or overall)+1)
-            if rng.random() < 0.35:
-                attributes[primary] = min(99,int(attributes.get(primary) or overall)+1)
+            if session_index % 3 == 2:
+                attributes[secondary] = min(99,int(attributes.get(secondary) or overall)+1)
 
-            # This roll is intentionally not surfaced in the training UI.
-            if rng.random() < 0.33:
+            # Hidden OVR bonuses are rare so training cannot inflate whole squads.
+            if rng.random() < 0.06:
                 training_ovr_bonus = min(99-overall,training_ovr_bonus+1)
 
             available_positions = [
                 candidate for candidate in _training_position_choices(position)
                 if candidate not in secondary_positions and candidate not in added_positions
             ]
-            if available_positions and rng.random() < 0.025:
+            if available_positions and rng.random() < 0.005:
                 learned = available_positions[rng.randrange(len(available_positions))]
                 secondary_positions.append(learned)
                 added_positions.append(learned)
 
-            progress = (progress+12) % 100
+            progress = (progress+8) % 100
 
         new_overall = min(99,overall+training_ovr_bonus-
             max(0,int(original_data.get("sm27_training_ovr_bonus") or 0)))
@@ -6484,7 +6504,7 @@ def advance_individual_training(
             market_value = int(max(10_000,min(200_000_000,round(
                 market_value*new_estimate/max(1,old_estimate)
             ))))
-        applied_through = last_date + timedelta(days=7*sessions)
+        applied_through = last_date + timedelta(days=28*sessions)
         original_data["sm27_training_ovr_bonus"] = training_ovr_bonus
         original_data["sm27_individual_training"] = {
             "focus":focus,"attributes":list(codes),
@@ -7968,7 +7988,8 @@ def _market_destination_allowed(
 
 
 def process_world_transfer_market(
-    conn: Connection, game_state_id: str, game_date: date
+    conn: Connection, game_state_id: str, game_date: date,
+    managed_club_id: str | None = None,
 ) -> None:
     """Generate up to 25 combined world/career transfers per processed game day."""
     conn.execute(
@@ -8141,6 +8162,12 @@ def process_world_transfer_market(
                        WHERE target.has_squad IS TRUE
                          AND target.source_id<>%s
                          AND target.league_code<>%s
+                         AND NOT EXISTS (
+                             SELECT 1 FROM clubs managed_club
+                             WHERE managed_club.game_state_id=%s
+                               AND managed_club.id=%s
+                               AND managed_club.external_id=target.source_id
+                         )
                          AND (coalesce(target.squad_count,0)+coalesce(target_flow.incoming,0)-coalesce(target_flow.outgoing,0)) BETWEEN 17 AND 31
                          AND abs(coalesce(target.team_strength,50)-%s)<=22
                          AND coalesce(target.team_strength,50)>=%s-18
@@ -8157,6 +8184,7 @@ def process_world_transfer_market(
                        LIMIT 24""",
                     (game_state_id,game_state_id,candidate["position"],
                      candidate["seller_source_id"], candidate["seller_league_code"],
+                     game_state_id,managed_club_id,
                      candidate["seller_strength"], candidate["overall"],
                      candidate["overall"], base_fee, candidate["position"],
                      candidate["position"], candidate["seller_strength"]),
@@ -8222,6 +8250,15 @@ def process_world_transfer_market(
            WHERE game_state_id=%s AND market_date=%s""",
         (generated,game_state_id,game_date),
     )
+
+def transfer_negotiation_period_start(game_date: date) -> date:
+    """Start date for the current market negotiation cooldown period."""
+    if game_date.month in (6, 7, 8):
+        return date(game_date.year, 6, 1)
+    if game_date.month == 1:
+        return date(game_date.year, 1, 1)
+    return date(game_date.year, game_date.month, 1)
+
 
 def _transfer_window_name(game_date: date) -> str | None:
     if game_date.month in (6, 7, 8):
@@ -8594,6 +8631,8 @@ def process_career_transfer_market(
             loan_end = arrival_date + timedelta(days=30 * int(deal["loan_months"] or 12))
             conn.execute(
                 """UPDATE players SET club_id=%s,
+                       training_focus=NULL,training_progress=0,training_last_date=NULL,
+                       position_training_target=NULL,position_training_progress=0,
                        loan_original_wage=weekly_wage,
                        weekly_wage=CASE WHEN %s>0 THEN %s ELSE weekly_wage END,
                        loan_parent_club_id=%s,loan_until=%s,updated_at=now()
@@ -8609,6 +8648,8 @@ def process_career_transfer_market(
         else:
             conn.execute(
                 """UPDATE players SET club_id=%s,
+                       training_focus=NULL,training_progress=0,training_last_date=NULL,
+                       position_training_target=NULL,position_training_progress=0,
                        weekly_wage=CASE WHEN %s>0 THEN %s ELSE weekly_wage END,
                        contract_end=make_date(%s,6,30),last_transfer_date=%s,
                        contract_signing_bonus=%s,appearance_bonus=%s,goal_bonus=%s,
@@ -8640,6 +8681,8 @@ def process_career_transfer_market(
                     exchange_id=str(value)
                     conn.execute(
                         """UPDATE players SET club_id=%s,last_transfer_date=%s,release_clause=NULL,
+                             training_focus=NULL,training_progress=0,training_last_date=NULL,
+                             position_training_target=NULL,position_training_progress=0,
                              transfer_listed=false,transfer_list_min_fee=NULL,transfer_listed_at=NULL,updated_at=now()
                            WHERE id=%s AND game_state_id=%s AND club_id=%s""",
                         (deal["selling_club_id"],arrival_date,exchange_id,game_state_id,deal["buying_club_id"]))
@@ -8731,7 +8774,7 @@ def process_career_transfer_market(
             (game_date, payment["id"]),
         )
 
-    process_world_transfer_market(conn, game_state_id, game_date)
+    process_world_transfer_market(conn, game_state_id, game_date, managed_club_id)
     process_ai_free_agent_signings(conn,game_state_id,game_date,managed_club_id)
 
     window = _transfer_window_name(game_date)
@@ -8835,6 +8878,12 @@ def process_career_transfer_market(
                        WHERE target.has_squad IS TRUE
                          AND target.source_id<>%s
                          AND target.league_code<>%s
+                         AND NOT EXISTS (
+                             SELECT 1 FROM clubs managed_club
+                             WHERE managed_club.game_state_id=%s
+                               AND managed_club.id=%s
+                               AND managed_club.external_id=target.source_id
+                         )
                          AND coalesce(target.squad_count,0) BETWEEN 17 AND 31
                          AND coalesce(target.team_strength,50) BETWEEN %s-25 AND %s+24
                          AND GREATEST(350000::bigint,
@@ -8862,6 +8911,7 @@ def process_career_transfer_market(
                                 AND positional.position=%s) <= CASE WHEN %s='GK' THEN 2 ELSE 4 END
                        ORDER BY position_depth,random() LIMIT 24""",
                     (candidate["position"],candidate["seller_source_id"],candidate["seller_league_code"],
+                     game_state_id,managed_club_id,
                      candidate["overall"],candidate["overall"],fee,candidate["position"],candidate["position"]),
                 ).fetchall()
                 for target in external_buyers:

@@ -2128,6 +2128,69 @@ function renderTransfers(payload) {
       '<div class="catalog-note"><span>ⓘ</span><span>ОВР, потенциал, стоимость, контракт и зарплата берутся из базового каталога или сохранения карьеры. Состояние и травмы показываются только при наличии данных в текущем сохранении.</span></div>' +
     '</section>';
 }
+function openIncomingOfferNegotiation(offer) {
+  const backdrop=document.createElement('div');
+  backdrop.className='player-modal-backdrop market-negotiation-backdrop';
+  const originalAmount=Math.max(1,Number(offer.offer_amount||0));
+  backdrop.innerHTML=`
+    <section class="player-modal market-negotiation-modal panel">
+      <button type="button" class="modal-close" id="close-incoming-negotiation" aria-label="Закрыть">×</button>
+      <div class="negotiation-header">
+        <div class="eyebrow">ТРАНСФЕРНЫЙ ЦЕНТР · ВСТРЕЧНОЕ ПРЕДЛОЖЕНИЕ</div>
+        <h2>Переговоры по трансферу</h2>
+        <p>${esc(offer.player_name)} · OVR ${Number(offer.overall||0)}</p>
+      </div>
+      <div class="negotiation-club-columns">
+        <div class="negotiation-club-card"><small>КЛУБ-ПОКУПАТЕЛЬ</small><strong>${esc(offer.buyer_name||'Клуб')}</strong><span>${esc(offer.buyer_league||'Лига не указана')}</span></div>
+        <div class="negotiation-club-card negotiation-user-club"><small>ТВОЙ КЛУБ</small><strong>${esc(state.save?.club_name||'Твой клуб')}</strong><span>Твоё решение по продаже</span></div>
+      </div>
+      <div class="negotiation-player-summary"><b>${esc(offer.player_name)}</b><span>Первоначальное предложение: ${money(originalAmount)}</span></div>
+      <label class="negotiation-field">Твоя встречная сумма (€)
+        <input id="incoming-negotiation-amount" class="search-input" type="number" min="1" step="100000" value="${originalAmount}">
+      </label>
+      <div class="negotiation-response" id="incoming-negotiation-response" role="status">Измени сумму и отправь встречное предложение. Покупатель может согласиться, отказаться или предложить другую сумму.</div>
+      <div class="negotiation-actions">
+        <button type="button" class="btn-quiet" id="cancel-incoming-negotiation">Назад</button>
+        <button type="button" class="btn-primary" id="submit-incoming-negotiation">Отправить встречное предложение</button>
+      </div>
+    </section>`;
+  document.body.appendChild(backdrop);
+  const close=()=>backdrop.remove();
+  backdrop.querySelector('#close-incoming-negotiation').addEventListener('click',close);
+  backdrop.querySelector('#cancel-incoming-negotiation').addEventListener('click',close);
+  backdrop.addEventListener('click',event=>{if(event.target===backdrop)close();});
+  const amountInput=backdrop.querySelector('#incoming-negotiation-amount');
+  const response=backdrop.querySelector('#incoming-negotiation-response');
+  const submit=backdrop.querySelector('#submit-incoming-negotiation');
+  submit.addEventListener('click',async()=>{
+    const raw=String(amountInput?.value||'').trim();
+    if(!/^\d+$/.test(raw)||Number(raw)<=0){toast('Введи корректную сумму',true);return;}
+    submit.disabled=true;
+    submit.textContent='Переговоры…';
+    try{
+      const result=await api('/api/market/incoming-offers/'+encodeURIComponent(offer.offer_id),{
+        method:'PATCH',body:JSON.stringify({offer_amount:Math.round(Number(raw))})
+      });
+      if(result.status==='countered'){
+        if(amountInput)amountInput.value=String(Number(result.offer_amount||0));
+        response.textContent=result.message||('Клуб предлагает встречную сумму '+money(result.offer_amount)+'. Можешь ответить ещё раз.');
+        response.classList.remove('is-error');
+        submit.disabled=false;
+        submit.textContent='Ответить встречным предложением';
+        return;
+      }
+      close();
+      toast(result.message||'Переговоры завершены');
+      await renderCurrent();
+    }catch(error){
+      response.textContent=error.message||'Не удалось отправить предложение';
+      response.classList.add('is-error');
+      submit.disabled=false;
+      submit.textContent='Повторить отправку';
+    }
+  });
+}
+
 function renderMarketTransfers(payload) {
   payload = payload || {};
   const items = payload.items || [];
@@ -2151,7 +2214,7 @@ function renderMarketTransfers(payload) {
       '<span><b>' + esc(offer.buyer_name) + '</b><small>' + esc(offer.buyer_league || 'Лига не указана') + '</small><small>Предложение за ' + esc(offer.player_name) + ' · OVR ' + Number(offer.overall||0) + (offer.expires_on ? ' · Ответить до ' + dateLabel(offer.expires_on) : '') + '</small></span></div>' +
       '<strong class="incoming-offer-value">' + money(offer.offer_amount) + '</strong>' +
       '<div class="incoming-offer-actions">' +
-      '<button type="button" class="btn-secondary" data-offer-edit-id="' + esc(offer.offer_id) + '" data-offer-amount="' + Number(offer.offer_amount||0) + '">Изменить сумму</button>' +
+      '<button type="button" class="btn-secondary" data-offer-edit-id="' + esc(offer.offer_id) + '" data-offer-amount="' + Number(offer.offer_amount||0) + '">Изменить предложение</button>' +
        '<button type="button" class="btn-primary" data-offer-decision="accept" data-offer-id="' + esc(offer.offer_id) + '">Принять</button>' +
       '<button type="button" class="btn-quiet" data-offer-decision="reject" data-offer-id="' + esc(offer.offer_id) + '">Отклонить</button>' +
       '</div></article>';
@@ -2461,6 +2524,11 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
         return;
       }
       if(result.stage==='player'){
+        if(!personalStage){
+          close();
+          if(typeof refreshProfile==='function') await refreshProfile();
+          return;
+        }
         if(personalStage&&result.counter_wage){
           const wageInput=modal.querySelector('#negotiation-weekly-wage');
           if(wageInput)wageInput.value=String(result.counter_wage);
@@ -2470,11 +2538,15 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
         }
         close();
         if(typeof refreshProfile==='function') await refreshProfile();
-        const updated=await api('/api/market/players/'+encodeURIComponent(player.source_id));
-        openMarketNegotiationScreen(updated,refreshProfile);
         return;
       }
       if(result.stage==='rejected'){
+        if(personalStage && String(result.message||'').includes('Игрок отказался')){
+          close();
+          toast(result.message||'Игрок отказался от переговоров',true);
+          if(typeof refreshProfile==='function') await refreshProfile();
+          return;
+        }
         showNegotiationResponse(result.message||'Переговоры отклонены.',true);
         button.disabled=false;button.textContent='Изменить условия';
         if(typeof refreshProfile==='function') await refreshProfile();
@@ -2532,7 +2604,7 @@ function renderMarketPlayerDetails(player) {
     player.negotiation_stage === 'club' ? 'Предложить новую сумму' :
     player.permanent_move_blocked ? 'Только аренда · недавний переход' :
     player.is_free_agent ? 'Предложить контракт' : 'Начать переговоры';
-  const negotiationDisabled = dealUnavailable || player.negotiation_stage === 'pending_arrival' || player.negotiation_stage === 'completed' || player.club_refused_permanently;
+  const negotiationDisabled = dealUnavailable || player.negotiation_stage === 'pending_arrival' || player.negotiation_stage === 'completed' || player.club_refused_permanently || player.player_refused_this_window;
   const modal = document.createElement('div');
   modal.id = 'market-player-modal';
   modal.className = 'player-modal-backdrop';
@@ -2567,7 +2639,8 @@ function renderMarketPlayerDetails(player) {
         '<button type="button" class="btn-secondary" id="market-loan-action" ' + (dealUnavailable || player.is_free_agent || player.negotiation_stage === 'pending_arrival' || player.club_refused_permanently ? 'disabled' : '') + '>Предложить аренду</button>' +
         '<button type="button" class="btn-quiet" id="market-interest-action" ' + (player.interest_declared_on ? 'disabled' : '') + '>' + (player.interest_declared_on ? 'Интерес выражен в СМИ' : 'Выразить заинтересованность') + '</button>' +
       '</div>' +
-      (player.negotiation_message ? '<div class="market-profile-note">' + esc(player.negotiation_message) + '</div>' :
+      (player.player_refused_this_window ? '<div class="market-profile-note">Игрок прервал переговоры. Новые предложения по нему будут недоступны до окончания текущего трансферного периода.</div>' :
+        player.negotiation_message ? '<div class="market-profile-note">' + esc(player.negotiation_message) + '</div>' :
         player.negotiation_stage === 'pending_arrival' ? '<div class="market-profile-note">Переход согласован. Прибытие ожидается ' + dateLabel(player.pending_arrival_on) + '.</div>' :
         '<div class="market-profile-note">Переговоры идут по этапам: согласование суммы с клубом, затем личный контракт с игроком.</div>') +
     '</section>';
@@ -3076,19 +3149,10 @@ async function renderCurrent() {
         const current=careerWindowKeys.indexOf(state.selectedCareerWindow);
         if(current>0){state.selectedCareerWindow=careerWindowKeys[current-1];renderCurrent();}
       });
-      document.querySelectorAll('[data-offer-edit-id]').forEach(button=>button.addEventListener('click',async event=>{
+      document.querySelectorAll('[data-offer-edit-id]').forEach(button=>button.addEventListener('click',event=>{
         event.preventDefault();
-        const raw=prompt('Твоя встречная сумма предложения (€):',String(Number(button.dataset.offerAmount||0)));
-        if(raw===null)return;
-        const amount=Number(String(raw).replace(/[\\s,€]/g,''));
-        if(!Number.isFinite(amount)||amount<=0){toast('Введи корректную сумму',true);return;}
-        try{
-          const result=await api('/api/market/incoming-offers/'+encodeURIComponent(button.dataset.offerEditId),{
-            method:'PATCH',body:JSON.stringify({offer_amount:Math.round(amount)})
-          });
-          toast(result.message || 'Сумма предложения изменена');
-          await renderCurrent();
-        }catch(error){toast(error.message,true);}
+        const offer=(payload.incoming||[]).find(item=>String(item.offer_id)===String(button.dataset.offerEditId));
+        if(offer)openIncomingOfferNegotiation(offer);
       }));
       document.querySelectorAll('[data-offer-decision]').forEach(button=>button.addEventListener('click',async event=>{
         event.preventDefault();

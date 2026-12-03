@@ -10,7 +10,9 @@ def test_incoming_offers_can_be_changed_and_display_the_buyers_league():
     assert '@app.patch("/api/market/incoming-offers/{offer_id}")' in main
     assert "Сумма предложения изменена" in main
     assert "buyer.league AS buyer_league" in main
-    assert "Изменить сумму" in js
+    assert "Изменить предложение" in js
+    assert "openIncomingOfferNegotiation(offer)" in js
+    assert "Переговоры по трансферу" in js
     assert "method:'PATCH'" in js
     assert "offer.buyer_league" in js
 
@@ -66,3 +68,36 @@ def test_standings_updates_are_scoped_to_the_fixture_tournament_and_season():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
     update_table = main.split("def update_table(",1)[1].split("def update_player_condition(",1)[0]
     assert "tournament_id=%s AND season=%s AND club_id=%s" in update_table
+
+
+def test_player_rejection_locks_negotiations_for_the_current_transfer_period():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "def transfer_negotiation_period_start(game_date: date) -> date:" in main
+    assert "player_refused_this_period" in main
+    assert "last_message LIKE 'Игрок отказался от предложения по зарплате%%'" in main
+    assert "player_refused_this_window" in js
+    assert "до окончания текущего трансферного периода" in js
+
+
+def test_club_acceptance_returns_to_player_profile_before_personal_terms():
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    flow = js.split("if(result.stage==='player'){", 1)[1].split("if(result.stage==='rejected')", 1)[0]
+    assert "if(!personalStage)" in flow
+    assert "await refreshProfile()" in flow
+    assert "openMarketNegotiationScreen(updated,refreshProfile)" not in flow
+
+
+def test_transfer_arrival_resets_previous_club_training_assignments():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    assert "training_focus=NULL,training_progress=0,training_last_date=NULL" in main
+    assert "position_training_target=NULL,position_training_progress=0" in main
+
+
+def test_player_growth_is_slower_and_training_is_monthly():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    engine = (ROOT / "app" / "engine.py").read_text(encoding="utf-8")
+    assert "p.training_last_date<=%s::date-interval '28 days'" in main
+    assert "sessions = max(0,(training_date-last_date).days//28)" in main
+    assert "rng.random() < 0.06" in main
+    assert "minimum_delta, 2.5" in engine

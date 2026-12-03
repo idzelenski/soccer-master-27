@@ -149,10 +149,9 @@ def apply_match_attribute_progress(
     role_weights = POSITION_OVR_WEIGHTS.get(role, POSITION_OVR_WEIGHTS["CM"])
     minutes_factor = minutes / 90.0
     growth = clamp(float(growth_multiplier), 0.45, 1.40)
-    random_adjustment = clamp(float(random_factor), -0.025, 0.025)
-    # A small training-by-playing component exists even in an average-rated match;
-    # exceptional displays accelerate growth and weak displays can cause regression.
-    performance = clamp(0.008 + (rating - 6.5) * 0.055 + random_adjustment, -0.12, 0.13)
+    random_adjustment = clamp(float(random_factor), -0.012, 0.012)
+    # Match experience is a slow, fractional attribute nudge rather than a weekly OVR boost.
+    performance = clamp(0.003 + (rating - 6.5) * 0.022 + random_adjustment, -0.05, 0.055)
     performance *= minutes_factor * growth
 
     additions: dict[str, float] = {}
@@ -183,23 +182,23 @@ def apply_match_attribute_progress(
     clean_sheet = bool(stats.get("clean_sheet"))
     is_mvp = bool(stats.get("is_mvp"))
 
-    add("SHO", goals * 0.14 + shots_on_target * 0.025 + shots * 0.008)
-    add("FIN", goals * 0.20 + shots_on_target * 0.025)
-    add("POS", goals * 0.07)
-    add("HEA", goals * 0.06 if role in {"CB", "ST", "CF"} else 0)
-    add("PAS", assists * 0.10 + key_passes * 0.018)
-    add("VIS", assists * 0.18 + key_passes * 0.03)
-    add("CRS", assists * 0.05 + key_passes * 0.012)
+    add("SHO", goals * 0.05 + shots_on_target * 0.010 + shots * 0.003)
+    add("FIN", goals * 0.07 + shots_on_target * 0.010)
+    add("POS", goals * 0.025)
+    add("HEA", goals * 0.02 if role in {"CB", "ST", "CF"} else 0)
+    add("PAS", assists * 0.04 + key_passes * 0.007)
+    add("VIS", assists * 0.06 + key_passes * 0.010)
+    add("CRS", assists * 0.02 + key_passes * 0.004)
     if passes >= 5 and accurate_passes / max(1, passes) >= 0.90:
-        add("PAS", 0.05)
-        add("LP", 0.035)
-        add("SP", 0.035)
-    add("DEF", tackles * 0.018 + interceptions * 0.022)
-    add("INT", tackles * 0.012 + interceptions * 0.04)
-    add("AWR", interceptions * 0.018)
-    add("REF", saves * 0.04)
-    add("DIV", saves * 0.025)
-    add("REA", saves * 0.025)
+        add("PAS", 0.02)
+        add("LP", 0.012)
+        add("SP", 0.012)
+    add("DEF", tackles * 0.006 + interceptions * 0.008)
+    add("INT", tackles * 0.004 + interceptions * 0.012)
+    add("AWR", interceptions * 0.006)
+    add("REF", saves * 0.012)
+    add("DIV", saves * 0.008)
+    add("REA", saves * 0.008)
     if clean_sheet and role == "GK":
         add("REF", 0.08)
         add("DIV", 0.06)
@@ -336,7 +335,7 @@ def calculate_season_development(
     minimum_delta = -2 if bench_only else -4
     accumulated = clamp(
         age_factor + playing_factor + performance_factor + potential_factor
-        + form_factor + morale_factor + stored_progress, minimum_delta, 8
+        + form_factor + morale_factor + stored_progress, minimum_delta, 2.5
     )
     # A young regular starter who performs well must be able to gain base OVR;
     # POT remains a forecast, not a hard ceiling.
