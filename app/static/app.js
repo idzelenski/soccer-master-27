@@ -90,14 +90,24 @@ const TRAINING_POSITIONS = {
   CDM:['CM','CB'], CM:['CDM','CAM'], CAM:['CM','CF'], RM:['RW','CM'], LM:['LW','CM'],
   RW:['RM','ST'], LW:['LM','ST'], ST:['CF','LW'], CF:['ST','CAM']
 };
+const MAX_NEGOTIATION_MONEY = 1_000_000_000;
 const money = (value) => {
-  const n = Number(value || 0);
-  if (!n) return '—';
+  if (value === null || value === undefined || value === '') return '—';
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '—';
+  if (n === 0) return '0';
   if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)} млрд`;
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)} млн`;
   if (n >= 1000) return `${Math.round(n / 1000)} тыс.`;
   return `${n}`;
 };
+document.addEventListener('input',event=>{
+  const input=event.target;
+  if(!(input instanceof HTMLInputElement)||input.type!=='number')return;
+  if(!/(?:fee|wage|bonus|release|amount|cash|budget|price|transfer)/i.test(input.id))return;
+  const value=Number(input.value);
+  if(Number.isFinite(value)&&value>MAX_NEGOTIATION_MONEY)input.value=String(MAX_NEGOTIATION_MONEY);
+});
 const dateLabel = (value) => value ? new Date(value).toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'}) : '—';
 const toast = (message, error = false) => {
   const node = document.createElement('div'); node.className = `toast${error ? ' error' : ''}`; node.textContent = message;
@@ -362,6 +372,8 @@ async function loadMoreClubs() {
 }
 async function selectClub(sourceId) {
   if (state.creatingSave) return;
+  const careerProfile=await openCareerRegistrationModal();
+  if(!careerProfile)return;
   state.creatingSave = true;
   const controls = () => document.querySelectorAll('[data-club], #load-more-clubs, #club-search, #league-filter');
   controls().forEach((control) => { control.disabled = true; });
@@ -377,7 +389,7 @@ async function selectClub(sourceId) {
   try {
     await api('/api/saves', {
       method: 'POST',
-      body: JSON.stringify({club_source_id:sourceId,save_name:'Моя карьера'})
+      body: JSON.stringify({club_source_id:sourceId,save_name:'Моя карьера',...careerProfile})
     });
     toast('Карьера создана!');
     await start();
@@ -411,6 +423,70 @@ async function selectClub(sourceId) {
     state.creatingSave = false;
   }
 }
+function openCareerRegistrationModal() {
+  return new Promise(resolve=>{
+    document.getElementById('career-registration-modal')?.remove();
+    const backdrop=document.createElement('div');
+    backdrop.id='career-registration-modal';
+    backdrop.className='player-modal-backdrop';
+    backdrop.innerHTML=`
+      <form class="player-modal panel career-registration-modal">
+        <button type="button" class="modal-close" data-registration-close aria-label="Закрыть">×</button>
+        <div class="eyebrow">SOCCER MASTER 27 · НОВАЯ КАРЬЕРА</div>
+        <h2>Регистрация тренера</h2>
+        <p>Настрой профиль менеджера и финансовые условия карьеры.</p>
+        <label class="negotiation-field">Имя тренера
+          <input id="career-coach-name" class="search-input" type="text" minlength="2" maxlength="48" required value="${esc(state.manager?.name||'')}">
+        </label>
+        <div class="negotiation-fields-grid">
+          <label class="negotiation-field">Возраст
+            <input id="career-coach-age" class="search-input" type="number" min="18" max="90" value="40" required>
+          </label>
+          <label class="negotiation-field">Национальность
+            <input id="career-coach-nationality" class="search-input" type="text" minlength="2" maxlength="64" required>
+          </label>
+        </div>
+        <label class="negotiation-field">Дополнительный бюджет ($)
+          <input id="career-extra-budget" class="search-input" type="number" min="0" max="1000000000" step="1000000" value="0">
+          <small>Добавляется к базовому бюджету клуба. Максимум — $1 млрд.</small>
+        </label>
+        <label class="negotiation-field">Сложность переговоров
+          <select id="career-negotiation-difficulty" class="select-input">
+            <option value="1">1 · Лёгкая</option>
+            <option value="2">2 · Ниже средней</option>
+            <option value="3" selected>3 · Нормальная</option>
+            <option value="4">4 · Высокая</option>
+            <option value="5">5 · Максимальная</option>
+          </select>
+        </label>
+        <div class="negotiation-actions">
+          <button type="button" class="btn-quiet" data-registration-cancel>Отмена</button>
+          <button type="submit" class="btn-primary">Начать карьеру</button>
+        </div>
+      </form>`;
+    document.body.appendChild(backdrop);
+    const form=backdrop.querySelector('form');
+    const finish=value=>{backdrop.remove();resolve(value);};
+    backdrop.querySelectorAll('[data-registration-close],[data-registration-cancel]').forEach(button=>button.addEventListener('click',()=>finish(null)));
+    backdrop.addEventListener('click',event=>{if(event.target===backdrop)finish(null);});
+    form.querySelector('#career-extra-budget').addEventListener('input',event=>{
+      const value=Number(event.target.value);
+      if(Number.isFinite(value)&&value>MAX_NEGOTIATION_MONEY)event.target.value=String(MAX_NEGOTIATION_MONEY);
+    });
+    form.addEventListener('submit',event=>{
+      event.preventDefault();
+      if(!form.reportValidity())return;
+      finish({
+        coach_name:form.querySelector('#career-coach-name').value.trim(),
+        coach_age:Number(form.querySelector('#career-coach-age').value),
+        coach_nationality:form.querySelector('#career-coach-nationality').value.trim(),
+        additional_budget:Math.min(MAX_NEGOTIATION_MONEY,Math.max(0,Math.trunc(Number(form.querySelector('#career-extra-budget').value)||0))),
+        negotiation_difficulty:Number(form.querySelector('#career-negotiation-difficulty').value)
+      });
+    });
+  });
+}
+
 const CAREER_NAV_GROUPS = [
   {id:'central',label:'Центр',icon:'⌂',tabs:[['home','Обзор'],['fixtures','Календарь'],['table','Турнирная таблица'],['other-tournaments','Другие турниры']]},
   {id:'squad',label:'Состав',icon:'♟',tabs:[['squad','Команда'],['tactics','Тактика']]},
@@ -1474,7 +1550,8 @@ function setupCalendarInteractions() {
       await renderCurrent();
       const matchDates = new Set((state.fixtures || [])
         .map(row => String(row.match_date || "").slice(0,10))
-        .filter(day => day > initialDate && day <= targetDate));
+        .filter(day => day >= initialDate && day <= targetDate));
+      const processedMatchDates = new Set();
       const updateVisibleDate = key => {
         simulation.currentDate = key;
         state.selectedCalendarDate = key;
@@ -1512,10 +1589,14 @@ function setupCalendarInteractions() {
         updateVisibleDate(key);
         await new Promise(resolve => setTimeout(resolve,18));
         if (simulation.cancelRequested) break;
-        if (matchDates.has(key) && key > advancedDate) await persistThroughDate(key);
+        if (matchDates.has(key) && key >= advancedDate && !processedMatchDates.has(key)) {
+          await persistThroughDate(key);
+          processedMatchDates.add(key);
+        }
         cursor.setDate(cursor.getDate()+1);
       }
-      if (simulation.currentDate > advancedDate) {
+      if (simulation.currentDate > advancedDate ||
+          (matchDates.has(simulation.currentDate) && !processedMatchDates.has(simulation.currentDate))) {
         const result = await persistThroughDate(simulation.currentDate);
         if (!simulation.cancelRequested && !result.manager_result) {
           toast('Дата обновлена: ' + dateLabel(advancedDate + "T12:00:00") + '. Твой клуб в этот день не играл.');
@@ -1942,39 +2023,73 @@ function renderTournamentPlayers(players) {
 }
 function renderCupBracket(matches, tournamentId, overview = false) {
   const rows=Array.isArray(matches)?matches:[];
-  if(!rows.length)return '<div class="empty-state">Жеребьёвка кубка появится после создания расписания.</div>';
+  if(!rows.length)return '<div class="empty-state">Жеребьёвка турнира появится после создания расписания.</div>';
+  const normaliseStage=match=>{
+    const raw=String(match.stage||'');
+    if(/league phase/i.test(raw))return 'League phase';
+    return raw.replace(/\s*(?:—|-|·)?\s*(?:1st|first|leg 1|первый)\s+leg\s*$/i,'')
+      .replace(/\s*(?:—|-|·)?\s*(?:2nd|second|leg 2|второй)\s+leg\s*$/i,'')
+      .replace(/\s*(?:—|-|·)?\s*(?:первый|второй)\s+матч\s*$/i,'')
+      .trim() || 'Раунд '+String(match.matchday||1);
+  };
   const rounds=new Map();
   rows.forEach(match=>{
-    const key=String(match.matchday || 1);
-    if(!rounds.has(key))rounds.set(key,[]);
-    rounds.get(key).push(match);
+    const stage=normaliseStage(match);
+    const key=stage==='League phase'?'00:League phase':String(match.stage||'').trim()?stage:'Раунд '+String(match.matchday||1);
+    if(!rounds.has(key))rounds.set(key,{label:stage,round:Number(match.matchday||0),fixtures:[]});
+    const group=rounds.get(key);
+    group.round=Math.min(group.round||Number(match.matchday||0),Number(match.matchday||0));
+    group.fixtures.push(match);
   });
-  const sortedRounds=[...rounds.entries()].sort((a,b)=>Number(a[0])-Number(b[0]));
-  const managedPending=sortedRounds.findIndex(([,fixtures])=>fixtures.some(match=>match.is_managed&&match.status!=='completed'));
-  const firstPending=sortedRounds.findIndex(([,fixtures])=>fixtures.some(match=>match.status!=='completed'));
+  const sortedRounds=[...rounds.entries()].sort((a,b)=>{
+    if(a[1].label==='League phase')return -1;
+    if(b[1].label==='League phase')return 1;
+    return a[1].round-b[1].round||a[1].label.localeCompare(b[1].label);
+  });
+  const managedPending=sortedRounds.findIndex(([,group])=>group.fixtures.some(match=>match.is_managed&&match.status!=='completed'));
+  const firstPending=sortedRounds.findIndex(([,group])=>group.fixtures.some(match=>match.status!=='completed'));
   const activeIndex=managedPending>=0?managedPending:firstPending>=0?firstPending:Math.max(0,sortedRounds.length-1);
   const storedIndex=Number(state.selectedCupStageByTournament?.[tournamentId]);
   const selectedIndex=overview?activeIndex:(sortedRounds.some((_,index)=>index===storedIndex)?storedIndex:activeIndex);
   const stageOptions=sortedRounds.map((_,index)=>index).map(index=>{
-    const [round,fixtures]=sortedRounds[index];
-    return `<option value="${index}" ${index===selectedIndex?'selected':''}>${esc(fixtures[0]?.stage||'Раунд '+round)}</option>`;
+    const group=sortedRounds[index][1];
+    return `<option value="${index}" ${index===selectedIndex?'selected':''}>${esc(group.label)}</option>`;
   }).join('');
   const stageSelector=overview?'':`<label class="cup-stage-select"><span>СТАДИЯ</span><select id="cup-stage-select" class="select-input">${stageOptions}</select></label>`;
-  const [round,fixtures]=sortedRounds[selectedIndex]||[];
-  return stageSelector+'<div class="cup-bracket">'+(fixtures?[ [round,fixtures] ]:[]).map(([round,fixtures])=>{
-    const stage=fixtures[0]?.stage || 'Раунд '+round;
-    return '<section class="cup-round"><div class="cup-round-title"><b>'+esc(stage)+'</b><span>'+fixtures.length+' матч.</span></div>'+
-      fixtures.map(match=>{
-        const homeScore=match.status==='completed' ? Number(match.home_score||0) : '—';
-        const awayScore=match.status==='completed' ? Number(match.away_score||0) : '—';
-        const penalties=match.home_penalties!=null && match.away_penalties!=null
-          ? '<small class="cup-penalties">Пен. '+Number(match.home_penalties)+':'+Number(match.away_penalties)+'</small>' : '';
-        return '<article class="cup-tie '+(match.is_managed?'cup-tie-managed':'')+'"><div class="cup-tie-date">'+dateLabel(match.match_date)+'</div>'+
-          '<div class="cup-tie-team">'+crest(match.home_name,match.home_logo)+'<span>'+esc(match.home_name)+'</span><b>'+homeScore+'</b></div>'+
-          '<div class="cup-tie-team">'+crest(match.away_name,match.away_logo)+'<span>'+esc(match.away_name)+'</span><b>'+awayScore+'</b></div>'+
-          penalties+'</article>';
-      }).join('')+'</section>';
-  }).join('')+'</div>';
+  const group=sortedRounds[selectedIndex]?.[1];
+  if(!group)return stageSelector+'<div class="empty-state">Матчей на этой стадии нет.</div>';
+  const isLeaguePhase=group.label==='League phase';
+  const ties=new Map();
+  group.fixtures.forEach(match=>{
+    if(isLeaguePhase){
+      ties.set(String(match.id||match.match_date+'-'+match.home_name+'-'+match.away_name),[match]);
+      return;
+    }
+    const pair=[String(match.home_name||''),String(match.away_name||'')].sort().join('::');
+    if(!ties.has(pair))ties.set(pair,[]);
+    ties.get(pair).push(match);
+  });
+  const tieCards=[...ties.values()].map(legs=>{
+    legs.sort((a,b)=>Number(a.leg||1)-Number(b.leg||1)||String(a.match_date).localeCompare(String(b.match_date)));
+    const first=legs[0],second=legs.length>1?legs[1]:null,twoLeg=Boolean(second);
+    const homeName=first.home_name,awayName=first.away_name;
+    const score=(match,team)=>{
+      if(!match||match.status!=='completed')return '—';
+      return Number(String(match.home_name)===String(team)?(match.home_score||0):(match.away_score||0));
+    };
+    const homeScore1=score(first,homeName),awayScore1=score(first,awayName);
+    const homeScore2=second?score(second,homeName):'—',awayScore2=second?score(second,awayName):'—';
+    const date=twoLeg?dateLabel(first.match_date)+' · '+dateLabel(second.match_date):dateLabel(first.match_date);
+    const penalties=(second||first).home_penalties!=null&&(second||first).away_penalties!=null
+      ? '<small class="cup-penalties">Пен. '+Number((second||first).home_penalties)+':'+Number((second||first).away_penalties)+'</small>' : '';
+    const team=(name,logo,one,two)=>'<div class="cup-tie-team">'+crest(name,logo)+'<span>'+esc(name)+'</span><b>'+one+'</b>'+(twoLeg?'<b>'+two+'</b>':'')+'</div>';
+    return '<article class="cup-tie '+(legs.some(x=>x.is_managed)?'cup-tie-managed':'')+(twoLeg?' cup-tie-two-leg':'')+'>'+
+      '<div class="cup-tie-date">'+date+'</div>'+
+      (twoLeg?'<div class="cup-tie-leg-head"><span>ПЕРВЫЙ МАТЧ</span><span>ВТОРОЙ МАТЧ</span></div>':'')+
+      team(homeName,first.home_logo,homeScore1,homeScore2)+
+      team(awayName,first.away_logo,awayScore1,awayScore2)+penalties+'</article>';
+  }).join('');
+  return stageSelector+'<div class="cup-bracket"><section class="cup-round"><div class="cup-round-title"><b>'+esc(group.label)+'</b><span>'+group.fixtures.length+' матч.</span></div>'+tieCards+'</section></div>';
 }
 
 function renderTable(tournaments, detail = null, detailError = '', selectionKey = 'selectedTournamentId') {
@@ -2394,14 +2509,14 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
       <div class="negotiation-club-card negotiation-user-club"><small>ТВОЙ КЛУБ</small><strong>${esc(state.save?.club_name || 'Твой клуб')}</strong><span>Бюджет: ${money(player.club_budget || 0)}</span></div>
     </div>
     <label class="negotiation-field">Трансферное предложение ($)
-      <input id="negotiation-transfer-fee" class="search-input" type="number" min="0" step="100000" value="${player.is_free_agent ? 0 : Number(player.minimum_acceptable_offer || 0)}">
+      <input id="negotiation-transfer-fee" class="search-input" type="number" min="0" max="1000000000 step="100000" value="${player.is_free_agent ? 0 : Number(player.minimum_acceptable_offer || 0)}">
     </label>
     <label class="negotiation-field">Игроки в обмен (до 5)
       <div id="negotiation-exchange-players" class="negotiation-exchange-list">${exchangeOptions || '<small>Нет игроков, доступных для обмена.</small>'}</div>
       <small>Нажми на игрока, чтобы добавить его. Повторное нажатие убирает его из обмена.</small>
     </label>
     <label class="negotiation-field" id="negotiation-exchange-cash-field" hidden>Доплата с их стороны ($)
-      <input id="negotiation-exchange-seller-cash" class="search-input" type="number" min="0" step="100000" value="0">
+      <input id="negotiation-exchange-seller-cash" class="search-input" type="number" min="0" max="1000000000 step="100000" value="0">
     </label>
     <div class="negotiation-acceptance" id="negotiation-acceptance" role="status"></div>
     <label class="negotiation-field">Количество платежей
@@ -2416,14 +2531,14 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
     <div class="negotiation-step"><span>ЭТАП 2 ИЗ 2</span><b>Личные условия контракта</b></div>
     <div class="negotiation-player-summary"><b>${esc(player.name)}</b><span>${esc(player.club_name || '')} · OVR ${Number(player.overall || 0)}</span></div>
     <div class="negotiation-fields-grid">
-      <label class="negotiation-field">Зарплата в неделю ($)<input id="negotiation-weekly-wage" class="search-input" type="number" min="0" step="100" value="0"></label>
+      <label class="negotiation-field">Зарплата в неделю ($)<input id="negotiation-weekly-wage" class="search-input" type="number" min="0" max="1000000000 step="100" value="0"></label>
       <label class="negotiation-field">Срок контракта<select id="negotiation-years" class="select-input">${[1,2,3,4,5].filter(years=>years<=maxContractYears).map(years=>'<option value="'+years+'" '+(years===defaultContractYears?'selected':'')+'>'+years+' '+(years===1?'год':years<5?'года':'лет')+'</option>').join('')}</select></label>
       <label class="contract-extension-option"><input id="negotiation-contract-extension" type="checkbox" ${playerAge>=33?'disabled':''}>Опция продления на 1 год</label>
-      <label class="negotiation-field">Подписной бонус ($)<input id="negotiation-signing-bonus" class="search-input" type="number" min="0" step="1000" value="0"></label>
-      <label class="negotiation-field">Бонус за матч ($)<input id="negotiation-appearance-bonus" class="search-input" type="number" min="0" step="100" value="0"></label>
+      <label class="negotiation-field">Подписной бонус ($)<input id="negotiation-signing-bonus" class="search-input" type="number" min="0" max="1000000000 step="1000" value="0"></label>
+      <label class="negotiation-field">Бонус за матч ($)<input id="negotiation-appearance-bonus" class="search-input" type="number" min="0" max="1000000000 step="100" value="0"></label>
       <label class="negotiation-field">Порог матчей<input id="negotiation-appearance-threshold" class="search-input" type="number" min="0" step="1" value="0"></label>
-      ${goalkeeper ? '<label class="negotiation-field">Бонус за сухой матч ($)<input id="negotiation-clean-sheet-bonus" class="search-input" type="number" min="0" step="100" value="0"></label><label class="negotiation-field">Порог сухих матчей<input id="negotiation-clean-sheet-threshold" class="search-input" type="number" min="0" step="1" value="0"></label>' : '<label class="negotiation-field">Бонус за гол ($)<input id="negotiation-goal-bonus" class="search-input" type="number" min="0" step="100" value="0"></label><label class="negotiation-field">Порог голов<input id="negotiation-goal-threshold" class="search-input" type="number" min="0" step="1" value="0"></label>'}
-      <label class="negotiation-field">Отступные ($)<input id="negotiation-release-clause" class="search-input" type="number" min="0" step="100000" value="0"></label>
+      ${goalkeeper ? '<label class="negotiation-field">Бонус за сухой матч ($)<input id="negotiation-clean-sheet-bonus" class="search-input" type="number" min="0" max="1000000000 step="100" value="0"></label><label class="negotiation-field">Порог сухих матчей<input id="negotiation-clean-sheet-threshold" class="search-input" type="number" min="0" step="1" value="0"></label>' : '<label class="negotiation-field">Бонус за гол ($)<input id="negotiation-goal-bonus" class="search-input" type="number" min="0" max="1000000000 step="100" value="0"></label><label class="negotiation-field">Порог голов<input id="negotiation-goal-threshold" class="search-input" type="number" min="0" step="1" value="0"></label>'}
+      <label class="negotiation-field">Отступные ($)<input id="negotiation-release-clause" class="search-input" type="number" min="0" max="1000000000 step="100000" value="0"></label>
     </div>
     <p class="negotiation-note">Подписной бонус будет списан при подтверждении. Остальные бонусы входят в условия контракта.</p>`;
   modal.innerHTML = `
@@ -2590,8 +2705,8 @@ function openMarketLoanNegotiation(player, refreshProfile) {
       </div>
       <div class="negotiation-fields-grid">
         <label class="negotiation-field">Срок аренды<select id="market-loan-months" class="select-input"><option value="6">6 месяцев</option><option value="12" selected>12 месяцев</option><option value="18">18 месяцев</option><option value="24">24 месяца</option></select></label>
-        <label class="negotiation-field">Плата за аренду ($)<input id="market-loan-fee" class="search-input" type="number" min="0" step="50000" value="${suggestedFee}"></label>
-        <label class="negotiation-field">Недельная зарплата ($)<input id="market-loan-wage" class="search-input" type="number" min="0" step="100" value="${suggestedWage}"></label>
+        <label class="negotiation-field">Плата за аренду ($)<input id="market-loan-fee" class="search-input" type="number" min="0" max="1000000000 step="50000" value="${suggestedFee}"></label>
+        <label class="negotiation-field">Недельная зарплата ($)<input id="market-loan-wage" class="search-input" type="number" min="0" max="1000000000 step="100" value="${suggestedWage}"></label>
       </div>
       <div class="negotiation-acceptance" id="market-loan-guidance">Рекомендуемая плата: ${money(suggestedFee)}. Зарплата предложена в размере текущей недельной ставки игрока.</div>
       <p class="negotiation-note">Аренда возможна только в трансферное окно. Клуб должен сохранить минимум 16 игроков, а твой состав — не превышать 32 футболиста.</p>
