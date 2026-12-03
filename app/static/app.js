@@ -2021,7 +2021,7 @@ function renderTournamentPlayers(players) {
   ];
   return `<div class="tournament-analytics player-leaderboards">${groups.map(([title,field,format,min])=>renderTopTen(title,players,field,format,min||0)).join('')}</div>`;
 }
-function renderCupBracket(matches, tournamentId, overview = false) {
+function renderCupBracket(matches, tournamentId, overview = false, leagueStandings = null, tournament = null) {
   const rows=Array.isArray(matches)?matches:[];
   if(!rows.length)return '<div class="empty-state">Жеребьёвка турнира появится после создания расписания.</div>';
   const normaliseStage=match=>{
@@ -2032,6 +2032,7 @@ function renderCupBracket(matches, tournamentId, overview = false) {
       .replace(/\s*(?:—|-|·)?\s*(?:первый|второй)\s+матч\s*$/i,'')
       .trim() || 'Раунд '+String(match.matchday||1);
   };
+  const displayStage=stage=>stage==='League phase'?'Общий этап':stage;
   const rounds=new Map();
   rows.forEach(match=>{
     const stage=normaliseStage(match);
@@ -2053,12 +2054,15 @@ function renderCupBracket(matches, tournamentId, overview = false) {
   const selectedIndex=overview?activeIndex:(sortedRounds.some((_,index)=>index===storedIndex)?storedIndex:activeIndex);
   const stageOptions=sortedRounds.map((_,index)=>index).map(index=>{
     const group=sortedRounds[index][1];
-    return `<option value="${index}" ${index===selectedIndex?'selected':''}>${esc(group.label)}</option>`;
+    return `<option value="${index}" ${index===selectedIndex?'selected':''}>${esc(displayStage(group.label))}</option>`;
   }).join('');
   const stageSelector=overview?'':`<label class="cup-stage-select"><span>СТАДИЯ</span><select id="cup-stage-select" class="select-input">${stageOptions}</select></label>`;
   const group=sortedRounds[selectedIndex]?.[1];
   if(!group)return stageSelector+'<div class="empty-state">Матчей на этой стадии нет.</div>';
   const isLeaguePhase=group.label==='League phase';
+  if(isLeaguePhase && Array.isArray(leagueStandings)) {
+    return stageSelector+'<section class="panel tournament-table-panel"><div class="panel-head"><h3>Общий этап</h3><span>'+leagueStandings.length+' КОМАНД</span></div>'+renderTournamentStandings(leagueStandings,tournament||{})+'</section>';
+  }
   const ties=new Map();
   group.fixtures.forEach(match=>{
     if(isLeaguePhase){
@@ -2085,11 +2089,11 @@ function renderCupBracket(matches, tournamentId, overview = false) {
     const team=(name,logo,one,two)=>'<div class="cup-tie-team">'+crest(name,logo)+'<span>'+esc(name)+'</span><b>'+one+'</b>'+(twoLeg?'<b>'+two+'</b>':'')+'</div>';
     return '<article class="cup-tie '+(legs.some(x=>x.is_managed)?'cup-tie-managed':'')+(twoLeg?' cup-tie-two-leg':'')+'>'+
       '<div class="cup-tie-date">'+date+'</div>'+
-      (twoLeg?'<div class="cup-tie-leg-head"><span>ПЕРВЫЙ МАТЧ</span><span>ВТОРОЙ МАТЧ</span></div>':'')+
+      (twoLeg?'<div class="cup-tie-leg-head"><span></span><span></span><span>ПЕРВЫЙ</span><span>ВТОРОЙ</span></div>':'')+
       team(homeName,first.home_logo,homeScore1,homeScore2)+
       team(awayName,first.away_logo,awayScore1,awayScore2)+penalties+'</article>';
   }).join('');
-  return stageSelector+'<div class="cup-bracket"><section class="cup-round"><div class="cup-round-title"><b>'+esc(group.label)+'</b><span>'+group.fixtures.length+' матч.</span></div>'+tieCards+'</section></div>';
+  return stageSelector+'<div class="cup-bracket"><section class="cup-round"><div class="cup-round-title"><b>'+esc(displayStage(group.label))+'</b><span>'+group.fixtures.length+' матч.</span></div>'+tieCards+'</section></div>';
 }
 
 function renderTable(tournaments, detail = null, detailError = '', selectionKey = 'selectedTournamentId') {
@@ -2139,8 +2143,8 @@ function renderTable(tournaments, detail = null, detailError = '', selectionKey 
         <div><h2>${esc(t.name)}</h2><span>${esc(t.country || '')} · ${esc(t.season || '')} · ${teamCount} КОМАНД</span></div>
       </section>
       <section class="panel cup-bracket-panel tournament-theme-${theme}">
-        <div class="panel-head"><h3>Сетка турнира</h3><span>ОДИН МАТЧ · ВЫЛЕТ</span></div>
-        ${renderCupBracket(detail.matches,t.id)}
+        <div class="panel-head"><h3>Стадии турнира</h3><span>ОБЩИЙ ЭТАП И ПЛЕЙ-ОФФ</span></div>
+${renderCupBracket(detail.matches,t.id,false,detail.standings,t)}
       </section>`;
   }
   return `${pageHead('СОРЕВНОВАНИЯ','Таблицы','Положение команд и статистические лидеры турнира.')}

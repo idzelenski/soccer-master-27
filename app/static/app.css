@@ -1997,3 +1997,16 @@ body {
 .cup-tie-managed{border:1px solid var(--green-bright)!important;background:rgba(65,217,139,.14)!important;box-shadow:0 0 0 1px rgba(65,217,139,.16),0 0 22px rgba(65,217,139,.1)}
 .cup-tie-managed .cup-tie-date{color:var(--green-bright);font-weight:900}
 @media(max-width:760px){.tournament-hero[class*="tournament-theme-"]::after{right:8px;width:96px;height:76px}.match-score-scorers{max-width:125px;font-size:9px}}
+
+
+/* Two-leg knockout ties show each leg side by side for the same two teams. */
+.cup-tie-leg-head{display:grid;grid-template-columns:42px minmax(0,1fr) 32px 32px;gap:8px;padding:4px 10px 8px;color:var(--text-muted);font-size:9px;font-weight:800;letter-spacing:.06em;text-align:right}
+.cup-tie-two-leg .cup-tie-team{grid-template-columns:42px minmax(0,1fr) 32px 32px;gap:8px}
+.cup-tie-two-leg .cup-tie-team b{text-align:center}
+.career-registration-modal{width:min(560px,100%);max-height:min(90vh,820px);overflow:auto;padding:28px}
+.career-registration-modal h2{margin:8px 0}
+.career-registration-modal>p{margin:0 0 20px;color:var(--text-muted);font-size:13px}
+@media(max-width:600px){
+ .career-registration-modal{padding:22px 16px}
+ .cup-tie-leg-head,.cup-tie-two-leg .cup-tie-team{grid-template-columns:34px minmax(0,1fr) 26px 26px;gap:6px}
+}
