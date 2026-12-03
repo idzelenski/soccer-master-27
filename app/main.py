@@ -951,6 +951,35 @@ def league_market_tier(country: str | None, league_name: str | None, division: i
     return base+max(0,min(5,int(division or 1))-1)*2
 
 
+def ai_world_destination_allowed(
+    overall: int,
+    potential: int,
+    seller_strength: int,
+    seller_country: str | None,
+    seller_league: str | None,
+    seller_division: int,
+    buyer_strength: int,
+    buyer_country: str | None,
+    buyer_league: str | None,
+    buyer_division: int,
+) -> bool:
+    """Keep elite players at clubs with comparable sporting stature and league standing."""
+    seller_tier=league_market_tier(seller_country,seller_league,seller_division)
+    buyer_tier=league_market_tier(buyer_country,buyer_league,buyer_division)
+    tier_drop=buyer_tier-seller_tier
+    quality=max(int(overall or 0),int(potential or 0)-3)
+    strength=int(buyer_strength or 0)
+    if quality>=90:
+        return tier_drop<=1 and strength>=(85 if tier_drop>0 else 80)
+    if quality>=85:
+        return tier_drop<=1 and strength>=(82 if tier_drop>0 else 76)
+    if quality>=80:
+        return tier_drop<=2 and strength>=(76 if tier_drop>0 else 70)
+    if quality>=75:
+        return tier_drop<=2 and strength>=65
+    return tier_drop<=3
+
+
 def cap_ai_club_budget(
     conn: Connection, game_state_id: str, club_id: str, managed_club_id: str | None = None
 ) -> int:
@@ -4012,7 +4041,7 @@ def start_market_negotiations(
         outgoing_gks=sum(1 for row in exchange_players if str(row.get("position") or "").upper()=="GK")
         buyer_after=int(player["buyer_squad_size"] or 0)+1-len(exchange_players)
         seller_after=int(player["seller_squad_size"] or 0)-1+len(exchange_players)
-        if buyer_after>32: raise HTTPException(status_code=409,detail="После обмена в составе будет более 32 футболистов")
+        if buyer_after>36: raise HTTPException(status_code=409,detail="После трансфера в составе будет более 36 футболистов")
         if buyer_after<16: raise HTTPException(status_code=409,detail="После обмена должно остаться минимум 16 футболистов")
         if not target_free_agent and seller_after<16: raise HTTPException(status_code=409,detail="Продающий клуб должен сохранить минимум 16 футболистов")
         buyer_gks=conn.execute(
@@ -4282,8 +4311,8 @@ def offer_market_player_loan(
         raise HTTPException(status_code=409, detail="Игрок уже находится в аренде")
     if player["seller_squad_size"] is not None and int(player["seller_squad_size"]) <= 16:
         raise HTTPException(status_code=409, detail="Клуб не может отпустить игрока: в составе должно остаться не менее 16 футболистов")
-    if int(player["buyer_squad_size"] or 0) >= 32:
-        raise HTTPException(status_code=409, detail="В составе твоего клуба уже 32 игрока")
+    if int(player["buyer_squad_size"] or 0) >= 36:
+        raise HTTPException(status_code=409, detail="В составе твоего клуба уже 36 игроков — сначала освободи место")
     rejected_before=conn.execute(
         """SELECT 1 FROM sm27_transfer_deals WHERE game_state_id=%s AND player_source_id=%s
              AND selling_club_id IS NOT NULL AND stage='rejected'
@@ -8098,6 +8127,7 @@ def process_world_transfer_market(
     elite_target_count = min(random.randint(1, 2),target_count)
     elite_generated = 0
     generated = 0
+    transfer_window_start = date(game_date.year,1,1) if window=="winter" else date(game_date.year,6,1)
     candidates = conn.execute(
         """WITH latest_move AS (
                SELECT DISTINCT ON (player_source_id)
@@ -8144,6 +8174,7 @@ def process_world_transfer_market(
                   seller.source_id AS seller_source_id,
                   seller.club_name AS seller_name,seller.league_name AS seller_league,
                   seller.league_code AS seller_league_code,
+                  coalesce(seller.league_level,1)::int AS seller_league_level,
                   coalesce(seller.team_strength,50)::int AS seller_strength,
                   (coalesce(seller.squad_count,0)+coalesce(seller_flow.incoming,0)-coalesce(seller_flow.outgoing,0))::int AS seller_squad_size
            FROM world_player_catalog w
@@ -8240,15 +8271,25 @@ def process_world_transfer_market(
                                WHERE game_state_id=%s AND stage IN ('completed','pending_arrival')
                                  AND deal_type='permanent'
                            ) movement GROUP BY club_source_id
+                       ),
+                       club_transfer_finance AS (
+                           SELECT to_club_source_id AS club_source_id,
+                                  sum(transfer_fee)::bigint AS window_spend
+                           FROM sm27_world_transfer_deals
+                           WHERE game_state_id=%s AND stage IN ('completed','pending_arrival')
+                             AND deal_type='permanent' AND proposed_on>=%s AND proposed_on<=%s
+                           GROUP BY to_club_source_id
                        )
                        SELECT target.source_id,target.club_name,target.league_name,target.country,target.continent,
                               coalesce(target.league_level,1)::int AS buyer_league_level,
-                               coalesce(target.team_strength,50)::int AS strength,
+                              coalesce(target.team_strength,50)::int AS strength,
+                              coalesce(target_finance.window_spend,0)::bigint AS window_spend,
                               (SELECT count(*) FROM world_player_catalog positional
                                WHERE positional.club_source_id=target.source_id
                                  AND positional.position=%s)::int AS position_depth
                        FROM sm27_club_pool target
                        LEFT JOIN club_transfer_flow target_flow ON target_flow.club_source_id=target.source_id
+                       LEFT JOIN club_transfer_finance target_finance ON target_finance.club_source_id=target.source_id
                        WHERE target.has_squad IS TRUE
                          AND target.source_id<>%s
                          AND target.league_code<>%s
@@ -8272,12 +8313,11 @@ def process_world_transfer_market(
                                 AND positional.position=%s) <= CASE WHEN %s='GK' THEN 2 ELSE 4 END
                        ORDER BY position_depth,abs(coalesce(target.team_strength,50)-%s),random()
                        LIMIT 24""",
-                    (game_state_id,game_state_id,candidate["position"],
-                     candidate["seller_source_id"], candidate["seller_league_code"],
-                     game_state_id,managed_club_id,
-                     candidate["seller_strength"], candidate["overall"],
-                     candidate["overall"], base_fee, candidate["position"],
-                     candidate["position"], candidate["seller_strength"]),
+                    (game_state_id,game_state_id,game_state_id,transfer_window_start,game_date,
+                     candidate["position"],candidate["seller_source_id"],candidate["seller_league_code"],
+                     game_state_id,managed_club_id,candidate["seller_strength"],candidate["overall"],
+                     candidate["overall"],base_fee,candidate["position"],candidate["position"],
+                     candidate["seller_strength"]),
                 ).fetchall()
                 buyer = None
                 final_fee = base_fee
@@ -8296,8 +8336,22 @@ def process_world_transfer_market(
                         int(candidate["age"] or 24),target_fee,value
                     ):
                         continue
-                    estimated_budget = max(2_000_000,int(target["strength"] or 50)**2*18_000)
-                    if estimated_budget < target_fee:
+                    if not ai_world_destination_allowed(
+                        int(candidate["overall"] or 0),int(candidate["potential"] or 0),
+                        int(candidate["seller_strength"] or 50),candidate["seller_country"],
+                        candidate["seller_league"],int(candidate["seller_league_level"] or 1),
+                        int(target["strength"] or 50),target["country"],target["league_name"],
+                        int(target["buyer_league_level"] or 1),
+                    ):
+                        continue
+                    estimated_budget=estimate_club_budget({
+                        "team_strength":target["strength"],"country":target["country"],
+                        "league_name":target["league_name"],
+                        "league_level":target["buyer_league_level"],
+                    })
+                    # Reserve only 55% of the club's modeled funds for transfer fees in one window.
+                    transfer_budget=max(1_500_000,int(estimated_budget*0.55))
+                    if int(target["window_spend"] or 0)+target_fee>transfer_budget:
                         continue
                     buyer = target
                     final_fee = target_fee
@@ -8395,7 +8449,7 @@ def process_ai_free_agent_signings(
 ) -> int:
     """AI clubs may recruit free agents outside transfer windows, within squad and wage limits."""
     free_agents = conn.execute(
-        """SELECT p.id,p.external_id,p.name,p.position,p.overall,p.age,p.weekly_wage,p.market_value
+        """SELECT p.id,p.external_id,p.name,p.position,p.overall,p.potential,p.age,p.weekly_wage,p.market_value
            FROM players p
            WHERE p.game_state_id=%s AND p.club_id IS NULL
              AND (p.contract_end IS NULL OR p.contract_end<=%s)
@@ -8446,18 +8500,19 @@ def process_ai_free_agent_signings(
             if int(buyer["squad_size"] or 0)>=26 and int(depth["n"] or 0)>=3:
                 continue
             player_ovr=int(player["overall"] or 40)
+            player_quality=max(player_ovr,min(99,int(player.get("potential") or player_ovr)-3))
             buyer_rep=int(buyer["reputation"] or 40)
             buyer_tier=league_market_tier(
                 buyer.get("country"),buyer.get("league"),int(buyer.get("league_level") or 1)
             )
             # Elite free agents do not choose lower-division or low-reputation sides.
-            if player_ovr>=90 and (buyer_rep<84 or buyer_tier>1):
+            if player_quality>=90 and (buyer_rep<84 or buyer_tier>1):
                 continue
-            if player_ovr>=85 and (buyer_rep<77 or buyer_tier>2):
+            if player_quality>=85 and (buyer_rep<80 or buyer_tier>1):
                 continue
-            if player_ovr>=80 and (buyer_rep<70 or buyer_tier>3):
+            if player_quality>=80 and (buyer_rep<72 or buyer_tier>2):
                 continue
-            if buyer_rep < player_ovr-12:
+            if buyer_rep < player_quality-12:
                 continue
             wage=estimated_weekly_wage(
                 int(player["overall"] or 50),int(player["age"] or 24),
@@ -8475,12 +8530,16 @@ def process_ai_free_agent_signings(
             chance=min(0.90,0.22+min(0.30,positional_need*0.10)+max(0,min(0.18,strength_gap*0.006)))
             candidates.append((chance,buyer,wage,signing_bonus,positional_need))
         candidates.sort(
-            key=lambda item:(int(item[1]["reputation"] or 0),item[4],int(item[1]["budget"] or 0)),
+            key=lambda item:(
+                -league_market_tier(item[1].get("country"),item[1].get("league"),int(item[1].get("league_level") or 1)),
+                int(item[1]["reputation"] or 0),item[4],int(item[1]["budget"] or 0),
+            ),
             reverse=True,
         )
         for chance,buyer,wage,signing_bonus,_need in candidates:
+            # One failed sporting fit does not send an elite free agent down the shortlist.
             if random.random()>chance:
-                continue
+                break
             arrival=game_date+timedelta(days=random.randint(2,3))
             conn.execute(
                 """INSERT INTO sm27_transfer_deals
