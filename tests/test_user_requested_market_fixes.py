@@ -1,7 +1,7 @@
 from datetime import date
 from pathlib import Path
 
-from app.main import transfer_negotiation_period_start
+from app.main import ai_transfer_window_budget_share, transfer_negotiation_period_start
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -133,3 +133,21 @@ def test_player_refusal_cooldown_tracks_the_previous_window_until_the_next_opens
     assert transfer_negotiation_period_start(date(2026, 8, 31)) == date(2026, 6, 1)
     assert transfer_negotiation_period_start(date(2026, 9, 2)) == date(2026, 6, 1)
     assert transfer_negotiation_period_start(date(2026, 12, 31)) == date(2026, 6, 1)
+
+
+
+def test_ai_transfer_window_budget_share_respects_club_stature():
+    assert ai_transfer_window_budget_share(87, "Spain", "La Liga", 1) == 1.0
+    assert ai_transfer_window_budget_share(83, "Italy", "Serie A", 1) == 0.82
+    assert ai_transfer_window_budget_share(75, "Spain", "La Liga", 1) == 0.30
+
+
+def test_career_ai_market_checks_player_fit_and_cumulative_spending():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    career = main.split("def process_career_transfer_market(", 1)[1].split(
+        "def announce_clinched_league_titles(", 1
+    )[0]
+    assert "ai_window_spend" in career
+    assert "ai_world_destination_allowed(" in career
+    assert "ai_transfer_window_budget_share(" in career
+    assert "ai_window_spend[selected_buyer_source_id]" in career
