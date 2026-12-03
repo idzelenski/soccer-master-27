@@ -4720,7 +4720,7 @@ def negotiate_incoming_offer(
 ) -> dict:
     """Apply the manager's counter-offer and keep the deal awaiting a final decision."""
     save = require_save(conn, str(manager["id"]))
-    amount = max(1, int(body.get("offer_amount") or 0))
+    amount = cap_negotiation_money(body.get("offer_amount"),"Встречное предложение")
     offer = conn.execute(
         """SELECT o.id,o.offer_amount,o.status,o.player_id,o.buying_club_id,
                   p.name AS player_name,p.market_value,
@@ -4906,10 +4906,7 @@ def amend_incoming_offer(offer_id: str, body: dict, manager: dict = Depends(mana
             (offer_id, save["id"]),
         )
         raise HTTPException(status_code=409, detail="Срок ответа на предложение истёк")
-    try:
-        amount = int(body.get("offer_amount") or 0)
-    except (TypeError, ValueError):
-        amount = 0
+    amount = cap_negotiation_money(body.get("offer_amount"),"Встречное предложение")
     if amount <= 0:
         raise HTTPException(status_code=422, detail="Сумма предложения должна быть больше нуля")
     buyer_budget=cap_ai_club_budget(conn,str(save["id"]),str(offer["buyer_id"]),str(save["managed_club_id"]))
@@ -4917,20 +4914,22 @@ def amend_incoming_offer(offer_id: str, body: dict, manager: dict = Depends(mana
         raise HTTPException(status_code=409, detail="У клуба-покупателя недостаточно бюджета для этой суммы")
     original = max(1, int(offer.get("offer_amount") or 1))
     ratio = amount / original
+    difficulty_multiplier,_walk_away=negotiation_difficulty_profile(save)
+    decision_ratio=ratio*difficulty_multiplier
     terms = dict(offer.get("terms") or {})
     terms.setdefault("original_offer_amount", original)
     terms["counter_amount"] = amount
     terms["countered_on"] = game_date.isoformat()
     terms["countered_by_manager"] = True
 
-    if ratio > 1.30:
+    if decision_ratio > 1.30:
         buyer_decision = "reject" if random.random() < 0.68 else "counter"
-    elif ratio > 1.12:
+    elif decision_ratio > 1.12:
         roll = random.random()
         buyer_decision = "accept" if roll < 0.18 else "counter" if roll < 0.74 else "reject"
-    elif ratio > 1.0:
+    elif decision_ratio > 1.0:
         buyer_decision = "accept" if random.random() < 0.72 else "counter"
-    elif ratio < 0.82:
+    elif decision_ratio < 0.82:
         buyer_decision = "accept" if random.random() < 0.90 else "counter"
     else:
         buyer_decision = "accept" if random.random() < 0.96 else "counter"
