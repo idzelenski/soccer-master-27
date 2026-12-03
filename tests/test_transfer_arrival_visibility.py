@@ -65,7 +65,8 @@ def test_multi_player_exchange_history_creates_a_zero_fee_row_for_every_outgoing
         '@app.post("/api/market/incoming-offers/{offer_id}")', 1
     )[0]
     assert "CROSS JOIN LATERAL unnest(" in history
-    assert "0::bigint AS transfer_fee" in history
+    assert "coalesce(d.exchange_cash_from_seller,0)::bigint AS transfer_fee" in history
+    assert "coalesce(d.transfer_fee,0)::bigint AS transfer_fee" in history
     assert "buyer.name AS from_club" in history
     assert "seller.name AS to_club" in history
     assert 'item["is_exchange"]=True' in history
