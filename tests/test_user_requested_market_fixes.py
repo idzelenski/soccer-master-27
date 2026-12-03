@@ -103,7 +103,7 @@ def test_player_growth_is_slower_and_training_is_monthly():
     assert "p.training_last_date<=%s::date-interval '28 days'" in main
     assert "sessions = max(0,(training_date-last_date).days//28)" in main
     assert "rng.random() < 0.06" in main
-    assert "minimum_delta, 2.5" in engine
+    assert "minimum_delta, maximum_delta" in engine
 
 
 def test_legacy_ai_arrivals_to_managed_club_are_cancelled_before_processing():
