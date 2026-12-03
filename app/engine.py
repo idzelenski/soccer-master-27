@@ -151,7 +151,7 @@ def apply_match_attribute_progress(
     growth = clamp(float(growth_multiplier), 0.45, 1.40)
     random_adjustment = clamp(float(random_factor), -0.012, 0.012)
     # Match experience is a slow, fractional attribute nudge rather than a weekly OVR boost.
-    performance = clamp(0.003 + (rating - 6.5) * 0.022 + random_adjustment, -0.05, 0.055)
+    performance = clamp(0.008 + (rating - 6.5) * 0.030 + random_adjustment, -0.035, 0.065)
     performance *= minutes_factor * growth
 
     additions: dict[str, float] = {}
@@ -300,11 +300,11 @@ def calculate_season_development(
         elif rating >= 6.9:
             performance_factor = 0.6
         elif rating >= 6.6:
-            performance_factor = 0.2
+            performance_factor = 0.35
         elif rating >= 6.3:
-            performance_factor = -0.2
+            performance_factor = 0.05
         elif rating >= 6.0:
-            performance_factor = -0.6
+            performance_factor = -0.35
         else:
             performance_factor = -0.65
 
@@ -333,9 +333,10 @@ def calculate_season_development(
     morale_factor = clamp((clamp(morale_value, 0, 100) - 70) * 0.008, -0.56, 0.24)
     bench_only = minutes_ratio < 0.05 and average_rating is None
     minimum_delta = -2 if bench_only else -4
+    maximum_delta = 1.0 if bench_only else 3.0
     accumulated = clamp(
         age_factor + playing_factor + performance_factor + potential_factor
-        + form_factor + morale_factor + stored_progress, minimum_delta, 2.5
+        + form_factor + morale_factor + stored_progress, minimum_delta, maximum_delta
     )
     # A young regular starter who performs well must be able to gain base OVR;
     # POT remains a forecast, not a hard ceiling.
@@ -346,14 +347,14 @@ def calculate_season_development(
         and float(average_rating) >= 6.7
         and potential_gap > 0
     ):
-        accumulated = max(accumulated, 1.05 + min(0.75, potential_gap * 0.025))
+        accumulated = max(accumulated, 1.35 + min(1.0, potential_gap * 0.035))
     elif (
         average_rating is not None
         and minutes_ratio >= 0.70
         and years <= 30
         and float(average_rating) >= 7.25
     ):
-        accumulated = max(accumulated, 1.05)
+        accumulated = max(accumulated, 1.4)
     delta = math.trunc(accumulated)
     remainder = round(accumulated - delta, 3)
     bounded_delta = int(clamp(current + delta, 40, 100)) - current
@@ -441,8 +442,8 @@ def expected_goals(
     home_strength = (home_reputation * 0.20 + home_overall * 0.80) / 100
     away_strength = (away_reputation * 0.20 + away_overall * 0.80) / 100
     difference = clamp(home_strength - away_strength, -0.55, 0.55)
-    home_xg = clamp(1.42 * math.exp(difference * 3.6) + home_advantage, 0.18, 3.6)
-    away_xg = clamp(1.18 * math.exp(-difference * 3.6), 0.12, 3.1)
+    home_xg = clamp(1.42 * math.exp(difference * 3.85) + home_advantage, 0.18, 3.6)
+    away_xg = clamp(1.18 * math.exp(-difference * 3.85), 0.12, 3.1)
     return round(home_xg, 2), round(away_xg, 2)
 
 

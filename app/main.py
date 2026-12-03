@@ -4074,6 +4074,21 @@ def start_market_negotiations(
             raise HTTPException(status_code=409, detail="Сначала добейся согласия клуба на переход")
         weekly_wage = max(0, int(body.get("weekly_wage_offer") or 0))
         years = max(1, min(5, int(body.get("contract_years") or 3)))
+        player_age = max(16, min(45, int(player.get("age") or 24)))
+        max_contract_years = contract_year_limit_for_age(player_age)
+        extension_requested = bool(body.get("contract_extension_option"))
+        extension_accepted = contract_extension_option_accepted(player_age, extension_requested)
+        if years > max_contract_years or extension_requested != extension_accepted:
+            counter_years = min(years, max_contract_years)
+            return {
+                "ok": True, "stage": "player",
+                "counter_years": counter_years,
+                "counter_extension_option": extension_accepted,
+                "message": (
+                    f"Игрок не принимает такой срок. Он согласен максимум на {counter_years} лет"
+                    + (" и опцию продления." if extension_accepted else " без опции продления.")
+                ),
+            }
         expected_wage = max(500, int(player["weekly_wage"] or 500) * (
             1.08 + max(0, int(player["seller_reputation"] or 50) - int(player["buyer_reputation"] or 50)) / 250
         ))
@@ -4129,12 +4144,13 @@ def start_market_negotiations(
         conn.execute(
             """UPDATE sm27_transfer_deals
                SET stage='pending_arrival',weekly_wage_offer=%s,contract_years=%s,
+                   contract_extension_option=%s,
                    signing_bonus=%s,appearance_bonus=%s,goal_bonus=%s,clean_sheet_bonus=%s,
                    appearance_bonus_threshold=%s,goal_bonus_threshold=%s,clean_sheet_bonus_threshold=%s,
                    release_clause_offer=%s,accepted_on=%s,arrival_on=%s,visible_on=%s,
                    last_message=%s,updated_at=now()
                WHERE id=%s""",
-            (weekly_wage,years,signing_bonus,appearance_bonus,goal_bonus,clean_sheet_bonus,
+            (weekly_wage,years,extension_requested,signing_bonus,appearance_bonus,goal_bonus,clean_sheet_bonus,
              appearance_bonus_threshold,goal_bonus_threshold,clean_sheet_bonus_threshold,
              release_clause_offer or None,game_date,arrival_on,arrival_on,
              "Личный контракт согласован. Прибытие ожидается "+arrival_on.isoformat(),
@@ -5787,9 +5803,15 @@ def renew_player_contract(player_id: str, body: ContractRenewalIn, manager: dict
     if not contract_end or contract_end < game_date or contract_end > game_date + timedelta(days=183):
         raise HTTPException(status_code=409, detail="Переподписать контракт можно только в последние 6 месяцев действия контракта")
 
+    age=int(player.get("age") or 24)
+    max_contract_years=contract_year_limit_for_age(age)
+    if body.accept_counter and (
+        int(body.contract_years)>max_contract_years
+        or (bool(body.contract_extension_option) and age>=33)
+    ):
+        raise HTTPException(status_code=409,detail="Встречное предложение превышает допустимый срок контракта для возраста игрока")
     if not body.accept_counter:
-        age=int(player.get("age") or 24)
-        allowed_years=min(int(body.contract_years),contract_year_limit_for_age(age))
+        allowed_years=min(int(body.contract_years),max_contract_years)
         allowed_extension=contract_extension_option_accepted(age,bool(body.contract_extension_option))
         if allowed_years!=int(body.contract_years) or allowed_extension!=bool(body.contract_extension_option):
             terms={
@@ -6316,17 +6338,24 @@ def update_matchday_tables(conn: Connection, fixtures: list[dict]) -> None:
 def update_player_conditions_for_matchday(
     conn: Connection, game_state_id: str, fixture_ids: list[uuid.UUID], club_ids: list[str],
 ) -> None:
-    """Apply form, morale, fatigue and sharpness in one set-based update."""
+    """Apply player condition with gradual recovery and small positive team-result feedback."""
     if not fixture_ids or not club_ids:
         return
     conn.execute(
         """WITH club_games AS (
-               SELECT club_id,count(*)::int AS games
+               SELECT club_id,count(*)::int AS games,
+                      count(*) FILTER (WHERE points=3)::int AS wins
                FROM (
-                   SELECT home_club_id AS club_id,id AS fixture_id FROM fixtures
+                   SELECT home_club_id AS club_id,id AS fixture_id,
+                          CASE WHEN home_score>away_score THEN 3
+                               WHEN home_score=away_score THEN 1 ELSE 0 END AS points
+                   FROM fixtures
                    WHERE game_state_id=%s AND id=ANY(%s)
                    UNION ALL
-                   SELECT away_club_id AS club_id,id AS fixture_id FROM fixtures
+                   SELECT away_club_id AS club_id,id AS fixture_id,
+                          CASE WHEN away_score>home_score THEN 3
+                               WHEN away_score=home_score THEN 1 ELSE 0 END AS points
+                   FROM fixtures
                    WHERE game_state_id=%s AND id=ANY(%s)
                ) games_by_club
                GROUP BY club_id
@@ -6356,14 +6385,15 @@ def update_player_conditions_for_matchday(
            ),
            participation AS (
                SELECT p.id,coalesce(cg.games,0)::int AS games,
+                      coalesce(cg.wins,0)::int AS wins,
                       coalesce(pm.appearances,0)::int AS appearances,
                       coalesce(pm.long_apps,0)::int AS long_apps,
                       coalesce(pm.medium_apps,0)::int AS medium_apps,
                       coalesce(pm.short_apps,0)::int AS short_apps,
-                      coalesce(pm.form_delta,0)::int
-                        -(cg.games-coalesce(pm.appearances,0)) AS form_delta,
+                      coalesce(pm.form_delta,0)::int+coalesce(cg.wins,0)::int AS form_delta,
                       coalesce(pm.morale_delta,0)::int
-                        -2*(cg.games-coalesce(pm.appearances,0)) AS morale_delta
+                        -(cg.games-coalesce(pm.appearances,0))
+                        +coalesce(cg.wins,0)::int AS morale_delta
                FROM players p
                JOIN club_games cg ON cg.club_id=p.club_id
                LEFT JOIN player_matches pm ON pm.player_id=p.id AND pm.club_id=p.club_id
@@ -6374,7 +6404,8 @@ def update_player_conditions_for_matchday(
              fatigue=GREATEST(0,LEAST(100,p.fatigue
                 + participation.long_apps*2-participation.medium_apps*2
                 - participation.short_apps*5
-                -(participation.games-participation.appearances)*8)),
+                -(participation.games-participation.appearances)*8
+                - participation.games)),
              sharpness=GREATEST(0,LEAST(100,p.sharpness
                 + participation.long_apps-(participation.games-participation.appearances))),
              form=GREATEST(0,LEAST(100,p.form+participation.form_delta)),
@@ -6405,7 +6436,7 @@ def update_player_condition(
            )
            UPDATE players p SET
              fatigue=CASE
-               WHEN coalesce(participation.minutes_played,0)>=60 THEN LEAST(100,p.fatigue+2)
+               WHEN coalesce(participation.minutes_played,0)>=60 THEN LEAST(100,p.fatigue+1)
                WHEN coalesce(participation.minutes_played,0)>=30 THEN GREATEST(0,p.fatigue-2)
                WHEN coalesce(participation.minutes_played,0)>0 THEN GREATEST(0,p.fatigue-5)
                ELSE GREATEST(0,p.fatigue-8) END,
@@ -6427,7 +6458,7 @@ def update_player_condition(
                     WHEN participation.average_rating>=6.8 THEN 1
                     WHEN participation.average_rating<6.0 THEN -1
                     ELSE 0 END))
-               ELSE GREATEST(0,p.form-1) END,
+               ELSE p.form END,
              morale=CASE
                WHEN coalesce(participation.minutes_played,0)>=60 THEN GREATEST(0,LEAST(100,p.morale+CASE
                     WHEN participation.average_rating>=8.0 THEN 2
@@ -6442,7 +6473,7 @@ def update_player_condition(
                     WHEN participation.average_rating<=6.3 THEN -1
                     ELSE 0 END))
                WHEN coalesce(participation.minutes_played,0)>0 THEN GREATEST(0,p.morale-1)
-               ELSE GREATEST(0,p.morale-2) END,
+               ELSE GREATEST(0,p.morale-1) END,
              updated_at=now()
            FROM (
              SELECT p2.id,
@@ -7248,7 +7279,7 @@ def _record_match_detail(
                 "position": player["position"],
                 "minutes_played": 90,
                 "rating": (
-                    6.35 + rng.uniform(-0.18, 0.18)
+                    6.55 + rng.uniform(-0.18, 0.18)
                     + min(0.30, (key_alloc[index] if index < len(key_alloc) else 0) * 0.04)
                     + min(0.25, (tackle_alloc[index] if index < len(tackle_alloc) else 0) * 0.025)
                     + min(0.25, (interception_alloc[index] if index < len(interception_alloc) else 0) * 0.035)
@@ -8875,7 +8906,7 @@ def process_career_transfer_market(
                        training_focus=NULL,training_progress=0,training_last_date=NULL,
                        position_training_target=NULL,position_training_progress=0,
                        weekly_wage=CASE WHEN %s>0 THEN %s ELSE weekly_wage END,
-                       contract_end=make_date(%s,6,30),last_transfer_date=%s,
+                       contract_end=make_date(%s,6,30),contract_extension_option=%s,last_transfer_date=%s,
                        contract_signing_bonus=%s,appearance_bonus=%s,goal_bonus=%s,
                        clean_sheet_bonus=%s,
                        appearance_bonus_threshold=%s,appearance_bonus_paid=false,
@@ -8885,7 +8916,7 @@ def process_career_transfer_market(
                        updated_at=now()
                    WHERE id=%s AND game_state_id=%s""",
                 (deal["buying_club_id"],deal["weekly_wage_offer"],deal["weekly_wage_offer"],
-                 arrival_date.year+int(deal["contract_years"] or 3),arrival_date,
+                 arrival_date.year+int(deal["contract_years"] or 3),bool(deal.get("contract_extension_option")),arrival_date,
                  deal["signing_bonus"],deal.get("appearance_bonus") or 0,
                  deal.get("goal_bonus") or 0,deal.get("clean_sheet_bonus") or 0,
                  deal.get("appearance_bonus_threshold") or 0,deal.get("goal_bonus_threshold") or 0,

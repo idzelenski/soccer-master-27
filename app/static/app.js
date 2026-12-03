@@ -2371,6 +2371,9 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
     catch (error) { toast(error.message,true); return; }
   }
   const personalStage = player.negotiation_stage === 'player';
+  const playerAge = Math.max(16, Number(player.age || 24));
+  const maxContractYears = playerAge <= 23 ? 5 : playerAge <= 28 ? 4 : playerAge <= 31 ? 3 : playerAge <= 34 ? 2 : 1;
+  const defaultContractYears = Math.min(3, maxContractYears);
   const goalkeeper = String(player.position || '').toUpperCase() === 'GK';
   const exchangeCandidates = player.is_free_agent ? [] : (squad || []).filter(item =>
     String(item.id) !== String(player.id) && !item.loan_until
@@ -2414,7 +2417,8 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
     <div class="negotiation-player-summary"><b>${esc(player.name)}</b><span>${esc(player.club_name || '')} · OVR ${Number(player.overall || 0)}</span></div>
     <div class="negotiation-fields-grid">
       <label class="negotiation-field">Зарплата в неделю ($)<input id="negotiation-weekly-wage" class="search-input" type="number" min="0" step="100" value="0"></label>
-      <label class="negotiation-field">Срок контракта<select id="negotiation-years" class="select-input"><option value="1">1 год</option><option value="2">2 года</option><option value="3" selected>3 года</option><option value="4">4 года</option><option value="5">5 лет</option></select></label>
+      <label class="negotiation-field">Срок контракта<select id="negotiation-years" class="select-input">${[1,2,3,4,5].filter(years=>years<=maxContractYears).map(years=>'<option value="'+years+'" '+(years===defaultContractYears?'selected':'')+'>'+years+' '+(years===1?'год':years<5?'года':'лет')+'</option>').join('')}</select></label>
+      <label class="contract-extension-option"><input id="negotiation-contract-extension" type="checkbox" ${playerAge>=33?'disabled':''}>Опция продления на 1 год</label>
       <label class="negotiation-field">Подписной бонус ($)<input id="negotiation-signing-bonus" class="search-input" type="number" min="0" step="1000" value="0"></label>
       <label class="negotiation-field">Бонус за матч ($)<input id="negotiation-appearance-bonus" class="search-input" type="number" min="0" step="100" value="0"></label>
       <label class="negotiation-field">Порог матчей<input id="negotiation-appearance-threshold" class="search-input" type="number" min="0" step="1" value="0"></label>
@@ -2498,7 +2502,8 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
     const read=id=>Math.max(0,Math.trunc(Number(document.getElementById(id)?.value || 0)));
     const payload=personalStage ? {
       action:'player_offer',weekly_wage_offer:read('negotiation-weekly-wage'),
-      contract_years:Math.max(1,Math.min(5,Number(document.getElementById('negotiation-years')?.value || 3))),
+      contract_years:Math.max(1,Math.min(maxContractYears,Number(document.getElementById('negotiation-years')?.value || defaultContractYears))),
+       contract_extension_option:Boolean(document.getElementById('negotiation-contract-extension')?.checked),
       signing_bonus:read('negotiation-signing-bonus'),appearance_bonus:read('negotiation-appearance-bonus'),
       goal_bonus:goalkeeper?0:read('negotiation-goal-bonus'),
       clean_sheet_bonus:goalkeeper?read('negotiation-clean-sheet-bonus'):0,
@@ -2530,10 +2535,15 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
           if(typeof refreshProfile==='function') await refreshProfile();
           return;
         }
-        if(personalStage&&result.counter_wage){
+        const hasCounterTerms=result.counter_wage!=null||result.counter_years!=null||result.counter_extension_option!==undefined;
+        if(personalStage&&hasCounterTerms){
           const wageInput=modal.querySelector('#negotiation-weekly-wage');
-          if(wageInput)wageInput.value=String(result.counter_wage);
-          showNegotiationResponse(result.message||('Игрок просит '+money(result.counter_wage)+' в неделю.'));
+          const yearsInput=modal.querySelector('#negotiation-years');
+          const extensionInput=modal.querySelector('#negotiation-contract-extension');
+          if(result.counter_wage!=null&&wageInput)wageInput.value=String(result.counter_wage);
+          if(result.counter_years!=null&&yearsInput)yearsInput.value=String(result.counter_years);
+          if(result.counter_extension_option!==undefined&&extensionInput)extensionInput.checked=Boolean(result.counter_extension_option);
+          showNegotiationResponse(result.message||'Игрок предложил изменить личные условия контракта.');
           button.disabled=false;button.textContent='Отправить встречное предложение';
           return;
         }

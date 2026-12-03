@@ -10,7 +10,7 @@ from app.engine import (
     calculate_team_hype_percentage,
     player_market_performance_multiplier,
 )
-from app.main import player_baseline_snapshot
+from app.main import player_baseline_snapshot, contract_year_limit_for_age
 
 
 def test_dynamic_overall_morale_penalty_is_capped_at_minus_three():
@@ -144,3 +144,56 @@ def test_individual_stats_change_market_multiplier():
     assert poor < neutral
     assert 0.97 <= poor <= 1.05
     assert 0.97 <= strong <= 1.05
+
+
+
+def test_regular_young_performers_receive_visible_season_growth():
+    delta, _ = calculate_season_development(
+        overall=70, potential=90, age=20, minutes_played=2_400,
+        team_matches=34, average_rating=6.8, form=65, morale=75,
+    )
+    assert 2 <= delta <= 3
+
+
+def test_ageing_regulars_are_not_forced_to_decline_after_average_performances():
+    delta, _ = calculate_season_development(
+        overall=80, potential=81, age=33, minutes_played=2_400,
+        team_matches=34, average_rating=6.7, form=55, morale=75,
+    )
+    assert delta >= 0
+
+
+def test_bench_only_young_players_cannot_gain_multiple_ovr_points():
+    delta, _ = calculate_season_development(
+        overall=70, potential=90, age=20, minutes_played=0,
+        team_matches=34, average_rating=None, form=50, morale=70,
+    )
+    assert delta <= 1
+
+
+def test_average_match_performance_can_accumulate_positive_skill_growth():
+    before = {"PAC": 70, "SHO": 70, "PAS": 70, "DRI": 70, "DEF": 70, "PHY": 70}
+    after = apply_match_attribute_progress(
+        "CM", before, {"minutes_played": 90, "rating": 6.7},
+        growth_multiplier=1.0,
+    )
+    assert after["PAS"] > before["PAS"]
+
+
+def test_contract_duration_limits_shorten_with_player_age():
+    assert contract_year_limit_for_age(20) == 5
+    assert contract_year_limit_for_age(25) == 4
+    assert contract_year_limit_for_age(30) == 3
+    assert contract_year_limit_for_age(33) == 2
+    assert contract_year_limit_for_age(36) == 1
+
+
+def test_matchday_conditions_do_not_penalise_bench_form_for_every_fixture():
+    source = Path("app/main.py").read_text(encoding="utf-8")
+    block = source.split("def update_player_conditions_for_matchday(", 1)[1].split(
+        "def update_player_condition(", 1
+    )[0]
+    assert "-2*(cg.games-coalesce(pm.appearances,0))" not in block
+    assert "+coalesce(cg.wins,0)::int" in block
+    assert "- participation.games" in block
+    assert "count(*) FILTER (WHERE points=3)::int AS wins" in block

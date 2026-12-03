@@ -217,3 +217,22 @@ def test_ligue_one_calendar_leaves_two_full_days_between_rounds():
     dates = league_schedule_dates('Ligue 1', 'France', 2026, 34)
     assert len(dates) == 34
     assert all((right-left).days >= 3 for left,right in zip(dates, dates[1:]))
+
+
+
+def test_moderately_stronger_team_wins_more_often_without_erasing_upsets():
+    results = [
+        simulate_score(80, 65, 78, 70, seed=seed)
+        for seed in range(500)
+    ]
+    wins = sum(item["home_score"] > item["away_score"] for item in results)
+    draws = sum(item["home_score"] == item["away_score"] for item in results)
+    losses = sum(item["home_score"] < item["away_score"] for item in results)
+    assert wins / len(results) >= 0.675
+    assert losses > 0
+    assert draws > 0
+
+
+def test_expected_goals_strength_gap_is_slightly_more_pronounced():
+    favourite = expected_goals(80, 65, 78, 70)
+    assert favourite[0] / favourite[1] > 2.6
