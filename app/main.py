@@ -890,7 +890,11 @@ def require_save(conn: Connection, manager_id: str) -> dict:
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Сохранение не найдено. Выберите клуб.")
-    return dict(row)
+    result = dict(row)
+    profile = (result.get("game_settings") or {}).get("career_profile") or {}
+    result["career_profile"] = profile
+    result["manager_name"] = profile.get("coach_name") or result["manager_name"]
+    return result
 
 
 def display_club_name(value: str | None) -> str:
@@ -1360,6 +1364,31 @@ def create_schedule(
                    DO NOTHING""",
                 rows_to_insert,
             )
+
+    expected_per_club = (
+        34 if "major league soccer" in league_name.casefold() and len(ids) == 30
+        else 32 if (league_code == "ARG-PD" or "argentine primera" in league_name.casefold()) and len(ids) == 30
+        else 2 * (len(ids) - 1)
+    )
+    counts = conn.execute(
+        """SELECT club_id,count(*)::int AS matches
+           FROM (
+               SELECT home_club_id AS club_id FROM fixtures
+               WHERE game_state_id=%s AND tournament_id=%s AND season=%s
+               UNION ALL
+               SELECT away_club_id AS club_id FROM fixtures
+               WHERE game_state_id=%s AND tournament_id=%s AND season=%s
+           ) team_fixtures
+           GROUP BY club_id""",
+        (game_state_id,tournament_id,season,game_state_id,tournament_id,season),
+    ).fetchall()
+    counts_by_club = {str(row["club_id"]):int(row["matches"] or 0) for row in counts}
+    mismatches = {
+        club_id:counts_by_club.get(club_id,0)
+        for club_id in ids if counts_by_club.get(club_id,0) != expected_per_club
+    }
+    if mismatches:
+        raise ValueError(f"{league_name} schedule must give every club {expected_per_club} matches; mismatches={mismatches}")
 
 
 
@@ -3083,7 +3112,7 @@ def logout(request: Request, response: Response, conn: Connection = Depends(db_d
 @app.get("/api/me")
 def me(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep)) -> dict:
     save = conn.execute(
-        """SELECT gs.id,gs.save_name,gs.season,gs.game_date,
+        """SELECT gs.id,gs.save_name,gs.season,gs.game_date,gs.game_settings,
                   c.name AS club_name,c.league,c.country,c.logo_url
            FROM game_states gs
            LEFT JOIN clubs c ON c.id=gs.managed_club_id AND c.game_state_id=gs.id
@@ -3091,8 +3120,15 @@ def me(manager: dict = Depends(manager_dep), conn: Connection = Depends(db_dep))
            ORDER BY gs.updated_at DESC LIMIT 1""",
         (manager["id"],),
     ).fetchone()
+    profile = (dict(save).get("game_settings") or {}).get("career_profile") or {} if save else {}
     return {
-        "manager": {"id": str(manager["id"]), "name": manager["manager_name"], "email": manager["auth_subject"].removeprefix("sm27:")},
+        "manager": {
+            "id": str(manager["id"]),
+            "name": profile.get("coach_name") or manager["manager_name"],
+            "email": manager["auth_subject"].removeprefix("sm27:"),
+            "age": profile.get("coach_age"),
+            "nationality": profile.get("coach_nationality"),
+        },
         "save": serialise(dict(save)) if save else None,
     }
 
@@ -5128,6 +5164,13 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
                 "calendar_year_season": calendar_year_season,
                 "calendar_start_date": career_start_date.isoformat(),
                 "calendar_league_code": league_code,
+                "career_profile": {
+                    "coach_name": body.coach_name.strip(),
+                    "coach_age": int(body.coach_age),
+                    "coach_nationality": body.coach_nationality.strip(),
+                    "additional_budget": int(body.additional_budget),
+                    "negotiation_difficulty": int(body.negotiation_difficulty),
+                },
             }),
         ),
     ).fetchone()
@@ -5520,6 +5563,11 @@ def create_save(body: CreateSaveIn, manager: dict = Depends(manager_dep), conn: 
         row["id"] for row in team_records if str(row["source_id"]) == str(selected["source_id"])
     )
     conn.execute("UPDATE game_states SET managed_club_id=%s WHERE id=%s", (selected_game_club, game_state_id))
+    if int(body.additional_budget):
+        conn.execute(
+            "UPDATE clubs SET budget=budget+%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+            (int(body.additional_budget),selected_game_club,game_state_id),
+        )
     create_schedule(conn, game_state_id, str(tournament["id"]), team_records, season=season_label, start_date=career_start_date)
     log_stage(f"primary league schedule created clubs={len(team_records)}")
     world_competitions = ensure_world_career_competitions(
@@ -6291,48 +6339,71 @@ def update_table(conn: Connection, fixture: dict) -> None:
 
 
 def update_matchday_tables(conn: Connection, fixtures: list[dict]) -> None:
-    """Update every affected table row with one SQL statement for the full date batch."""
-    values: list[tuple] = []
-    for fixture in fixtures:
-        tournament_format = dict(fixture.get("tournament_format") or {})
-        if str(fixture.get("tournament_type") or "") != "league":
-            continue
-        if tournament_format.get("competition_format") == "uefa_swiss" and str(fixture.get("stage") or "") != "League phase":
-            continue
-        if not fixture.get("tournament_id"):
-            continue
-        home_score = int(fixture.get("home_score") or 0)
-        away_score = int(fixture.get("away_score") or 0)
-        for club_id,scored,conceded in (
-            (fixture["home_club_id"],home_score,away_score),
-            (fixture["away_club_id"],away_score,home_score),
-        ):
-            won=int(scored>conceded)
-            drawn=int(scored==conceded)
-            lost=int(scored<conceded)
-            values.append((
-                str(fixture["game_state_id"]),str(fixture["tournament_id"]),
-                str(fixture["season"]),str(club_id),1,won,drawn,lost,
-                scored,conceded,won*3+drawn,
-            ))
-    if not values:
+    """Rebuild affected league tables from completed fixtures, avoiding multi-match UPDATE FROM loss."""
+    affected = sorted({
+        (str(fixture["game_state_id"]), str(fixture["tournament_id"]), str(fixture["season"]))
+        for fixture in fixtures
+        if fixture.get("tournament_id")
+        and str(fixture.get("tournament_type") or "") == "league"
+        and (
+            dict(fixture.get("tournament_format") or {}).get("competition_format") != "uefa_swiss"
+            or str(fixture.get("stage") or "") == "League phase"
+        )
+    })
+    if not affected:
         return
-    placeholders=", ".join(["(%s::uuid,%s::uuid,%s,%s::uuid,%s,%s,%s,%s,%s,%s,%s)"]*len(values))
-    params=[item for row in values for item in row]
+    placeholders = ", ".join(["(%s::uuid,%s::uuid,%s)"] * len(affected))
+    params = [value for row in affected for value in row]
     conn.execute(
-        """UPDATE club_tournaments ct
-           SET played=ct.played+v.played,won=ct.won+v.won,drawn=ct.drawn+v.drawn,
-               lost=ct.lost+v.lost,goals_for=ct.goals_for+v.goals_for,
-               goals_against=ct.goals_against+v.goals_against,
-               points=ct.points+v.points
-           FROM (VALUES """+placeholders+""") AS v(
-             game_state_id,tournament_id,season,club_id,played,won,drawn,lost,
-             goals_for,goals_against,points
+        """WITH affected(game_state_id,tournament_id,season) AS (
+               VALUES """ + placeholders + """
+           ),
+           sides AS (
+               SELECT f.game_state_id,f.tournament_id,f.season,
+                      f.home_club_id AS club_id,f.home_score AS scored,f.away_score AS conceded
+               FROM fixtures f JOIN affected a
+                 ON a.game_state_id=f.game_state_id
+                AND a.tournament_id=f.tournament_id AND a.season=f.season
+               WHERE f.status='completed'
+               UNION ALL
+               SELECT f.game_state_id,f.tournament_id,f.season,
+                      f.away_club_id AS club_id,f.away_score AS scored,f.home_score AS conceded
+               FROM fixtures f JOIN affected a
+                 ON a.game_state_id=f.game_state_id
+                AND a.tournament_id=f.tournament_id AND a.season=f.season
+               WHERE f.status='completed'
+           ),
+           stats AS (
+               SELECT game_state_id,tournament_id,season,club_id,
+                      count(*)::int AS played,
+                      count(*) FILTER (WHERE scored>conceded)::int AS won,
+                      count(*) FILTER (WHERE scored=conceded)::int AS drawn,
+                      count(*) FILTER (WHERE scored<conceded)::int AS lost,
+                      coalesce(sum(scored),0)::int AS goals_for,
+                      coalesce(sum(conceded),0)::int AS goals_against
+               FROM sides
+               GROUP BY game_state_id,tournament_id,season,club_id
            )
-           WHERE ct.game_state_id=v.game_state_id AND ct.tournament_id=v.tournament_id
-             AND ct.season=v.season AND ct.club_id=v.club_id""",
+           UPDATE club_tournaments ct
+           SET played=coalesce(stats.played,0),
+               won=coalesce(stats.won,0),
+               drawn=coalesce(stats.drawn,0),
+               lost=coalesce(stats.lost,0),
+               goals_for=coalesce(stats.goals_for,0),
+               goals_against=coalesce(stats.goals_against,0),
+               points=coalesce(stats.won,0)*3+coalesce(stats.drawn,0)
+           FROM affected a
+           LEFT JOIN stats
+             ON stats.game_state_id=a.game_state_id
+            AND stats.tournament_id=a.tournament_id
+            AND stats.season=a.season
+           WHERE ct.game_state_id=a.game_state_id
+             AND ct.tournament_id=a.tournament_id
+             AND ct.season=a.season
+             AND ct.club_id=coalesce(stats.club_id,ct.club_id)""",
         params,
     )
+
 
 
 def update_player_conditions_for_matchday(
@@ -10510,55 +10581,91 @@ def advance_game_to_date(
     conn: Connection = Depends(db_dep),
 ) -> dict:
     advance_started=time.perf_counter()
-    lock_manager_for_simulation(conn, str(manager["id"]))
-    save = require_save(conn, str(manager["id"]))
-    current_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
-    if target_date < current_date:
-        raise HTTPException(status_code=409, detail="Нельзя перемотать карьеру назад")
-    cup_fixtures_created=ensure_domestic_cups(
-        conn,str(save["id"]),str(save.get("season") or ""),current_date
-    )
-    if cup_fixtures_created or has_scheduled_fixture_rest_violations(
-        conn,str(save["id"]),str(save.get("season") or "")
-    ):
-        reschedule_fixtures_with_rest(
-            conn,str(save["id"]),current_date,str(save.get("season") or "")
-        )
-    calendar_year_season = bool((save.get("game_settings") or {}).get("calendar_year_season"))
-    season_start_year = int(str(save.get("season") or "2026/27")[:4])
-    season_end = date(season_start_year, 12, 31) if calendar_year_season else date(season_start_year + 1, 6, 30)
-    if target_date > season_end:
-        raise HTTPException(status_code=422, detail="Выбери дату внутри текущего игрового сезона")
-    completed,manager_results = simulate_matchday(
-        conn,save,current_date,through_date=target_date
-    )
-    training_changes=advance_individual_training(
-        conn,str(save["id"]),None,target_date,str(save["managed_club_id"])
-    )
+    lock_manager_for_simulation(conn,str(manager["id"]))
+    save=require_save(conn,str(manager["id"]))
+    current_date=save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
+    if target_date<current_date:
+        raise HTTPException(status_code=409,detail="Нельзя перемотать карьеру назад")
+
+    total_matches=0
+    total_players_trained=0
+    manager_results=[]
+    rolled_seasons=[]
+    while True:
+        save=require_save(conn,str(manager["id"]))
+        current_date=save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
+        settings=save.get("game_settings") or {}
+        calendar_year_season=bool(settings.get("calendar_year_season"))
+        season_start_year=int(str(save.get("season") or "2026/27")[:4])
+        season_end=date(season_start_year,12,31) if calendar_year_season else date(season_start_year+1,6,30)
+        if target_date<=season_end:
+            break
+
+        if current_date<=season_end:
+            cup_created=ensure_domestic_cups(conn,str(save["id"]),str(save.get("season") or ""),current_date)
+            if cup_created or has_scheduled_fixture_rest_violations(conn,str(save["id"]),str(save.get("season") or "")):
+                reschedule_fixtures_with_rest(conn,str(save["id"]),current_date,str(save.get("season") or ""))
+            completed,results=simulate_matchday(conn,save,current_date,through_date=season_end)
+            total_matches+=len(completed)
+            manager_results.extend(results)
+            training=advance_individual_training(conn,str(save["id"]),None,season_end,str(save["managed_club_id"]))
+            total_players_trained+=training
+            conn.execute(
+                """UPDATE game_states SET game_date=%s,simulation_cursor=%s,
+                          last_autosave_at=now(),updated_at=now() WHERE id=%s""",
+                (season_end,season_end,save["id"]),
+            )
+            publish_2026_ballondor_news(conn,str(save["id"]),season_end,str(save.get("season") or ""))
+
+        remaining=conn.execute(
+            """SELECT count(*)::int AS n FROM fixtures
+               WHERE game_state_id=%s AND season=%s AND status='scheduled'""",
+            (save["id"],save["season"]),
+        ).fetchone()
+        if int(remaining["n"] or 0):
+            raise HTTPException(status_code=409,detail="В текущем сезоне ещё остались матчи после 30 июня. Сначала заверши все соревнования.")
+        previous_season=str(save.get("season") or "")
+        rollover=advance_game(manager,conn)
+        if not rollover.get("new_season") or str(rollover["new_season"])==previous_season:
+            raise HTTPException(status_code=409,detail="Не удалось автоматически открыть следующий сезон")
+        rolled_seasons.append(str(rollover["new_season"]))
+        save=require_save(conn,str(manager["id"]))
+        new_current=save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
+        if new_current>target_date:
+            break
+
+    save=require_save(conn,str(manager["id"]))
+    current_date=save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
+    cup_created=ensure_domestic_cups(conn,str(save["id"]),str(save.get("season") or ""),current_date)
+    if cup_created or has_scheduled_fixture_rest_violations(conn,str(save["id"]),str(save.get("season") or "")):
+        reschedule_fixtures_with_rest(conn,str(save["id"]),current_date,str(save.get("season") or ""))
+    completed,results=simulate_matchday(conn,save,current_date,through_date=target_date)
+    total_matches+=len(completed)
+    manager_results.extend(results)
+    training=advance_individual_training(conn,str(save["id"]),None,target_date,str(save["managed_club_id"]))
+    total_players_trained+=training
     conn.execute(
         """UPDATE game_states SET game_date=%s,simulation_cursor=%s,
                   last_autosave_at=now(),updated_at=now() WHERE id=%s""",
-        (target_date, target_date, save["id"]),
+        (target_date,target_date,save["id"]),
     )
     if not completed:
-        process_career_transfer_market(
-            conn,str(save["id"]),target_date,str(save["managed_club_id"])
-        )
+        process_career_transfer_market(conn,str(save["id"]),target_date,str(save["managed_club_id"]))
     publish_2026_ballondor_news(conn,str(save["id"]),target_date,str(save.get("season") or ""))
     LOGGER.info(
-        "Career date advance save=%s through=%s fixtures=%s players_trained=%s duration_ms=%.1f",
-        save["id"],target_date,len(completed),training_changes,
+        "Career date advance save=%s through=%s fixtures=%s seasons=%s players_trained=%s duration_ms=%.1f",
+        save["id"],target_date,total_matches,rolled_seasons,total_players_trained,
         (time.perf_counter()-advance_started)*1000,
     )
     return {
-        "ok": True,
-        "game_date": target_date.isoformat(),
-        "matchdays_simulated": len({item["match_date"] for item in completed}),
-        "matches_simulated": len(completed),
-        "players_trained": training_changes,
-        "results": manager_results,
-        "manager_result": manager_results[-1] if manager_results else None,
+        "ok":True,"game_date":target_date.isoformat(),"matches_simulated":total_matches,
+        "players_trained":total_players_trained,"seasons_opened":rolled_seasons,
+        "results":manager_results,"manager_result":manager_results[-1] if manager_results else None,
     }
+
+
+
+
 
 @app.get("/api/season/awards")
 def season_awards(
