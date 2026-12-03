@@ -971,8 +971,19 @@ def ai_world_destination_allowed(
     seller_tier=league_market_tier(seller_country,seller_league,seller_division)
     buyer_tier=league_market_tier(buyer_country,buyer_league,buyer_division)
     tier_drop=buyer_tier-seller_tier
-    quality=max(int(overall or 0),int(potential or 0)-3)
+    quality=max(int(overall or 0),int(potential or 0)-2)
     strength=int(buyer_strength or 0)
+    potential_value=int(potential or overall or 0)
+    seller_rating=int(seller_strength or 50)
+    # High-potential prospects rarely leave an established club for a weaker destination.
+    if potential_value>=90 and seller_rating>=78 and (
+        tier_drop>0 or strength<seller_rating-12
+    ):
+        return False
+    if potential_value>=85 and seller_rating>=74 and (
+        tier_drop>1 or strength<seller_rating-18
+    ):
+        return False
     if quality>=90:
         return tier_drop<=1 and strength>=(85 if tier_drop>0 else 80)
     if quality>=85:
@@ -982,6 +993,22 @@ def ai_world_destination_allowed(
     if quality>=75:
         return tier_drop<=2 and strength>=65
     return tier_drop<=3
+
+
+def negotiation_difficulty_profile(save: dict) -> tuple[float, float]:
+    profile = (save.get("game_settings") or {}).get("career_profile") or save.get("career_profile") or {}
+    level = max(1,min(5,int(profile.get("negotiation_difficulty") or 3)))
+    demand_multiplier = {1:0.88,2:0.94,3:1.0,4:1.10,5:1.22}[level]
+    walk_away_chance = {1:0.05,2:0.10,3:0.18,4:0.32,5:0.48}[level]
+    return demand_multiplier,walk_away_chance
+
+
+def cap_negotiation_money(value: object, field_name: str = "Сумма") -> int:
+    try:
+        amount = int(value or 0)
+    except (TypeError,ValueError,OverflowError):
+        raise HTTPException(status_code=422,detail=f"{field_name}: введи целое число") from None
+    return min(1_000_000_000,max(0,amount))
 
 
 def ai_transfer_window_budget_share(
@@ -4061,7 +4088,7 @@ def start_market_negotiations(
     target_free_agent=player["club_id"] is None or (
         player["contract_end"] is not None and player["contract_end"]<game_date
     )
-    exchange_cash_from_seller=max(0,int(body.get("exchange_cash_from_seller") or 0))
+    exchange_cash_from_seller=cap_negotiation_money(body.get("exchange_cash_from_seller"),"Доплата с их стороны")
     if action=="club_offer":
         raw_ids=body.get("exchange_player_ids")
         if raw_ids is None: raw_ids=[body.get("exchange_player_id")] if body.get("exchange_player_id") else []
@@ -4108,7 +4135,7 @@ def start_market_negotiations(
     if action == "player_offer":
         if not current_deal or current_deal["stage"] != "player":
             raise HTTPException(status_code=409, detail="Сначала добейся согласия клуба на переход")
-        weekly_wage = max(0, int(body.get("weekly_wage_offer") or 0))
+        weekly_wage = cap_negotiation_money(body.get("weekly_wage_offer"),"Недельная зарплата")
         years = max(1, min(5, int(body.get("contract_years") or 3)))
         player_age = max(16, min(45, int(player.get("age") or 24)))
         max_contract_years = contract_year_limit_for_age(player_age)
@@ -4162,11 +4189,11 @@ def start_market_negotiations(
         net_cash = fee-seller_cash
         installments = max(1, min(6, int(current_deal["installments"] or 1)))
         first_installment = (abs(net_cash) + installments - 1) // installments
-        signing_bonus = max(0,int(body.get("signing_bonus") or 0))
-        appearance_bonus = max(0,int(body.get("appearance_bonus") or 0))
-        goal_bonus = 0 if str(player.get("position") or "").upper()=="GK" else max(0,int(body.get("goal_bonus") or 0))
-        clean_sheet_bonus = max(0,int(body.get("clean_sheet_bonus") or 0)) if str(player.get("position") or "").upper()=="GK" else 0
-        release_clause_offer = max(0,int(body.get("release_clause_offer") or 0))
+        signing_bonus = cap_negotiation_money(body.get("signing_bonus"),"Подписной бонус")
+        appearance_bonus = cap_negotiation_money(body.get("appearance_bonus"),"Бонус за матч")
+        goal_bonus = 0 if str(player.get("position") or "").upper()=="GK" else cap_negotiation_money(body.get("goal_bonus"),"Бонус за гол")
+        clean_sheet_bonus = cap_negotiation_money(body.get("clean_sheet_bonus"),"Бонус за сухой матч") if str(player.get("position") or "").upper()=="GK" else 0
+        release_clause_offer = cap_negotiation_money(body.get("release_clause_offer"),"Отступные")
         appearance_bonus_threshold = max(0, int(body.get("appearance_bonus_threshold") or 0))
         goal_bonus_threshold = 0 if str(player.get("position") or "").upper()=="GK" else max(0, int(body.get("goal_bonus_threshold") or 0))
         clean_sheet_bonus_threshold = max(0, int(body.get("clean_sheet_bonus_threshold") or 0)) if str(player.get("position") or "").upper()=="GK" else 0
@@ -4230,6 +4257,7 @@ def start_market_negotiations(
 
     if action != "club_offer":
         raise HTTPException(status_code=422, detail="Неизвестный этап переговоров")
+    difficulty_multiplier,walk_away_chance=negotiation_difficulty_profile(save)
     last_transfer = player["last_transfer_date"]
     if last_transfer and (game_date - last_transfer).days < 180:
         raise HTTPException(status_code=409, detail="Игрок только недавно перешёл в новый клуб. Сейчас возможна только аренда.")
@@ -4241,7 +4269,7 @@ def start_market_negotiations(
         player["club_id"] is None
         or (player["contract_end"] is not None and player["contract_end"] < game_date)
     )
-    amount = release_clause if pay_release_clause else max(0, int(body.get("offer_amount") or 0))
+    amount = release_clause if pay_release_clause else cap_negotiation_money(body.get("offer_amount"),"Трансферное предложение")
     # Club talks cover the transfer fee, installments and exchange only.
     bonus = 0
     installments = max(1, min(6, int(body.get("installments") or 1)))
@@ -4264,15 +4292,15 @@ def start_market_negotiations(
         minimum_ratio = max(
             max(0.78, 0.72 + max(0, int(player["seller_reputation"] or 50) - int(player["buyer_reputation"] or 50)) / 400),
             1.35 if historic_rivalry else 0.0,
-        )
+        ) * difficulty_multiplier
         minimum_acceptable = market_value * minimum_ratio
         ratio = effective_offer_value / market_value
         accepted_by_club = ratio >= minimum_ratio or (
             not historic_rivalry and ratio >= 0.88 and random.random() < 0.65
         )
-        if ratio < 0.78:
+        if ratio < 0.78*difficulty_multiplier:
             accepted_by_club = False
-        if ratio < 0.68 and random.random() < 0.55:
+        if ratio < 0.68*difficulty_multiplier and random.random() < walk_away_chance:
             if current_deal:
                 conn.execute(
                     """UPDATE sm27_transfer_deals SET stage='rejected',
@@ -4296,7 +4324,7 @@ def start_market_negotiations(
                 (save["id"], source_id),
             )
             return {"ok": True, "stage": "rejected", "message": "Клуб окончательно отказался от переговоров."}
-        counter_floor = max(minimum_acceptable, market_value * (1.45 if historic_rivalry else 0.98))
+        counter_floor = max(minimum_acceptable, market_value * (1.45 if historic_rivalry else 0.98) * difficulty_multiplier)
         counter_amount = max(0, int(counter_floor) - exchange_value + exchange_cash_from_seller)
     next_stage = "player" if accepted_by_club else "club"
     message = (
@@ -4398,21 +4426,24 @@ def offer_market_player_loan(
     if active:
         raise HTTPException(status_code=409, detail="По этому игроку уже идут переговоры")
     months = max(1, min(24, int(body.get("loan_months") or 12)))
-    wage_offer = max(0, int(body.get("weekly_wage_offer") if body.get("weekly_wage_offer") is not None else 0))
-    fee = max(0, int(body.get("loan_fee") if body.get("loan_fee") is not None else 0))
+    wage_offer = cap_negotiation_money(body.get("weekly_wage_offer"),"Недельная зарплата")
+    fee = cap_negotiation_money(body.get("loan_fee"),"Плата за аренду")
     if int(player["budget"] or 0) < fee:
         raise HTTPException(status_code=409, detail="Недостаточно средств для аренды")
     market_value = max(100_000, int(player["market_value"] or 0))
     importance_factor = 1.0 + max(0, int(player["overall"] or 0) - 75) * 0.05
     if int(player["seller_squad_size"] or 16) <= 20:
         importance_factor *= 1.5
-    minimum_loan_fee = max(50_000, int(market_value * 0.025 * months / 12 * importance_factor))
+    difficulty_multiplier,walk_away_chance=negotiation_difficulty_profile(save)
+    minimum_loan_fee = max(50_000, int(market_value * 0.025 * months / 12 * importance_factor * difficulty_multiplier))
     fee_ratio = fee / minimum_loan_fee
     extra_depth = max(0, int(player["seller_squad_size"] or 16) - 18)
     club_accepts = fee >= minimum_loan_fee
     required_wage = int(player["weekly_wage"] or 0)
     player_accepts = wage_offer >= int(required_wage * 0.90)
     if not club_accepts:
+        if random.random() < walk_away_chance:
+            raise HTTPException(status_code=409,detail="Клуб завершил переговоры по аренде: предложение слишком низкое.")
         raise HTTPException(
             status_code=409,
             detail="Клуб отклонил аренду: минимальная плата за выбранный срок — $"+f"{minimum_loan_fee:,}".replace(",", " ")+".",
@@ -5876,7 +5907,8 @@ def renew_player_contract(player_id: str, body: ContractRenewalIn, manager: dict
                               ("опцию продления." if allowed_extension else "без опции продления.")}
         if (body.appearance_bonus>0 and body.appearance_bonus_threshold<1) or (body.goal_bonus>0 and body.goal_bonus_threshold<1) or (body.clean_sheet_bonus>0 and body.clean_sheet_bonus_threshold<1):
             raise HTTPException(status_code=422,detail="Для каждого бонуса укажи порог матчей, голов или сухих матчей.")
-        refusal_chance = 0.12
+        _difficulty_multiplier,walk_away_chance=negotiation_difficulty_profile(save)
+        refusal_chance = 0.06 + walk_away_chance*0.55
         if int(player.get("morale") or 70) < 45:
             refusal_chance += 0.16
         if int(player.get("overall") or 0) >= 85:
@@ -8619,11 +8651,17 @@ def process_ai_free_agent_signings(
             if int(buyer["squad_size"] or 0)>=26 and int(depth["n"] or 0)>=3:
                 continue
             player_ovr=int(player["overall"] or 40)
-            player_quality=max(player_ovr,min(99,int(player.get("potential") or player_ovr)-3))
+            player_potential=int(player.get("potential") or player_ovr)
+            player_quality=max(player_ovr,min(99,player_potential-2))
             buyer_rep=int(buyer["reputation"] or 40)
             buyer_tier=league_market_tier(
                 buyer.get("country"),buyer.get("league"),int(buyer.get("league_level") or 1)
             )
+            # Global giants recruit established first-team quality, not low-rated squad fillers.
+            if buyer_rep>=88 and buyer_tier<=1 and player_quality<70:
+                continue
+            if buyer_rep>=84 and buyer_tier<=1 and player_quality<66:
+                continue
             # Elite free agents do not choose lower-division or low-reputation sides.
             if player_quality>=90 and (buyer_rep<84 or buyer_tier>1):
                 continue

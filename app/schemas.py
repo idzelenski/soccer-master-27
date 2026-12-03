@@ -30,6 +30,19 @@ class LoginIn(BaseModel):
 class CreateSaveIn(BaseModel):
     club_source_id: str = Field(min_length=1, max_length=80)
     save_name: str = Field(default="Моя карьера", min_length=2, max_length=48)
+    coach_name: str = Field(min_length=2,max_length=48)
+    coach_age: int = Field(default=40,ge=18,le=90)
+    coach_nationality: str = Field(min_length=2,max_length=64)
+    additional_budget: int = Field(default=0,ge=0,le=1_000_000_000)
+    negotiation_difficulty: int = Field(default=3,ge=1,le=5)
+
+    @field_validator("additional_budget", mode="before")
+    @classmethod
+    def clamp_additional_budget(cls, value):
+        try:
+            return min(1_000_000_000,max(0,int(value or 0)))
+        except (TypeError,ValueError,OverflowError):
+            return value
 
 
 class PositionTrainingIn(BaseModel):
@@ -37,16 +50,16 @@ class PositionTrainingIn(BaseModel):
 
 
 class ContractRenewalIn(BaseModel):
-    weekly_wage: int = Field(ge=0, le=5_000_000)
-    signing_bonus: int = Field(default=0, ge=0, le=100_000_000)
-    appearance_bonus: int = Field(default=0, ge=0, le=5_000_000)
+    weekly_wage: int = Field(ge=0, le=1_000_000_000)
+    signing_bonus: int = Field(default=0, ge=0, le=1_000_000_000)
+    appearance_bonus: int = Field(default=0, ge=0, le=1_000_000_000)
     appearance_bonus_threshold: int = Field(default=0, ge=0, le=100)
-    goal_bonus: int = Field(default=0, ge=0, le=10_000_000)
+    goal_bonus: int = Field(default=0, ge=0, le=1_000_000_000)
     goal_bonus_threshold: int = Field(default=0, ge=0, le=100)
-    clean_sheet_bonus: int = Field(default=0, ge=0, le=10_000_000)
+    clean_sheet_bonus: int = Field(default=0, ge=0, le=1_000_000_000)
     clean_sheet_bonus_threshold: int = Field(default=0, ge=0, le=100)
     contract_extension_option: bool = False
-    release_clause: int = Field(default=0, ge=0, le=500_000_000)
+    release_clause: int = Field(default=0, ge=0, le=1_000_000_000)
     contract_years: int = Field(ge=1, le=5)
     accept_counter: bool = False
 
@@ -59,7 +72,7 @@ class IndividualTrainingIn(BaseModel):
 
 class TransferListingIn(BaseModel):
     listed: bool = True
-    minimum_fee: int = Field(default=0, ge=0, le=500_000_000)
+    minimum_fee: int = Field(default=0, ge=0, le=1_000_000_000)
 
 
 class TacticIn(BaseModel):
