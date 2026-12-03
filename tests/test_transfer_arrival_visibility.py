@@ -77,7 +77,7 @@ def test_exchange_picker_can_add_and_remove_multiple_players_and_request_seller_
     css = (ROOT / "app" / "static" / "app.css").read_text(encoding="utf-8")
     assert "data-exchange-player" in js
     assert "selectedExchange().map(option=>option.value).slice(0,5)" in js
-    assert "Доплата с их стороны (€)" in js
+    assert "Доплата с их стороны ($)" in js
     assert "exchange_cash_from_seller" in js and "exchange_cash_from_seller" in main
     assert "exchange_cash_from_seller=%s" in main
     assert "net_cash = fee-seller_cash" in main
@@ -91,4 +91,6 @@ def test_ai_free_agent_agreement_is_visible_as_news_before_arrival():
     )[0]
     assert "free-agent-agreed:" in free_agents
     assert "daily_limit = min(2,_remaining_transfer_slots" in free_agents
-    assert "chance=min(0.90,0.28+" in free_agents
+    assert "candidates.sort(" in free_agents
+    assert "buyer_tier>2" in free_agents
+    assert "wage*52*2" in free_agents
