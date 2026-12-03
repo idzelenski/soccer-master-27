@@ -55,7 +55,7 @@ def test_global_market_runs_during_career_simulation_and_is_returned_by_api():
     history = main.split('@app.get("/api/market/transfers")', 1)[1].split(
         '@app.post("/api/market/incoming-offers/{offer_id}")', 1
     )[0]
-    assert "process_world_transfer_market(conn, game_state_id, game_date)" in career
+    assert "process_world_transfer_market(conn, game_state_id, game_date, managed_club_id)" in career
     assert "FROM sm27_world_transfer_deals d" in history
     assert "JOIN world_player_catalog w ON w.source_id=d.player_source_id" in history
     assert "JOIN sm27_club_pool seller ON seller.source_id=d.from_club_source_id" in history

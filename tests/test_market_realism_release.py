@@ -152,21 +152,21 @@ def test_annual_awards_and_multi_league_season_rollover_are_wired():
     assert "created_competitions" in rollover
 
 
-def test_individual_training_has_weekly_progress_and_role_specific_attributes():
+def test_individual_training_has_monthly_progress_and_role_specific_attributes():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
     js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert "def advance_individual_training(" in main
     training = main.split("def advance_individual_training(",1)[1].split(
         "def advance_position_training(",1
     )[0]
-    assert "sessions = max(0,(training_date-last_date).days//7)" in training
-    assert "progress = (progress+12) % 100" in training
+    assert "sessions = max(0,(training_date-last_date).days//28)" in training
+    assert "progress = (progress+8) % 100" in training
     assert "attributes[primary] = min(99" in training
     assert "attributes[secondary] = min(99" in training
-    assert "rng.random() < 0.33" in training
-    assert "rng.random() < 0.025" in training
+    assert "rng.random() < 0.06" in training
+    assert "rng.random() < 0.005" in training
     assert "cursor.executemany(" in training
-    assert "training_last_date<=%s::date-interval '7 days'" in training
+    assert "training_last_date<=%s::date-interval '28 days'" in training
     assert "training_focus IS NULL" in training
     assert "save-individual-training" in js
     assert "Развитие позиции" not in js
