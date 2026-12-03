@@ -10792,7 +10792,7 @@ def tournaments(manager: dict = Depends(manager_dep), conn: Connection = Depends
                   count(DISTINCT f.id)::int AS fixtures,
                   count(DISTINCT f.id) FILTER (WHERE f.status='completed')::int AS played_fixtures,
                   bool_or(ct.club_id=%s::uuid) AS is_participant,
-                  EXISTS (
+                  (t.code='SM27-ESP-LL' OR EXISTS (
                     SELECT 1
                     FROM tournaments lower
                     JOIN club_tournaments lower_ct ON lower_ct.tournament_id=lower.id
@@ -10813,7 +10813,7 @@ def tournaments(manager: dict = Depends(manager_dep), conn: Connection = Depends
                       WHEN 'SM27-DEU-BL' THEN 18
                       WHEN 'SM27-ITA-SA' THEN 19
                       ELSE 0 END
-                  ) AS has_lower_division
+                  )) AS has_lower_division
            FROM club_tournaments ct
            JOIN tournaments t ON t.id=ct.tournament_id
            LEFT JOIN fixtures f
@@ -10934,10 +10934,10 @@ def tournament_details(
         and tournament_format.get("competition_format") == "uefa_swiss"
     )
     if is_knockout_cup or is_uefa_swiss:
-        stage_filter = "" if is_knockout_cup else " AND coalesce(f.stage,'') <> 'League phase'"
+        stage_filter = ""
         match_rows = [
             dict(row) for row in conn.execute(
-                """SELECT f.id,f.matchday,f.stage,f.match_date::date AS match_date,
+                """SELECT f.id,f.matchday,f.stage,f.leg,f.match_date::date AS match_date,
                           f.status,f.home_score,f.away_score,f.home_penalties,f.away_penalties,
                           home.name AS home_name,home.logo_url AS home_logo,
                           away.name AS away_name,away.logo_url AS away_logo,
