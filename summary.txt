@@ -797,3 +797,6 @@
 - Transfer lists: "Трансферы в пути" sort by player OVR descending (arrival date and fee as tie-breakers); "Мировые трансферы за сегодня" already sort by OVR descending; "Мои трансферы" remain date-sorted.
 - CI run 47137348653 passed: **297 pytest tests**, Python compileall, and `node --check app/static/app.js`. Initial assertions that hard-coded EUR and the old random free-agent formula were updated to reflect the new behavior.
 - Latest application source changes are on main through commit `6f19bbe614372430e43564ec52ef7d36c8444693`; test follow-up commit `012af5269449ab6d89ddc80f5b0249a9fb173a1c`. Render still needs a deploy of the new source commit and live smoke-test before these changes can be considered available in-game. No database migration or destructive career-data edit was required.
+
+
+- Final follow-up application commit: `dc4378ea431617ed199ab8d9e94483e03b9c87c7` removes duplicate career-offer rows from the player-interest panel while preserving the original career offers and world-market deal records. GitHub Actions run 47137712925 passed after this cleanup; Python compileall and JavaScript syntax check both passed.
