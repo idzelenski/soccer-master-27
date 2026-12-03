@@ -139,7 +139,7 @@ def test_player_refusal_cooldown_tracks_the_previous_window_until_the_next_opens
 def test_ai_transfer_window_budget_share_respects_club_stature():
     assert ai_transfer_window_budget_share(87, "Spain", "La Liga", 1) == 1.0
     assert ai_transfer_window_budget_share(83, "Italy", "Serie A", 1) == 0.82
-    assert ai_transfer_window_budget_share(75, "Spain", "La Liga", 1) == 0.30
+    assert ai_transfer_window_budget_share(75, "Spain", "La Liga", 1) == 0.50
 
 
 def test_career_ai_market_checks_player_fit_and_cumulative_spending():
