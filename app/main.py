@@ -956,8 +956,11 @@ def cap_ai_club_budget(
 ) -> int:
     """Do not let legacy AI budgets exceed the current country's/division's financial model."""
     row=conn.execute(
-        """SELECT budget,reputation,country,league FROM clubs
-           WHERE id=%s AND game_state_id=%s FOR UPDATE""",
+        """SELECT c.budget,c.reputation,c.country,c.league,
+                  coalesce(pool.league_level,1)::int AS league_level
+           FROM clubs c
+           LEFT JOIN sm27_club_pool pool ON pool.source_id=c.external_id
+           WHERE c.id=%s AND c.game_state_id=%s FOR UPDATE OF c""",
         (club_id,game_state_id),
     ).fetchone()
     if not row:
@@ -969,7 +972,7 @@ def cap_ai_club_budget(
         "team_strength":row.get("reputation") or 50,
         "country":row.get("country") or "",
         "league_name":row.get("league") or "",
-        "league_level":1,
+        "league_level":row.get("league_level") or 1,
     })
     adjusted=min(actual,ceiling)
     if adjusted!=actual:
@@ -3778,6 +3781,35 @@ def market_player_details(
                ORDER BY c.name""",
             (save["id"], result["career_player_id"]),
         ).fetchall()
+    if result.get("career_player_id"):
+        career_interest_rows = conn.execute(
+            """SELECT DISTINCT c.id,c.name,c.logo_url,
+                      CASE WHEN o.status='pending' THEN 'Предложение на рассмотрении'
+                           WHEN o.status='negotiating' THEN 'Ведёт переговоры'
+                           ELSE 'Сделка согласована' END AS status
+               FROM transfer_offers o
+               JOIN clubs c ON c.id=o.buying_club_id
+               WHERE o.game_state_id=%s AND o.player_id=%s
+                 AND o.status IN ('pending','accepted','negotiating')
+               ORDER BY c.name""",
+            (save["id"],result["career_player_id"]),
+        ).fetchall()
+        interested_clubs.extend(dict(row) for row in career_interest_rows)
+    world_interest_rows = conn.execute(
+        """SELECT DISTINCT c.source_id AS id,c.club_name AS name,c.logo_url,
+                  CASE WHEN d.stage='pending_arrival' THEN 'Переход согласован · в пути'
+                       ELSE 'Трансфер состоялся' END AS status
+           FROM sm27_world_transfer_deals d
+           JOIN sm27_club_pool c ON c.source_id=d.to_club_source_id
+           WHERE d.game_state_id=%s AND d.player_source_id=%s
+             AND d.stage IN ('pending_arrival','completed')
+           ORDER BY c.club_name""",
+        (save["id"],source_id),
+    ).fetchall()
+    known_interested={str(item.get("id")) for item in interested_clubs}
+    interested_clubs.extend(
+        dict(row) for row in world_interest_rows if str(row["id"]) not in known_interested
+    )
     result["interested_clubs"] = serialise([dict(row) for row in interested_clubs])
     return serialise(result)
 
@@ -4035,11 +4067,11 @@ def start_market_negotiations(
             conn.execute(
                 """UPDATE sm27_transfer_deals SET last_message=%s,updated_at=now()
                    WHERE id=%s""",
-                ("Игрок просит €" + f"{counter:,}".replace(",", " ") + " в неделю", current_deal["id"]),
+                ("Игрок просит $" + f"{counter:,}".replace(",", " ") + " в неделю", current_deal["id"]),
             )
             return {
                 "ok": True, "stage": "player", "counter_wage": counter,
-                "message": "Игрок не принял зарплату и выдвинул встречное требование: €" +
+                "message": "Игрок не принял зарплату и выдвинул встречное требование: $" +
                            f"{counter:,}".replace(",", " ") + " в неделю.",
             }
         fee = int(current_deal["transfer_fee"] or 0)
@@ -4186,7 +4218,7 @@ def start_market_negotiations(
     message = (
         "Клуб согласился. Теперь согласуй зарплату и срок личного контракта."
         if accepted_by_club else
-        "Клуб не принял предложение и требует €" + f"{counter_amount:,}".replace(",", " ")
+        "Клуб не принял предложение и требует $" + f"{counter_amount:,}".replace(",", " ")
     )
     if current_deal:
         conn.execute(
@@ -4293,11 +4325,19 @@ def offer_market_player_loan(
     minimum_loan_fee = max(50_000, int(market_value * 0.025 * months / 12 * importance_factor))
     fee_ratio = fee / minimum_loan_fee
     extra_depth = max(0, int(player["seller_squad_size"] or 16) - 18)
-    club_acceptance_chance = min(0.78, 0.15 + 0.32 * min(1.5, fee_ratio) + 0.02 * min(5, extra_depth))
-    club_accepts = fee >= minimum_loan_fee and random.random() < club_acceptance_chance
-    player_accepts = wage_offer >= int(player["weekly_wage"] or 0) * 0.8
-    if not club_accepts or not player_accepts:
-        raise HTTPException(status_code=409, detail="Арендодатель или игрок отклонил условия аренды. Попробуй изменить срок, сумму и зарплату.")
+    club_accepts = fee >= minimum_loan_fee
+    required_wage = int(player["weekly_wage"] or 0)
+    player_accepts = wage_offer >= int(required_wage * 0.90)
+    if not club_accepts:
+        raise HTTPException(
+            status_code=409,
+            detail="Клуб отклонил аренду: минимальная плата за выбранный срок — $"+f"{minimum_loan_fee:,}".replace(",", " ")+".",
+        )
+    if not player_accepts:
+        raise HTTPException(
+            status_code=409,
+            detail="Игрок отклонил зарплату. Предложи не менее 90% текущей недельной зарплаты: $"+f"{int(required_wage*0.90):,}".replace(",", " ")+".",
+        )
     arrival_on = game_date + timedelta(days=random.randint(2, 3))
     conn.execute(
         """INSERT INTO sm27_transfer_deals
@@ -4556,6 +4596,72 @@ def player_accepts_destination(overall: int, morale: int, seller_reputation: int
     return random.random() < max(0.03, min(0.96, chance))
 
 
+@app.patch("/api/market/incoming-offers/{offer_id}")
+def negotiate_incoming_offer(
+    offer_id: str,
+    body: dict,
+    manager: dict = Depends(manager_dep),
+    conn: Connection = Depends(db_dep),
+) -> dict:
+    """Apply the manager's counter-offer and keep the deal awaiting a final decision."""
+    save = require_save(conn, str(manager["id"]))
+    amount = max(1, int(body.get("offer_amount") or 0))
+    offer = conn.execute(
+        """SELECT o.id,o.offer_amount,o.status,o.player_id,o.buying_club_id,
+                  p.name AS player_name,p.market_value,
+                  buyer.name AS buyer_name,buyer.budget AS buyer_budget,
+                  buyer.reputation AS buyer_reputation,seller.reputation AS seller_reputation
+           FROM transfer_offers o
+           JOIN players p ON p.id=o.player_id AND p.game_state_id=o.game_state_id
+           JOIN clubs buyer ON buyer.id=o.buying_club_id AND buyer.game_state_id=o.game_state_id
+           JOIN clubs seller ON seller.id=o.selling_club_id AND seller.game_state_id=o.game_state_id
+           WHERE o.id=%s AND o.game_state_id=%s AND o.selling_club_id=%s
+           FOR UPDATE OF o""",
+        (offer_id,save["id"],save["managed_club_id"]),
+    ).fetchone()
+    if not offer or offer["status"] not in ("pending","negotiating"):
+        raise HTTPException(status_code=404,detail="Предложение больше не активно")
+    game_date = save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
+    if offer.get("buyer_budget") is not None and amount > cap_ai_club_budget(
+        conn,str(save["id"]),str(offer["buying_club_id"]),str(save["managed_club_id"])
+    ):
+        raise HTTPException(status_code=409,detail="У клуба-покупателя нет такого бюджета")
+    market_value=max(1,int(offer.get("market_value") or 1))
+    reputation_gap=int(offer.get("seller_reputation") or 50)-int(offer.get("buyer_reputation") or 50)
+    seller_floor=int(market_value*max(0.82,0.76+max(0,reputation_gap)/500))
+    buyer_ceiling=min(
+        cap_ai_club_budget(conn,str(save["id"]),str(offer["buying_club_id"]),str(save["managed_club_id"])),
+        int(market_value*(1.18+max(0,int(offer.get("buyer_reputation") or 50)-50)/180)),
+    )
+    terms=dict(offer.get("terms") or {})
+    if amount <= buyer_ceiling:
+        terms["manager_counter_offer"]=amount
+        terms["manager_counter_on"]=game_date.isoformat()
+        conn.execute(
+            """UPDATE transfer_offers SET offer_amount=%s,status='pending',terms=%s,
+                   updated_at=now()
+               WHERE id=%s AND game_state_id=%s""",
+            (amount,Jsonb(terms),offer_id,save["id"]),
+        )
+        return {
+            "ok":True,"status":"countered","offer_amount":amount,
+            "message":"Клуб принял встречную сумму. Теперь нажми «Принять», чтобы подтвердить переход.",
+        }
+    counter=max(int(offer["offer_amount"] or 0),buyer_ceiling)
+    terms["buyer_counter_offer"]=counter
+    terms["buyer_counter_on"]=game_date.isoformat()
+    conn.execute(
+        """UPDATE transfer_offers SET offer_amount=%s,status='pending',terms=%s,
+               updated_at=now()
+           WHERE id=%s AND game_state_id=%s""",
+        (counter,Jsonb(terms),offer_id,save["id"]),
+    )
+    return {
+        "ok":True,"status":"countered","offer_amount":counter,
+        "message":"Клуб не может заплатить столько. Его максимальное встречное предложение: "+f"${counter:,}".replace(",", " ")+".",
+    }
+
+
 @app.post("/api/market/incoming-offers/{offer_id}")
 def respond_to_incoming_offer(
     offer_id: str,
@@ -4653,7 +4759,7 @@ def respond_to_incoming_offer(
            ON CONFLICT (game_state_id,event_key) DO NOTHING""",
         (save["id"], "incoming-accepted:" + str(offer_id),
          save.get("club_name", "Твой клуб") + " принял предложение " + offer["buyer_name"] + " по " + offer["player_name"],
-         "Клубы согласовали трансфер за €" + f"{fee:,}".replace(",", " ") +
+         "Клубы согласовали трансфер за $" + f"{fee:,}".replace(",", " ") +
          ". Игрок прибудет в новый клуб через 2–3 игровых дня.",
          game_date, offer["external_id"]),
     )
@@ -4741,7 +4847,7 @@ def amend_incoming_offer(offer_id: str, body: dict, manager: dict = Depends(mana
         )
         return {
             "ok": True, "status": "countered", "offer_amount": buyer_amount,
-            "message": offer["buyer_name"] + " выдвинул встречную сумму: €" +
+            "message": offer["buyer_name"] + " выдвинул встречную сумму: $" +
                        f"{buyer_amount:,}".replace(",", " ") + ".",
         }
 
@@ -4798,7 +4904,7 @@ def amend_incoming_offer(offer_id: str, body: dict, manager: dict = Depends(mana
            ON CONFLICT (game_state_id,event_key) DO NOTHING""",
         (save["id"], "incoming-counter-accepted:" + str(offer_id),
          offer["buyer_name"] + " и " + save.get("club_name", "твой клуб") + " согласовали трансфер " + offer["player_name"],
-         "Покупатель принял встречную сумму, игрок согласился. Сделка завершена за €" +
+         "Покупатель принял встречную сумму, игрок согласился. Сделка завершена за $" +
          f"{amount:,}".replace(",", " ") + "; второго подтверждения не требуется.",
          game_date, offer["external_id"]),
     )
@@ -5619,10 +5725,10 @@ def _add_contract_years(start_date: date, years: int) -> date:
 def format_eur_compact(amount: int) -> str:
     value=max(0,int(amount))
     if value>=1_000_000:
-        return "€"+f"{value/1_000_000:.1f}".replace(".",",")+" млн"
+        return "$"+f"{value/1_000_000:.1f}".replace(".",",")+" млн"
     if value>=1_000:
-        return "€"+f"{value/1_000:.0f}"+" тыс."
-    return "€"+f"{value:,}".replace(","," ")
+        return "$"+f"{value/1_000:.0f}"+" тыс."
+    return "$"+f"{value:,}".replace(","," ")
 
 
 def remaining_contract_salary(weekly_wage: int, contract_end: date | None, game_date: date) -> int:
@@ -5754,9 +5860,9 @@ def renew_player_contract(player_id: str, body: ContractRenewalIn, manager: dict
            VALUES (%s,%s,'club',%s,%s,%s,(SELECT external_id FROM players WHERE id=%s))
            ON CONFLICT (game_state_id,event_key) DO NOTHING""",
         (save["id"], "contract-renewal:" + str(uuid.uuid4()), player["name"] + " подписал новый контракт",
-         "Новый срок: до " + new_end.isoformat() + ". Зарплата: €" +
+         "Новый срок: до " + new_end.isoformat() + ". Зарплата: $" +
          f"{terms['weekly_wage']:,}".replace(",", " ") +
-         " в неделю. Подписной бонус: €" + f"{signing_bonus:,}".replace(",", " ") + ".",
+         " в неделю. Подписной бонус: $" + f"{signing_bonus:,}".replace(",", " ") + ".",
          game_date, player_id),
     )
     return {
@@ -5919,11 +6025,11 @@ def terminate_player_contract(player_id: str, manager: dict = Depends(manager_de
         """INSERT INTO sm27_news_items(game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
            VALUES (%s,%s,'club',%s,%s,%s,%s) ON CONFLICT (game_state_id,event_key) DO NOTHING""",
         (save["id"],"contract-termination:"+str(uuid.uuid4()),"Контракт с "+player["name"]+" расторгнут",
-         player["club_name"]+" выплатил футболисту €"+f"{payout:,}".replace(","," ")+
+         player["club_name"]+" выплатил футболисту $"+f"{payout:,}".replace(","," ")+
          " компенсации за оставшуюся часть контракта. Игрок стал свободным агентом.",game_date,player["external_id"]),
     )
     return {"ok":True,"compensation":payout,
-            "message":"Контракт расторгнут. Выплачено €"+f"{payout:,}".replace(","," ")+". Игрок стал свободным агентом."}
+            "message":"Контракт расторгнут. Выплачено $"+f"{payout:,}".replace(","," ")+". Игрок стал свободным агентом."}
 
 
 @app.put("/api/players/{player_id}/individual-training")
@@ -8324,14 +8430,17 @@ def process_ai_free_agent_signings(
         return 0
     buyers = conn.execute(
         """SELECT c.id,c.name,c.reputation,c.budget,c.country,c.league,
+                  coalesce(pool.league_level,1)::int AS league_level,
                   count(p.id)::int AS squad_size
-           FROM clubs c LEFT JOIN players p
+           FROM clubs c
+           LEFT JOIN sm27_club_pool pool ON pool.source_id=c.external_id
+           LEFT JOIN players p
              ON p.game_state_id=c.game_state_id AND p.club_id=c.id
              AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
            WHERE c.game_state_id=%s AND c.id<>%s
-           GROUP BY c.id
+           GROUP BY c.id,pool.league_level
            HAVING count(p.id)<30 AND c.budget>0
-           ORDER BY count(p.id),c.reputation DESC""",
+           ORDER BY c.reputation DESC,count(p.id)""",
         (game_state_id,managed_club_id),
     ).fetchall()
     if not buyers:
@@ -8340,7 +8449,6 @@ def process_ai_free_agent_signings(
     if daily_limit<=0:
         return 0
     free_agents=list(free_agents)
-    random.shuffle(free_agents)
     signed=0
     for player in free_agents:
         candidates=[]
@@ -8355,7 +8463,19 @@ def process_ai_free_agent_signings(
             ).fetchone()
             if int(buyer["squad_size"] or 0)>=26 and int(depth["n"] or 0)>=3:
                 continue
-            if int(buyer["reputation"] or 40)<int(player["overall"] or 40)-18:
+            player_ovr=int(player["overall"] or 40)
+            buyer_rep=int(buyer["reputation"] or 40)
+            buyer_tier=league_market_tier(
+                buyer.get("country"),buyer.get("league"),int(buyer.get("league_level") or 1)
+            )
+            # Elite free agents do not choose lower-division or low-reputation sides.
+            if player_ovr>=90 and (buyer_rep<84 or buyer_tier>1):
+                continue
+            if player_ovr>=85 and (buyer_rep<77 or buyer_tier>2):
+                continue
+            if player_ovr>=80 and (buyer_rep<70 or buyer_tier>3):
+                continue
+            if buyer_rep < player_ovr-12:
                 continue
             wage=estimated_weekly_wage(
                 int(player["overall"] or 50),int(player["age"] or 24),
@@ -8365,14 +8485,18 @@ def process_ai_free_agent_signings(
             if previous_wage>0:
                 wage=min(wage,max(previous_wage,int(wage*1.15)))
             signing_bonus=min(1_500_000,wage*4)
-            if int(buyer["budget"] or 0)<signing_bonus:
+            # Reserve enough budget for the signing bonus and two seasons of wages.
+            if int(buyer["budget"] or 0)<signing_bonus+wage*52*2:
                 continue
             positional_need=max(0,3-int(depth["n"] or 0))
-            strength_gap=int(buyer["reputation"] or 40)-int(player["overall"] or 40)
-            chance=min(0.90,0.28+min(0.30,positional_need*0.10)+max(0,min(0.18,strength_gap*0.006)))
-            candidates.append((chance,buyer,wage,signing_bonus))
-        random.shuffle(candidates)
-        for chance,buyer,wage,signing_bonus in candidates:
+            strength_gap=int(buyer["reputation"] or 40)-player_ovr
+            chance=min(0.90,0.22+min(0.30,positional_need*0.10)+max(0,min(0.18,strength_gap*0.006)))
+            candidates.append((chance,buyer,wage,signing_bonus,positional_need))
+        candidates.sort(
+            key=lambda item:(int(item[1]["reputation"] or 0),item[4],int(item[1]["budget"] or 0)),
+            reverse=True,
+        )
+        for chance,buyer,wage,signing_bonus,_need in candidates:
             if random.random()>chance:
                 continue
             arrival=game_date+timedelta(days=random.randint(2,3))
@@ -8575,7 +8699,7 @@ def process_career_transfer_market(
         news_body=(
             "Сделка с " + str(unauthorized.get("selling_club_name") or "бывшим клубом") +
             " отменена: менеджер не давал согласия на переход в свой клуб. " +
-            ("Возвращено €" + f"{refund:,}".replace(",", " ") + "." if refund else "")
+            ("Возвращено $" + f"{refund:,}".replace(",", " ") + "." if refund else "")
         )
         conn.execute(
             """UPDATE sm27_news_items
@@ -8775,7 +8899,7 @@ def process_career_transfer_market(
         if exchange_names: headline += " · обмен на " + ", ".join(exchange_names)
         body = (
             (deal["seller_name"] or "Свободный агент") + " → " + (deal["buyer_name"] or "новый клуб")
-            + ". Сумма: €" + f"{int(deal['transfer_fee'] or 0):,}".replace(",", " ")
+            + ". Сумма: $" + f"{int(deal['transfer_fee'] or 0):,}".replace(",", " ")
             + (". Обмен: " + ", ".join(exchange_names) if exchange_names else "")
             + (f". Аренда на {deal['loan_months']} мес." if deal["deal_type"] == "loan" else "")
         )
@@ -9055,7 +9179,7 @@ def process_career_transfer_market(
                 (game_state_id, "ai-transfer-agreed:" + str(created["id"]),
                  candidate["name"] + " согласовал переход в " + buyer["name"],
                  candidate["seller_name"] + " и " + buyer["name"] +
-                 " договорились о трансфере за €" + f"{fee:,}".replace(",", " ") +
+                 " договорились о трансфере за $" + f"{fee:,}".replace(",", " ") +
                  ". Прибытие ожидается через 2–3 игровых дня.",
                  game_date, candidate["external_id"]),
             )
@@ -9209,7 +9333,7 @@ def process_career_transfer_market(
                        ON CONFLICT (game_state_id,event_key) DO NOTHING""",
                     (game_state_id,"ai-offer:"+str(managed["id"])+":"+game_date.isoformat(),
                      interested["name"]+" сделал предложение по "+managed["name"],
-                     "Клуб изучил состав, потребность по позиции и потенциал игрока. Официальное предложение: €"+
+                     "Клуб изучил состав, потребность по позиции и потенциал игрока. Официальное предложение: $"+
                      f"{target_amount:,}".replace(",", " ")+"; решение остаётся за руководством.",
                      game_date,managed["external_id"]),
                 )
