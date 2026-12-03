@@ -2618,7 +2618,7 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
       const value=document.getElementById(id)?.value || '0';
       return !/^\d+$/.test(String(value));
     })){toast('Проверь числовые условия предложения',true);return;}
-    const read=id=>Math.max(0,Math.trunc(Number(document.getElementById(id)?.value || 0)));
+    const read=id=>Math.min(MAX_NEGOTIATION_MONEY,Math.max(0,Math.trunc(Number(document.getElementById(id)?.value || 0))));
     const payload=personalStage ? {
       action:'player_offer',weekly_wage_offer:read('negotiation-weekly-wage'),
       contract_years:Math.max(1,Math.min(maxContractYears,Number(document.getElementById('negotiation-years')?.value || defaultContractYears))),
@@ -2631,7 +2631,7 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
       goal_bonus_threshold:goalkeeper?0:read('negotiation-goal-threshold'),
       clean_sheet_bonus_threshold:goalkeeper?read('negotiation-clean-sheet-threshold'):0
     } : {
-      action:'club_offer',offer_amount:payReleaseClause?Number(player.release_clause || 0):read('negotiation-transfer-fee'),
+      action:'club_offer',offer_amount:Math.min(MAX_NEGOTIATION_MONEY,payReleaseClause?Number(player.release_clause || 0):read('negotiation-transfer-fee')),
       pay_release_clause:payReleaseClause,installments:Math.max(1,Math.min(6,Number(document.getElementById('negotiation-installments')?.value || 1))),
       exchange_player_ids:selectedExchange().map(option=>option.value).slice(0,5),
       exchange_cash_from_seller:selectedExchange().length?read('negotiation-exchange-seller-cash'):0
@@ -2695,7 +2695,7 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
 function openMarketLoanNegotiation(player, refreshProfile) {
   const monthsDefault=12;
   const monthsFactor=1+Math.max(0,Number(player.overall||0)-75)*0.05;
-  const suggestedFee=Math.max(50000,Math.round(Number(player.market_value||0)*0.025*monthsDefault/12*monthsFactor*1.15));
+  const suggestedFee=Math.min(MAX_NEGOTIATION_MONEY,Math.max(50000,Math.round(Number(player.market_value||0)*0.025*monthsDefault/12*monthsFactor*1.15)));
   const suggestedWage=Math.max(0,Math.round(Number(player.weekly_wage||0)));
   const backdrop=document.createElement('div');
   backdrop.className='player-modal-backdrop market-negotiation-backdrop';
@@ -2741,7 +2741,7 @@ function openMarketLoanNegotiation(player, refreshProfile) {
     try{
       const result=await api('/api/market/players/'+encodeURIComponent(player.source_id)+'/loan',{
         method:'POST',body:JSON.stringify({
-          loan_months:Number(months.value),loan_fee:Number(fee.value),weekly_wage_offer:Number(wage.value)
+          loan_months:Number(months.value),loan_fee:Math.min(MAX_NEGOTIATION_MONEY,Number(fee.value)),weekly_wage_offer:Math.min(MAX_NEGOTIATION_MONEY,Number(wage.value))
         })
       });
       toast(result.message||'Аренда согласована.');
