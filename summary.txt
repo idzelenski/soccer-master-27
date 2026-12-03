@@ -800,3 +800,14 @@
 
 
 - Final follow-up application commit: `dc4378ea431617ed199ab8d9e94483e03b9c87c7` removes duplicate career-offer rows from the player-interest panel while preserving the original career offers and world-market deal records. GitHub Actions run 47137712925 passed after this cleanup; Python compileall and JavaScript syntax check both passed.
+
+
+## 2026-12-03 — FOLLOW-UP: 409 NEGOTIATIONS AND GLOBAL TRANSFER REALISM
+- Render request logs for the user's active Manchester United save showed repeated `POST /api/market/players/Q11571/loan` and `/negotiations` requests returning 409. Neon audit of active save `9401d002-e334-4eeb-b427-698b6faf7934` (game date 2026-08-19) showed the managed Manchester United squad already had 33 players (4 goalkeepers). The backend hard-blocked both permanent negotiation (next squad >32) and loan (existing squad >=32), before a deal could be created. Raised the manager squad ceiling to 36 for both operations; no existing squad members were removed.
+- Q11571 resolves to Cristiano Ronaldo at Al-Nassr in the world catalog; the save had no career player row because the failed requests rolled back the lazy roster import. Club pool record: Al-Nassr squad size 36, strength 78. His source baseline is OVR84/POT85, value $3.46m, weekly wage $4,007,692, contract 2029-06-30.
+- Negotiation submit errors now appear inside the negotiation modal, so 409 validation detail is visible rather than only a transient toast.
+- Global world-transfer selection now checks the player's OVR/POT against the destination club's league tier/division and sporting strength. A separate window-finance CTE accumulates completed and pending permanent-transfer fees by destination club; incoming transfers are constrained to 55% of the modelled club budget for that window. This prevents strong players from moving to weak destinations that merely passed a rough independent budget estimate.
+- AI free-agent selection now uses both current OVR and potential for sporting-fit thresholds, prioritizes the strongest league tier then reputation, and does not fall through to a weaker club when the best suitable candidate's roll fails.
+- Static asset cache keys were bumped to `fix5=sm27-transfer-negotiation-realism-20261203`, and the negotiation modal shows server-side reasons inline.
+- New CI run 47141908053 completed successfully: pytest, Python compileall, and `node --check app/static/app.js` all passed. A direct unit test now covers the elite-player destination helper; its follow-up run is being tracked separately.
+- Source commits include `05f86ecc74c318d5bf87a7baf931d608eed91230` (backend), `f72d718bf8419b24d39418a3f9d5039ccd429129` (frontend), and `3cb08c4adccd7dcb7abdaf04539495695a8b8942` (elite destination tests). Render had not yet published these changes when this note was appended; live deployment must be verified before describing them as available in the game.
