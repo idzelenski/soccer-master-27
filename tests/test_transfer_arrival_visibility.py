@@ -94,3 +94,18 @@ def test_ai_free_agent_agreement_is_visible_as_news_before_arrival():
     assert "candidates.sort(" in free_agents
     assert "buyer_tier>2" in free_agents
     assert "wage*52*2" in free_agents
+
+
+
+def test_negotiation_and_loan_support_the_existing_33_player_squad():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    negotiation = main.split('@app.post("/api/market/players/{source_id}/negotiations")', 1)[1].split(
+        '@app.post("/api/market/players/{source_id}/loan")', 1
+    )[0]
+    loan = main.split('@app.post("/api/market/players/{source_id}/loan")', 1)[1].split(
+        '@app.get("/api/market/watchlist")', 1
+    )[0]
+    assert "buyer_after>36" in negotiation
+    assert 'int(player["buyer_squad_size"] or 0) >= 36' in loan
+    assert "После трансфера в составе будет более 36 футболистов" in negotiation
+    assert "уже 36 игроков" in loan
