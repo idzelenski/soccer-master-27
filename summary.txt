@@ -820,3 +820,7 @@
 - Rolled back only the pending AI Cole Palmer → Deportivo Alavés deal `af56fe56-f5af-42b1-8c0f-0b40672bf71a`: cancelled before arrival, returned the full $74,928,313 to Alavés (budget restored from $1,735,687 to $76,664,000), left Palmer registered at Chelsea, and preserved completed transfers and match history. The deal is marked rejected with an audit message and its premature agreement news was converted to cancellation news.
 - New CI run 47143552120 passed: **302 pytest tests**, Python compileall, and `node --check app/static/app.js`.
 - Render deployment status checked after these pushes: the live service still pointed to the earlier commit `7569dcbc0622f121ba0544f8a1e52a5feed717f9`; the latest code commits had not appeared in the deploy list. Do not treat these source fixes as live until Render reports a deploy containing the updated main branch commit.
+
+
+- Career-market follow-up commit: `bd7f1cf1975949d2ffa54f82b054058edef3cf2b` applies the same OVR/POT + club reputation + division destination guard to both catalog and in-save AI buyers. It now aggregates each destination's career and world transfer spend once per window and caps cumulative fees by a stature-specific budget share (top clubs 100%, strong top-flight 82%, strong tier-2 70%, mid-tier 50%, others 30%), in addition to checking current available cash.
+- Final CI run 47143552120 (commit `d5229be55d73a1d5c9777d7fe31a575aed4b2399`) passed **302 pytest tests** plus Python compileall and JavaScript syntax check.
