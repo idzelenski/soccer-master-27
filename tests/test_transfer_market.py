@@ -203,3 +203,35 @@ def test_curated_league_marks_use_centered_rpl_bear_and_ligue1_monogram():
     assert "tournament-mark--ligue1" in js
     assert ".tournament-mark--rpl img" in css
     assert ".tournament-mark--ligue1 img" in css
+
+
+
+def test_transfer_history_uses_zero_for_free_and_exchange_amounts_for_swapped_players():
+    main=(ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    history=main.split('@app.get("/api/market/transfers")',1)[1].split(
+        "def player_accepts_destination(",1
+    )[0]
+    assert "coalesce(d.transfer_fee,0)::bigint AS transfer_fee" in history
+    assert "coalesce(d.exchange_cash_from_seller,0)::bigint AS transfer_fee" in history
+
+
+def test_player_destination_acceptance_accounts_for_high_potential():
+    from app.main import player_accepts_destination
+    import random
+
+    random.seed(41)
+    high_potential = [
+        player_accepts_destination(70,70,88,65,95)
+        for _ in range(100)
+    ]
+    random.seed(41)
+    ordinary = [
+        player_accepts_destination(70,70,88,65,72)
+        for _ in range(100)
+    ]
+    assert sum(high_potential) < sum(ordinary)
+    random.seed(41)
+    high_potential_good_buyer=player_accepts_destination(70,70,88,90,95)
+    random.seed(41)
+    ordinary_good_buyer=player_accepts_destination(70,70,88,90,72)
+    assert high_potential_good_buyer == ordinary_good_buyer

@@ -4548,7 +4548,7 @@ def market_transfer_history(
     game_date = save["game_date"].date() if isinstance(save["game_date"], datetime) else save["game_date"]
     rows = conn.execute(
         """SELECT d.player_source_id AS source_id,p.name,p.nationality,p.overall,p.contract_end,
-                  d.proposed_on,d.stage,d.transfer_fee,d.exchange_cash_from_seller,d.deal_type,d.loan_months,d.arrival_on AS transferred_at,
+                  d.proposed_on,d.stage,coalesce(d.transfer_fee,0)::bigint AS transfer_fee,d.exchange_cash_from_seller,d.deal_type,d.loan_months,d.arrival_on AS transferred_at,
                   seller.name AS from_club,seller.logo_url AS from_logo,seller.league AS from_league,
                   buyer.name AS to_club,buyer.logo_url AS to_logo,buyer.league AS to_league
            FROM sm27_transfer_deals d
@@ -4568,7 +4568,7 @@ def market_transfer_history(
         items.append(item)
     exchange_rows = conn.execute(
         """SELECT coalesce(ep.external_id,ep.id::text) AS source_id,ep.name,ep.nationality,
-                  ep.overall,ep.contract_end,d.proposed_on,d.stage,0::bigint AS transfer_fee,
+                  ep.overall,ep.contract_end,d.proposed_on,d.stage,coalesce(d.exchange_cash_from_seller,0)::bigint AS transfer_fee,
                   'permanent'::text AS deal_type,0::int AS loan_months,d.arrival_on AS transferred_at,
                   buyer.name AS from_club,buyer.logo_url AS from_logo,buyer.league AS from_league,
                   seller.name AS to_club,seller.logo_url AS to_logo,seller.league AS to_league
@@ -4594,7 +4594,7 @@ def market_transfer_history(
         """SELECT d.player_source_id AS source_id,w.name,w.nationality,
                   coalesce(b.baseline_overall,b.fc27_overall,0)::int AS overall,
                   d.contract_end,
-                  d.transfer_fee,d.deal_type,d.loan_months,d.stage,
+                  coalesce(d.transfer_fee,0)::bigint AS transfer_fee,d.deal_type,d.loan_months,d.stage,
                   d.arrival_on AS transferred_at,d.arrival_on,
                   seller.club_name AS from_club,seller.logo_url AS from_logo,
                   seller.league_name AS from_league,seller.country AS from_country,
@@ -4619,7 +4619,7 @@ def market_transfer_history(
 
     local_today_rows = conn.execute(
         """SELECT d.player_source_id AS source_id,p.name,p.nationality,p.overall,p.contract_end,
-                  d.proposed_on,d.stage,d.transfer_fee,d.deal_type,d.loan_months,
+                  d.proposed_on,d.stage,coalesce(d.transfer_fee,0)::bigint AS transfer_fee,d.deal_type,d.loan_months,
                   d.arrival_on AS transferred_at,d.arrival_on,
                   seller.name AS from_club,seller.logo_url AS from_logo,seller.league AS from_league,
                   buyer.name AS to_club,buyer.logo_url AS to_logo,buyer.league AS to_league
@@ -4642,7 +4642,7 @@ def market_transfer_history(
         """SELECT * FROM (
                SELECT d.player_source_id AS source_id,w.name,w.nationality,
                       coalesce(b.baseline_overall,b.fc27_overall,0)::int AS overall,
-                      d.contract_end,d.transfer_fee,d.deal_type,d.loan_months,d.stage,
+                      d.contract_end,coalesce(d.transfer_fee,0)::bigint AS transfer_fee,d.deal_type,d.loan_months,d.stage,
                       d.arrival_on AS transferred_at,d.arrival_on,
                       seller.club_name AS from_club,seller.logo_url AS from_logo,
                       seller.league_name AS from_league,
@@ -4656,7 +4656,7 @@ def market_transfer_history(
                WHERE d.game_state_id=%s AND d.stage='pending_arrival' AND d.arrival_on>%s
                UNION ALL
                SELECT p.external_id AS source_id,p.name,p.nationality,p.overall::int AS overall,
-                      p.contract_end,d.transfer_fee,d.deal_type,d.loan_months,d.stage,
+                      p.contract_end,coalesce(d.transfer_fee,0)::bigint AS transfer_fee,d.deal_type,d.loan_months,d.stage,
                       d.arrival_on AS transferred_at,d.arrival_on,
                       seller.name AS from_club,seller.logo_url AS from_logo,seller.league AS from_league,
                       buyer.name AS to_club,buyer.logo_url AS to_logo,buyer.league AS to_league,
@@ -4701,13 +4701,21 @@ def market_transfer_history(
     }
 
 
-def player_accepts_destination(overall: int, morale: int, seller_reputation: int, buyer_reputation: int) -> bool:
+def player_accepts_destination(
+    overall: int, morale: int, seller_reputation: int, buyer_reputation: int,
+    potential: int | None = None,
+) -> bool:
     reputation_gap = max(-60, min(60, int(buyer_reputation) - int(seller_reputation)))
+    player_potential = max(int(overall or 0),int(potential if potential is not None else overall or 0))
     chance = 0.64 + reputation_gap * 0.008 + (max(0, min(100, morale)) - 70) * 0.0025
     if overall >= 85 and reputation_gap <= -20:
         chance -= 0.24
     if overall >= 90 and reputation_gap <= -35:
         chance -= 0.20
+    if player_potential >= 90 and int(seller_reputation or 50) >= 78 and reputation_gap <= -8:
+        chance -= 0.18
+    elif player_potential >= 85 and int(seller_reputation or 50) >= 74 and reputation_gap <= -14:
+        chance -= 0.12
     return random.random() < max(0.03, min(0.96, chance))
 
 
@@ -4785,7 +4793,7 @@ def respond_to_incoming_offer(
     if decision not in {"accept", "reject"}:
         raise HTTPException(status_code=422, detail="Решение должно быть accept или reject")
     offer = conn.execute(
-        """SELECT o.*,p.name AS player_name,p.external_id,p.club_id,p.market_value,p.overall,p.morale,
+        """SELECT o.*,p.name AS player_name,p.external_id,p.club_id,p.market_value,p.overall,p.morale,p.potential,
                   buyer.name AS buyer_name,buyer.budget AS buyer_budget,buyer.reputation AS buyer_reputation,
                   seller.reputation AS seller_reputation
            FROM transfer_offers o
@@ -4832,6 +4840,7 @@ def respond_to_incoming_offer(
     if not player_accepts_destination(
         int(offer.get("overall") or 60), int(offer.get("morale") or 70),
         int(offer.get("seller_reputation") or 50), int(offer.get("buyer_reputation") or 50),
+        int(offer.get("potential") or offer.get("overall") or 0),
     ):
         terms = dict(offer.get("terms") or {})
         terms["player_decision"] = "rejected"
@@ -4889,7 +4898,7 @@ def amend_incoming_offer(offer_id: str, body: dict, manager: dict = Depends(mana
     offer = conn.execute(
         """SELECT o.*,buyer.id AS buyer_id,buyer.name AS buyer_name,buyer.budget AS buyer_budget,
                   buyer.reputation AS buyer_reputation,p.id AS player_id,p.name AS player_name,
-                  p.external_id,p.overall,p.morale,p.club_id,seller.reputation AS seller_reputation
+                  p.external_id,p.overall,p.morale,p.potential,p.club_id,seller.reputation AS seller_reputation
            FROM transfer_offers o
            JOIN clubs buyer ON buyer.id=o.buying_club_id
            JOIN players p ON p.id=o.player_id
@@ -4975,6 +4984,7 @@ def amend_incoming_offer(offer_id: str, body: dict, manager: dict = Depends(mana
     if not player_accepts_destination(
         int(offer.get("overall") or 60), int(offer.get("morale") or 70),
         int(offer.get("seller_reputation") or 50), int(offer.get("buyer_reputation") or 50),
+        int(offer.get("potential") or offer.get("overall") or 0),
     ):
         terms["buyer_decision"] = "accepted"
         terms["player_decision"] = "rejected"
