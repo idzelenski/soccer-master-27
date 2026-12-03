@@ -977,11 +977,11 @@ def ai_world_destination_allowed(
     seller_rating=int(seller_strength or 50)
     # High-potential prospects rarely leave an established club for a weaker destination.
     if potential_value>=90 and seller_rating>=78 and (
-        tier_drop>0 or strength<seller_rating-12
+        strength<seller_rating-8 or (tier_drop>0 and strength<seller_rating-4)
     ):
         return False
     if potential_value>=85 and seller_rating>=74 and (
-        tier_drop>1 or strength<seller_rating-18
+        strength<seller_rating-12 or (tier_drop>1 and strength<seller_rating-6)
     ):
         return False
     if quality>=90:
@@ -10627,7 +10627,7 @@ def advance_game_to_date(
     conn: Connection = Depends(db_dep),
 ) -> dict:
     advance_started=time.perf_counter()
-    lock_manager_for_simulation(conn,str(manager["id"]))
+    lock_manager_for_simulation(conn, str(manager["id"]))
     save=require_save(conn,str(manager["id"]))
     current_date=save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
     if target_date<current_date:

@@ -34,7 +34,7 @@ def test_overview_cup_ties_are_highlighted_and_european_competitions_have_distin
     js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
     css=(ROOT/"app"/"static"/"app.css").read_text(encoding="utf-8")
     bracket=js.split("function renderCupBracket(",1)[1].split("function renderTable(",1)[0]
-    assert "match.is_managed?'cup-tie-managed'" in bracket
+    assert "legs.some(x=>x.is_managed)?'cup-tie-managed'" in bracket
     assert "renderCupBracket(detail.matches,t.id,true)" in js
     assert ".overview-theme-ucl" in css and ".overview-theme-uel" in css and ".overview-theme-uecl" in css
     assert ".cup-tie-managed" in css

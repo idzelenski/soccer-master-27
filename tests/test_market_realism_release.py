@@ -320,7 +320,7 @@ def test_world_domestic_leagues_and_uefa_match_dates_are_complete():
     assert 'def uefa_league_phase_start_date(' in main
     assert 'date(int(str(season)[:4]),9,15)' in main
     assert 'uefa_league_phase_start_date(season,start_date)' in main
-    assert 'str(fixture.get("stage") or "") != "League phase"' in main
+    assert 'str(fixture.get("stage") or "") == "League phase"' in main
     training = main.split("def advance_individual_training(", 1)[1].split(
         "def advance_position_training(", 1
     )[0]
@@ -482,7 +482,7 @@ def test_domestic_cup_schedules_and_knockout_progression_are_complete():
     assert 'elif tournament["tournament_type"] == "domestic_cup"' in main
     assert "group_name='BYE'" in main
     assert "winners.extend(str(row[\"club_id\"]) for row in byes)" in main
-    assert "renderCupBracket(detail.matches,t.id)" in js
+    assert "renderCupBracket(detail.matches,t.id,false,detail.standings,t)" in js
     assert "t.tournament_type === 'domestic_cup'" in js
 
 

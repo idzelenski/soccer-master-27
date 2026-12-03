@@ -44,7 +44,7 @@ def test_loan_fee_has_market_value_floor_and_zero_wage_is_preserved():
     main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
     loan=main.split('@app.post("/api/market/players/{source_id}/loan")',1)[1].split('@app.get("/api/market/watchlist")',1)[0]
     assert "minimum_loan_fee" in loan and "club_accepts = fee >= minimum_loan_fee" in loan
-    assert 'body.get("weekly_wage_offer") if body.get("weekly_wage_offer") is not None else 0' in loan
+    assert 'cap_negotiation_money(body.get("weekly_wage_offer"),"Недельная зарплата")' in loan
 
 def test_historic_rival_transfer_requires_premium_and_blocks_generic_random_acceptance():
     main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")

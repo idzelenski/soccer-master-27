@@ -8,9 +8,13 @@ def test_matchday_standings_update_leaves_generated_goal_difference_alone():
     update = main.split("def update_matchday_tables(", 1)[1].split(
         "def update_player_conditions_for_matchday(", 1
     )[0]
-    assert "played=ct.played+v.played" in update
-    assert "goals_for=ct.goals_for+v.goals_for" in update
-    assert "points=ct.points+v.points" in update
+    assert "affected_comp(game_state_id,tournament_id,season)" in update
+    assert "affected AS (" in update
+    assert "UNION ALL" in update
+    assert "WHERE f.status='completed'" in update
+    assert "played=coalesce(stats.played,0)" in update
+    assert "goals_for=coalesce(stats.goals_for,0)" in update
+    assert "points=coalesce(stats.won,0)*3+coalesce(stats.drawn,0)" in update
     assert "goal_difference" not in update
 
 
