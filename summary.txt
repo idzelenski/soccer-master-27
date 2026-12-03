@@ -870,3 +870,9 @@
 - Neon read-only audit of all 7 active saves compared each current-season league club's `club_tournaments.played` against completed home/away fixtures and complete fixture totals. All audited competitions had **0 counter mismatches**: Premier League and La Liga saves had 20 clubs with 38 matches each; RPL saves had 16 clubs with 30 matches each; the newly created RPL save had 0 played and a complete 30-match schedule per club.
 - Render Free Frankfurt deployment `dep-dc8tkvetlv9c739dgcl0` deployed source commit `4fe57fd06b6b764df838c090fafcf9bdadf9d4da` and reached `live` at 2026-12-03 21:10:03 UTC. New instance logged `Application startup complete`, Uvicorn listening on `0.0.0.0:10000`, and `GET /` returned `200 OK`. No error-level logs were found in the startup window.
 - No Neon schema migration, destructive data operation, or manual historical-result rewrite was needed. Existing league counters are rebuilt from completed fixtures by the new matchday update path.
+
+
+### Final asset-cache and Render verification — 2026-12-03
+- Updated both `app/static/app.js` and `app/static/app.css` cache-busting query strings in `app/static/index.html` with `fix7=sm27-season-calendar-registration-transfer-20261203`, ensuring returning browsers request the changed assets instead of reusing stale cached JavaScript/CSS.
+- Final Render deploy `dep-dc8tlt3rjlhs739aevng` for commit `d4a88be0676c4d27eae868144e7fce218c024184` reached `live` at 2026-12-03 21:12:12 UTC. Application startup completed, Uvicorn listened on `0.0.0.0:10000`, the platform smoke test returned `GET /` → `200 OK`, and no error-level logs appeared in the deployment window.
+- Final app code remains covered by successful CI run `47203187850` (325 pytest tests, Python compileall, Node syntax check). The final commit after that run only changed static asset query strings and was deployed successfully.
