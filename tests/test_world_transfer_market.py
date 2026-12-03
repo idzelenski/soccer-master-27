@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from app.main import ai_world_destination_allowed
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -279,3 +281,19 @@ def test_world_market_blocks_elite_players_from_lower_stature_clubs_and_limits_s
     assert "club_transfer_finance AS (" in world
     assert "transfer_budget=max(1_500_000,int(estimated_budget*0.55))" in world
     assert "ai_world_destination_allowed(" in world
+
+
+
+def test_elite_player_stays_with_top_level_destination_and_not_an_underdog():
+    assert not ai_world_destination_allowed(
+        90,93,85,"United Kingdom","Premier League",1,
+        72,"Portugal","Primeira Liga",1,
+    )
+    assert ai_world_destination_allowed(
+        90,93,85,"United Kingdom","Premier League",1,
+        87,"Portugal","Primeira Liga",1,
+    )
+    assert not ai_world_destination_allowed(
+        88,91,85,"England","Premier League",1,
+        60,"Italy","Serie B",2,
+    )
