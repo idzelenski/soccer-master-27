@@ -57,7 +57,10 @@ def test_uefa_knockout_rounds_are_available_as_highlighted_brackets():
     detail=main.split("def tournament_details(",1)[1].split("def standings(",1)[0]
     assert "t.format" in detail
     assert "is_uefa_swiss" in detail
-    assert "coalesce(f.stage,'') <> 'League phase'" in detail
+    assert 'stage_filter = ""' in detail
+    assert "coalesce(f.stage,'') <> 'League phase'" not in detail
+    assert "f.leg" in detail
+    assert "leagueStandings" in js
     assert "isUefaKnockout" in js
     assert "managedPending" in js
 
