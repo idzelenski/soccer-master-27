@@ -980,6 +980,23 @@ def ai_world_destination_allowed(
     return tier_drop<=3
 
 
+def ai_transfer_window_budget_share(
+    reputation: int, country: str | None, league_name: str | None, division: int = 1
+) -> float:
+    """Limit total AI transfer spend by club stature, not by a single fee alone."""
+    rep=int(reputation or 0)
+    tier=league_market_tier(country,league_name,division)
+    if rep>=85 and tier<=1:
+        return 1.0
+    if rep>=82 and tier<=1:
+        return 0.82
+    if rep>=78 and tier<=2:
+        return 0.70
+    if rep>=72 and tier<=3:
+        return 0.50
+    return 0.30
+
+
 def cap_ai_club_budget(
     conn: Connection, game_state_id: str, club_id: str, managed_club_id: str | None = None
 ) -> int:
@@ -8987,6 +9004,29 @@ def process_career_transfer_market(
     window = _transfer_window_name(game_date)
     if not window:
         return
+    transfer_window_start=date(game_date.year,1,1) if window=="winter" else date(game_date.year,6,1)
+    spend_rows=conn.execute(
+        """SELECT source_id,sum(spend)::bigint AS spent FROM (
+               SELECT buyer.external_id AS source_id,sum(d.transfer_fee)::bigint AS spend
+               FROM sm27_transfer_deals d
+               JOIN clubs buyer ON buyer.id=d.buying_club_id AND buyer.game_state_id=d.game_state_id
+               WHERE d.game_state_id=%s AND d.is_ai IS TRUE
+                 AND d.stage IN ('pending_arrival','completed')
+                 AND d.proposed_on>=%s AND d.proposed_on<=%s
+                 AND buyer.external_id IS NOT NULL
+               GROUP BY buyer.external_id
+               UNION ALL
+               SELECT d.to_club_source_id AS source_id,sum(d.transfer_fee)::bigint AS spend
+               FROM sm27_world_transfer_deals d
+               WHERE d.game_state_id=%s AND d.stage IN ('pending_arrival','completed')
+                 AND d.deal_type='permanent'
+                 AND d.proposed_on>=%s AND d.proposed_on<=%s
+               GROUP BY d.to_club_source_id
+           ) all_spend GROUP BY source_id""",
+        (game_state_id,transfer_window_start,game_date,
+         game_state_id,transfer_window_start,game_date),
+    ).fetchall()
+    ai_window_spend={str(row["source_id"]):int(row["spent"] or 0) for row in spend_rows}
     target_count = min(random.randint(5, 6),_remaining_transfer_slots(conn,game_state_id,game_date))
     elite_target_count = min(random.randint(1, 2),target_count)
     elite_generated = 0
@@ -9070,6 +9110,7 @@ def process_career_transfer_market(
                 continue
             fee = max(50000, int(int(candidate["market_value"]) * random.uniform(0.82, 1.28)))
             buyer = None
+            selected_buyer_source_id = ""
             try_external = bool(candidate.get("seller_source_id") and candidate.get("seller_league_code")
                                 and random.random() < 0.68)
             if try_external:
@@ -9126,6 +9167,14 @@ def process_career_transfer_market(
                         continue
                     seller_tier=league_market_tier(candidate.get("seller_country"),candidate.get("seller_league"),int(candidate.get("seller_league_level") or 1))
                     buyer_tier=league_market_tier(target.get("country"),target.get("league_name"),int(target.get("buyer_league_level") or 1))
+                    if not ai_world_destination_allowed(
+                        int(candidate["overall"] or 0),int(candidate["potential"] or 0),
+                        int(candidate["seller_reputation"] or 50),candidate.get("seller_country"),
+                        candidate.get("seller_league"),int(candidate.get("seller_league_level") or 1),
+                        int(target.get("reputation") or 50),target.get("country"),
+                        target.get("league_name"),int(target.get("buyer_league_level") or 1),
+                    ):
+                        continue
                     if buyer_tier>seller_tier:
                         if int(candidate["overall"] or 0)>=70 or int(candidate["potential"] or 0)>=75 or random.random()>=0.005:
                             continue
@@ -9143,7 +9192,13 @@ def process_career_transfer_market(
                         continue
                     target_budget=estimate_club_budget({"team_strength":target["reputation"],"country":target["country"],
                                                         "league_name":target["league_name"],"league_level":target["buyer_league_level"]})
-                    if target_budget<target_fee:
+                    target_window_limit=int(
+                        target_budget*ai_transfer_window_budget_share(
+                            int(target["reputation"] or 50),target["country"],target["league_name"],
+                            int(target["buyer_league_level"] or 1)
+                        )
+                    )
+                    if target_budget<target_fee or ai_window_spend.get(str(target["source_id"]),0)+target_fee>target_window_limit:
                         continue
                     imported_id=_ensure_market_club_identity_in_save(conn,save_context,target["source_id"])
                     buyer=conn.execute(
@@ -9156,17 +9211,20 @@ def process_career_transfer_market(
                             buyer=None
                     if buyer and int(buyer["budget"] or 0)>=target_fee:
                         fee=target_fee
+                        selected_buyer_source_id=str(target["source_id"])
                         break
                     buyer=None
             if buyer is None:
                 internal_buyers = conn.execute(
-                    """SELECT c.id,c.name,c.reputation,c.budget,count(p.id)::int AS squad_size,
-                              c.country,c.league
-                       FROM clubs c LEFT JOIN players p
+                    """SELECT c.id,c.external_id AS source_id,c.name,c.reputation,c.budget,count(p.id)::int AS squad_size,
+                              c.country,c.league,coalesce(pool.league_level,1)::int AS buyer_league_level
+                       FROM clubs c
+                       LEFT JOIN sm27_club_pool pool ON pool.source_id=c.external_id
+                       LEFT JOIN players p
                          ON p.game_state_id=c.game_state_id AND p.club_id=c.id
                          AND coalesce(p.original_data->>'roster_excluded','false')<>'true'
                        WHERE c.game_state_id=%s AND c.id<>%s AND c.id<>%s
-                       GROUP BY c.id
+                       GROUP BY c.id,pool.league_level
                        HAVING count(p.id)<32 AND c.budget>=%s
                           AND abs(c.reputation-%s)<=28
                           AND count(p.id) FILTER (WHERE p.position=%s) <=
@@ -9182,7 +9240,27 @@ def process_career_transfer_market(
                     buyer_budget=cap_ai_club_budget(conn,game_state_id,str(club["id"]),managed_club_id)
                     if buyer_budget<fee:
                         continue
-                    buyer_tier=league_market_tier(club.get("country"),club.get("league"),1)
+                    buyer_tier=league_market_tier(club.get("country"),club.get("league"),int(club.get("buyer_league_level") or 1))
+                    if not ai_world_destination_allowed(
+                        int(candidate["overall"] or 0),int(candidate["potential"] or 0),
+                        int(candidate["seller_reputation"] or 50),candidate.get("seller_country"),
+                        candidate.get("seller_league"),int(candidate.get("seller_league_level") or 1),
+                        int(club.get("reputation") or 50),club.get("country"),club.get("league"),
+                        int(club.get("buyer_league_level") or 1),
+                    ):
+                        continue
+                    club_model_budget=estimate_club_budget({
+                        "team_strength":club.get("reputation"),"country":club.get("country"),
+                        "league_name":club.get("league"),"league_level":club.get("buyer_league_level") or 1,
+                    })
+                    club_window_limit=int(
+                        club_model_budget*ai_transfer_window_budget_share(
+                            int(club.get("reputation") or 50),club.get("country"),club.get("league"),
+                            int(club.get("buyer_league_level") or 1)
+                        )
+                    )
+                    if ai_window_spend.get(str(club.get("source_id") or ""),0)+fee>club_window_limit:
+                        continue
                     seller_tier=league_market_tier(
                         candidate.get("seller_country"),candidate.get("seller_league"),
                         int(candidate.get("seller_league_level") or 1)
@@ -9193,6 +9271,7 @@ def process_career_transfer_market(
                     ):
                         continue
                     buyer=club
+                    selected_buyer_source_id=str(club.get("source_id") or "")
                     break
             if not buyer:
                 continue
@@ -9212,6 +9291,8 @@ def process_career_transfer_market(
                 "UPDATE clubs SET budget=budget-%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
                 (fee, buyer["id"], game_state_id),
             )
+            if selected_buyer_source_id:
+                ai_window_spend[selected_buyer_source_id]=ai_window_spend.get(selected_buyer_source_id,0)+fee
             conn.execute(
                 """INSERT INTO sm27_news_items
                    (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
