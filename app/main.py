@@ -3781,20 +3781,6 @@ def market_player_details(
                ORDER BY c.name""",
             (save["id"], result["career_player_id"]),
         ).fetchall()
-    if result.get("career_player_id"):
-        career_interest_rows = conn.execute(
-            """SELECT DISTINCT c.id,c.name,c.logo_url,
-                      CASE WHEN o.status='pending' THEN 'Предложение на рассмотрении'
-                           WHEN o.status='negotiating' THEN 'Ведёт переговоры'
-                           ELSE 'Сделка согласована' END AS status
-               FROM transfer_offers o
-               JOIN clubs c ON c.id=o.buying_club_id
-               WHERE o.game_state_id=%s AND o.player_id=%s
-                 AND o.status IN ('pending','accepted','negotiating')
-               ORDER BY c.name""",
-            (save["id"],result["career_player_id"]),
-        ).fetchall()
-        interested_clubs.extend(dict(row) for row in career_interest_rows)
     world_interest_rows = conn.execute(
         """SELECT DISTINCT c.source_id AS id,c.club_name AS name,c.logo_url,
                   CASE WHEN d.stage='pending_arrival' THEN 'Переход согласован · в пути'
