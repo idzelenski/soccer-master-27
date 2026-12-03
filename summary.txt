@@ -767,3 +767,7 @@
 - Incoming permanent, loan and exchange transfers have previous-club individual and position training cleared; they do not inherit an AI training plan.
 - Individual training cadence is reduced from weekly to every 28 game days. A session adds one focused attribute point, a secondary point only once per three sessions, rare hidden OVR progress (6% per session), and lower secondary-position discovery odds. Match-derived skill growth is reduced, and end-of-season OVR development is capped at +2.5 accumulated points before rounding.
 - Existing saves and already accumulated ratings are not rolled back; the changes constrain future development. No destructive data migration is needed. CI, Render and live-game verification remain pending for this source update.
+
+
+- Final safety net: process_career_transfer_market() now cancels legacy AI pending-arrival deals addressed to the managed club before the arrival loop, refunds transfer fee and signing bonus, and records the cancellation. This prevents a deal created by an older running version from bypassing the new destination guard.
+- Player refusals now store the in-game refusal date in sm27_transfer_deals.rejected_on. Additive migration 031_player_negotiation_refusal_date.sql adds the column, backfills existing refusal rows, and creates a partial cooldown lookup index. Re-negotiation stays blocked until the relevant market period has ended even when the personal refusal happens after a club agreed or after the player changes clubs.

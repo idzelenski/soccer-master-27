@@ -101,3 +101,24 @@ def test_player_growth_is_slower_and_training_is_monthly():
     assert "sessions = max(0,(training_date-last_date).days//28)" in main
     assert "rng.random() < 0.06" in main
     assert "minimum_delta, 2.5" in engine
+
+
+def test_legacy_ai_arrivals_to_managed_club_are_cancelled_before_processing():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    career = main.split("def process_career_transfer_market", 1)[1].split(
+        "def announce_clinched_league_titles", 1
+    )[0]
+    assert "unauthorized_arrivals=conn.execute(" in career
+    assert "d.buying_club_id=%s" in career
+    assert "d.is_ai IS TRUE AND d.stage='pending_arrival'" in career
+    assert "stage='rejected',rejected_on=%s" in career
+    assert 'refund=int(unauthorized.get("transfer_fee") or 0)+int(unauthorized.get("signing_bonus") or 0)' in career
+
+
+def test_player_refusal_uses_a_dedicated_game_date_column():
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    migration = (ROOT / "sql" / "031_player_negotiation_refusal_date.sql").read_text(encoding="utf-8")
+    assert "SET stage='rejected',rejected_on=%s" in main
+    assert "rejected_on >= %s" in main
+    assert "ADD COLUMN IF NOT EXISTS rejected_on DATE" in migration
+    assert "rejected_on=proposed_on" in migration

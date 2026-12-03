@@ -3682,7 +3682,7 @@ def market_player_details(
     result["player_refused_this_window"] = bool(conn.execute(
         """SELECT 1 FROM sm27_transfer_deals
            WHERE game_state_id=%s AND player_source_id=%s AND stage='rejected'
-             AND proposed_on >= %s
+             AND rejected_on >= %s
              AND last_message LIKE 'Игрок отказался от предложения по зарплате%%'
            LIMIT 1""",
         (save["id"],source_id,transfer_negotiation_period_start(game_date)),
@@ -3938,7 +3938,7 @@ def start_market_negotiations(
     player_refused_this_period=conn.execute(
         """SELECT 1 FROM sm27_transfer_deals
            WHERE game_state_id=%s AND player_source_id=%s AND stage='rejected'
-             AND proposed_on >= %s
+             AND rejected_on >= %s
              AND last_message LIKE 'Игрок отказался от предложения по зарплате%%'
            LIMIT 1""",
         (save["id"],source_id,transfer_negotiation_period_start(game_date)),
@@ -4018,8 +4018,10 @@ def start_market_negotiations(
         if not accepted and wage_ratio < 0.76 and random.random() < 0.65:
             refusal = "Игрок отказался от предложения по зарплате"
             conn.execute(
-                "UPDATE sm27_transfer_deals SET stage='rejected',last_message=%s,updated_at=now() WHERE id=%s",
-                (refusal, current_deal["id"]),
+                """UPDATE sm27_transfer_deals
+                   SET stage='rejected',rejected_on=%s,last_message=%s,updated_at=now()
+                   WHERE id=%s""",
+                (game_date,refusal,current_deal["id"]),
             )
             conn.execute(
                 """UPDATE sm27_market_actions SET negotiation_stage='none',
@@ -8545,6 +8547,50 @@ def process_career_transfer_market(
     save_context = {"id": game_state_id, "game_date": game_date, "managed_club_id": managed_club_id}
     if not _claim_transfer_market_day(conn, game_state_id, game_date, "career"):
         return
+    # Cancel legacy AI deals addressed to the managed club before processing arrivals.
+    unauthorized_arrivals=conn.execute(
+        """SELECT d.id,d.player_id,d.player_source_id,d.transfer_fee,d.signing_bonus,
+                  d.selling_club_id,d.buying_club_id,p.name AS player_name,
+                  seller.name AS selling_club_name
+           FROM sm27_transfer_deals d
+           JOIN players p ON p.id=d.player_id AND p.game_state_id=d.game_state_id
+           LEFT JOIN clubs seller ON seller.id=d.selling_club_id AND seller.game_state_id=d.game_state_id
+           WHERE d.game_state_id=%s AND d.buying_club_id=%s
+             AND d.is_ai IS TRUE AND d.stage='pending_arrival'
+           ORDER BY d.arrival_on,d.created_at
+           FOR UPDATE OF d""",
+        (game_state_id,managed_club_id),
+    ).fetchall()
+    for unauthorized in unauthorized_arrivals:
+        refund=int(unauthorized.get("transfer_fee") or 0)+int(unauthorized.get("signing_bonus") or 0)
+        if refund:
+            conn.execute(
+                "UPDATE clubs SET budget=budget+%s,updated_at=now() WHERE id=%s AND game_state_id=%s",
+                (refund,managed_club_id,game_state_id),
+            )
+        conn.execute(
+            """UPDATE sm27_transfer_deals
+               SET stage='rejected',rejected_on=%s,
+                   last_message='Автоматический трансфер отменён: переход в клуб менеджера требует его согласия',
+                   updated_at=now()
+               WHERE id=%s AND game_state_id=%s AND stage='pending_arrival' AND is_ai IS TRUE""",
+            (game_date,unauthorized["id"],game_state_id),
+        )
+        news_body=(
+            "Сделка с " + str(unauthorized.get("selling_club_name") or "бывшим клубом") +
+            " отменена: менеджер не давал согласия на переход в свой клуб. " +
+            ("Возвращено €" + f"{refund:,}".replace(",", " ") + "." if refund else "")
+        )
+        conn.execute(
+            """UPDATE sm27_news_items
+               SET event_key=%s,headline=%s,body=%s,occurred_on=%s
+               WHERE game_state_id=%s AND event_key=%s""",
+            ("transfer-auto-cancelled:"+str(unauthorized["id"]),
+             "Автоматический трансфер отменён: "+str(unauthorized["player_name"]),
+             news_body,game_date,game_state_id,
+             "ai-transfer-agreed:"+str(unauthorized["id"])),
+        )
+
     process_ai_contract_renewals(conn,game_state_id,game_date,managed_club_id)
     returned = conn.execute(
         """SELECT id,name,external_id,loan_original_wage FROM players
