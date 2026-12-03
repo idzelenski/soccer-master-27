@@ -5753,7 +5753,7 @@ def contract_year_limit_for_age(age: int) -> int:
 
 
 def contract_extension_option_accepted(age: int, requested: bool) -> bool:
-    if not requested: return True
+    if not requested: return False
     if age >= 33: return False
     if age >= 30: return random.random() < 0.55
     return True

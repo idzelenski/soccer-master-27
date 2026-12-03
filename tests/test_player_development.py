@@ -197,3 +197,12 @@ def test_matchday_conditions_do_not_penalise_bench_form_for_every_fixture():
     assert "+coalesce(cg.wins,0)::int" in block
     assert "- participation.games" in block
     assert "count(*) FILTER (WHERE points=3)::int AS wins" in block
+
+
+
+def test_contract_extension_helper_preserves_unrequested_option_state():
+    from app.main import contract_extension_option_accepted
+
+    assert contract_extension_option_accepted(25, False) is False
+    assert contract_extension_option_accepted(36, True) is False
+    assert contract_extension_option_accepted(25, True) is True
