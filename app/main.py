@@ -4638,22 +4638,18 @@ def negotiate_incoming_offer(
         terms["manager_counter_offer"]=amount
         terms["manager_counter_on"]=game_date.isoformat()
         conn.execute(
-            """UPDATE transfer_offers SET offer_amount=%s,status='pending',terms=%s,
-                   updated_at=now()
-               WHERE id=%s AND game_state_id=%s""",
+            """UPDATE transfer_offers SET offer_amount=%s,status='pending',terms=%s WHERE id=%s AND game_state_id=%s""",
             (amount,Jsonb(terms),offer_id,save["id"]),
         )
         return {
             "ok":True,"status":"countered","offer_amount":amount,
-            "message":"Клуб принял встречную сумму. Теперь нажми «Принять», чтобы подтвердить переход.",
+            "message":"Сумма предложения изменена. Клуб принял встречную сумму. Теперь нажми «Принять», чтобы подтвердить переход.",
         }
     counter=max(int(offer["offer_amount"] or 0),buyer_ceiling)
     terms["buyer_counter_offer"]=counter
     terms["buyer_counter_on"]=game_date.isoformat()
     conn.execute(
-        """UPDATE transfer_offers SET offer_amount=%s,status='pending',terms=%s,
-               updated_at=now()
-           WHERE id=%s AND game_state_id=%s""",
+        """UPDATE transfer_offers SET offer_amount=%s,status='pending',terms=%s WHERE id=%s AND game_state_id=%s""",
         (counter,Jsonb(terms),offer_id,save["id"]),
     )
     return {
