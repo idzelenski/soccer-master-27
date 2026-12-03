@@ -824,3 +824,6 @@
 
 - Career-market follow-up commit: `bd7f1cf1975949d2ffa54f82b054058edef3cf2b` applies the same OVR/POT + club reputation + division destination guard to both catalog and in-save AI buyers. It now aggregates each destination's career and world transfer spend once per window and caps cumulative fees by a stature-specific budget share (top clubs 100%, strong top-flight 82%, strong tier-2 70%, mid-tier 50%, others 30%), in addition to checking current available cash.
 - Final CI run 47143552120 (commit `d5229be55d73a1d5c9777d7fe31a575aed4b2399`) passed **302 pytest tests** plus Python compileall and JavaScript syntax check.
+
+
+- Additional live-save cleanup: cancelled the pending world-market Yassine Bounou (OVR82) Al-Hilal → Swansea deal `db5d66db-d832-405c-9221-249daf1a8742`, because Swansea (reputation72, Championship) fails the new quality/tier destination rule for this player. The deal is now `rejected` before arrival; no career player row or club budget was modified.
