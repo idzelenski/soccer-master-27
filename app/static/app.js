@@ -2557,7 +2557,7 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
       close();
       if(typeof refreshProfile==='function') await refreshProfile();
     }catch(error){
-      toast(error.message,true);
+      showNegotiationResponse(error.message||'Клуб не принял условия. Проверь состав и бюджет.',true);
       button.disabled=false;button.textContent=personalStage?'Предложить личный контракт':'Отправить предложение клубу';
     }
   });
