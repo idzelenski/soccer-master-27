@@ -839,3 +839,9 @@
 - GitHub Actions run 47159096078 passed: **313 pytest tests**, Python `compileall`, and `node --check app/static/app.js`. The initial test run had one obsolete assertion for the former fixed +2.5 OVR cap; this was updated to check the new playing-time-dependent cap, and the final run passed.
 - Source commits: `6689ff7af2e5a88dfa80b86edd3e9f910945736a` (core changes), `b4ed7f8df2b0a8e4262aa9e697f82cecb29b89d9` (extension-option state fix), and `5b20886ff7ebdf51fae2b6c692f63d5920f28b84` (regression assertion update).
 - Render verification: the Free Frankfurt web service `soccer-master-27` still reports the older live commit `d75fd65c129937d6135413d179576daaa5bab600` as of the latest check; no new deploy event for these code commits was listed. The service has auto-deploy enabled, so do not mark this code live until Render reports a deploy containing the new source commit and a post-deploy health/smoke check succeeds.
+
+
+### Render deployment follow-up — 2026-12-03
+- Manually deployed the latest `main` commit `b54ea9de34fc37374ccda8a31d9d06c014c670c5` to the existing Free Frankfurt service `soccer-master-27` after confirming no push-triggered deploy had appeared. This service is configured with a public Git repository URL; Render's current docs specify manual deploys for that source type.
+- Render deploy `dep-dc8q5l61egvs73d7kcig` reached status `live` at 2026-12-03 17:13:03 UTC. The new instance logged `Application startup complete`, Uvicorn listening on `0.0.0.0:10000`, and the service logged `GET /` as `200 OK`. No error-level logs appeared in the deployment startup window.
+- The additive migration `032_transfer_contract_extension_option.sql` ran through the existing startup migration process; startup completed successfully. No career/save data was reset.
