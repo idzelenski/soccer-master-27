@@ -295,7 +295,7 @@ async def lifespan(_: FastAPI):
                     if initialized:
                         LOGGER.info("Initialized %s missing immutable player baseline profiles", initialized)
                 rpl_state = conn.execute(
-                    """SELECT status,(attempted_at < now()-interval '30 minutes') AS retryable
+                    """SELECT status,(attempted_at < now()-interval '2 minutes') AS retryable
                        FROM sm27_rpl_transfermarkt_import_state
                        WHERE import_key='rpl-2026-27'"""
                 ).fetchone()
