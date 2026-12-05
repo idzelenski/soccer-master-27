@@ -1014,3 +1014,14 @@
 - Read-only `list_projects` for organization `org-small-bird-03666025` returned one existing Neon project: production `soccer-master-27`. There is capacity under the Free plan's project allowance; no new project was created.
 - An additional Neon Free project can be used as an isolated development/staging DB now, with its own transfer allowance. It does NOT unsuspend or grant export access to the existing over-quota production DB, and it cannot contain existing career saves until those can be exported after the current project's quota resets. Do not switch production Render or imply career preservation from a blank replacement.
 - Docs: https://neon.com/faqs/free-plan-limits-and-quotas and https://neon.com/faqs/how-many-free-projects-neon-vs-supabase
+
+
+## 2026-12-05 — emergency Neon recovery-path audit
+- Read-only audit of all Neon project branches, compute endpoints, and snapshots for production project `orange-dawn-68378257`:
+  - only two branches exist: current default `main` (`br-spring-sunset-bh0lw9x3`, logical size ~362 MB) and `main_old_2026-11-30T16:52:00Z` (`br-raspy-tooth-bht10hpy`, logical size ~185 MB).
+  - the historical branch has no compute endpoint; the only endpoint in the project belongs to current main and is suspended/idle since 2026-12-04 07:50 UTC.
+  - Neon snapshot list is empty.
+- Official Neon Free FAQ says the 5 GB public network transfer limit is per project and all Postgres/Object Storage/Functions transfer shares it; when used, the project's compute is suspended until its next billing period or upgrade. A second branch/endpoint inside the same project cannot provide a separate 5 GB transfer allowance. A separate Free project has its own allowance but cannot server-side clone this project's current data; no snapshot exists to restore, and cross-project data export still requires source access.
+- Consequently, no safe immediate full transfer of the latest production database and career saves is available through the current Neon account/API before quota reset or Neon support granting an exception/credits. Do not attempt to rebuild production from the 2026-11-30 branch; it is stale and unavailable for connection as currently configured.
+- Recommended immediate recovery route without upgrading: contact Neon through https://neon.com/contact-sales and request a one-time network-transfer quota credit/early reset for project `soccer-master-27`; official FAQ explicitly suggests contacting Neon about credits when a real app hits the limit. No credit or early reset is guaranteed.
+- Application code development and CI can continue independently on GitHub, but integration tests against real career data and a production DB switch remain blocked until source DB access is restored. No database rows, branches, Render configuration, or user careers were changed during this audit.
