@@ -979,3 +979,12 @@
 - Для squash merge commit `9492d1eb0659b1234caf7272ae9b79d2fa2a71ad` workflow run #626 завершился `success`; job logs подтверждают `344 passed in 2.00s`, Python compileall и `node --check app/static/app.js` прошли.
 - Выполнить read-only `SELECT current_database(), server_version` на Prisma stage пока не удалось: Prisma запросила отдельное разрешение `orkcnf0ayocws30ui6ovadrj`, проверка вернула status `pending`. Это разрешение только на SQL-доступ к stage; не затрагивает Neon или Render. Approval URL находится в Prisma Console > Settings > Agents > Approvals.
 - Не применять schema SQL, не менять DATABASE_URL и не запускать production deploy до завершённого backup/restore-теста.
+
+
+## 2026-12-05 — Prisma stage read-only connectivity verified
+- Approval `orkcnf0ayocws30ui6ovadrj` confirmed `approved`. Read-only SQL succeeded on Prisma stage `db_ipsdomxiom26810rbcr6sft1` / `proj_hv4v9i2r5esj3u0asnp1860o`: `current_database()=postgres`, PostgreSQL `17.2`.
+- Approval was scoped to that exact read-only query. A different SQL query was not run under the same approval; no assumption is made about user-table count. Prisma schema introspection still reports `Prisma Postgres schema was not found` (no Prisma-managed schema metadata); it is not used as proof of the complete public-table inventory.
+- Main application files verified after merge: `app/db.py` contains Prisma-aware pool settings, `app/main.py` contains bounded multi-row SQL helper, `app/static/app.js` contains scoped IndexedDB cache. PR #23 state closed/merged; merge commit `9492d1e...`; CI #626 success with 344 tests, Python compileall, Node syntax check.
+- No migration SQL applied to the new Prisma DB; existing Neon remains inaccessible (402 quota exceeded). Historical Neon branch `main_old_2026-11-30T16:52:00Z` has no endpoint (404 endpoint not found) and cannot serve as a current backup through MCP.
+- Production remains unchanged on Render's last confirmed live deploy `d4a88be...`; Render autoDeploy is enabled, but latest deployment list still shows the previous failed update due Neon quota and does not show a live deployment of merge commit.
+- Continue only after a full Neon pg_dump/backup is possible; do not reconstruct an assumed base schema or move live careers without a verified dump/restore.
