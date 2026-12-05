@@ -66,8 +66,11 @@ CREATE TABLE IF NOT EXISTS data_import_runs (
     source_name TEXT NOT NULL,
     source_version TEXT,
     status TEXT NOT NULL DEFAULT 'running',
+    imported_clubs INTEGER NOT NULL DEFAULT 0,
+    imported_players INTEGER NOT NULL DEFAULT 0,
     notes TEXT,
     started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    completed_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
