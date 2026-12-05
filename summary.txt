@@ -915,3 +915,10 @@
 - Повторный CI для commit `ee124f4c2e8c91431cd901940cb1e0a542ad26da` завершился успешно: 336 pytest tests, Python compileall и `node --check app/static/app.js` — success. Первый CI (#614) был неуспешен только из-за двух исходных тестов, жёстко ожидавших старые `executemany` SQL строки; проверки переписаны под пакетный SQL. Docs-only summary commit `646b8f8e6442a1e900c04f3c545bf65ccdc17207`.
 - Render live-версия по-прежнему старый commit `d4a88be0676c4d27eae868144e7fce218c024184`; попытка деплоя main commit `21f8a0718d4c6f91caa19ac6c10ae1349450cccc` имеет статус `update_failed`. Render web service не переключался.
 - Одобрение Prisma для создания `soccer-master-27-stage` не было подтверждено и истекло. База не создана; новая заявка требуется после участия пользователя в Console approval. Не выполнять миграцию/изменения production без валидной тестовой базы и экспортированного backup Neon.
+
+## 2026-12-05 — снижение операций Prisma при открытии соединений
+- В `app/db.py` добавлено определение host Prisma Postgres. Для хостов `*.prisma.io` пул Psycopg не делает дополнительный health-check при каждом checkout; для Neon/прочих провайдеров прежний `ConnectionPool.check_connection` сохраняется.
+- Причина: Psycopg вызывает callback проверки при каждом получении соединения; он делает дополнительный запрос к БД. Prisma считает каждый SQL statement операцией. Источники: psycopg pool docs (check callback per checkout), Prisma Postgres operations FAQ.
+- Добавлены `tests/test_db_pool_quota.py`: Prisma direct/pool URLs отключают ping, Neon host сохраняет ping.
+- CI run #619 для SHA `a6cbfb514bcb88f1b0b7f3b0c3ddf85af10e3b7f`: `compileall`, `pytest -q` (338 passed), `node --check app/static/app.js` — все успешно.
+- Повторная заявка Prisma approval `fp5jkjk7rfofqtgky0wlys45` всё ещё pending; тестовая DB не создана. Не менять production Render/Neon до экспорта и проверки сохранений, создания тестовой Prisma DB и замера реального потребления операций.
