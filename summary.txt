@@ -1091,3 +1091,10 @@
 - User should not try to name the credential. Click **Create connection string**, then copy the **Direct** URL from the result view immediately. If the result view is no longer available, create a fresh credential and copy it before navigating away. Use only a newly generated credential, not the previously pasted URL.
 - Save the Direct URL as `DATABASE_URL` on Render temporary service `sm27-stage-bootstrap`. The Prisma table's masked value/last-four hint is for identification, not a way to reopen or recover the secret.
 - Previously pasted password remains considered exposed; identify its matching credential by final four characters where it was generated and delete/revoke it after a valid replacement is configured. Do not remove unrelated Stage entries based on assumptions.
+
+
+## 2026-12-05 — next manual step after generating Prisma credential
+- After clicking **Create connection string**, take the **Direct** URL from the one-time result view. In Render Dashboard open the temporary Web Service `sm27-stage-bootstrap` → `Environment` → `Add Environment Variable`.
+- Set key exactly to `DATABASE_URL`; paste the Direct URL as value without surrounding quotes or extra spaces; save changes. Keep the credential private and do not send it in chat.
+- Then open the service's **Events/Deploys** and trigger a manual deploy if saving the variable does not start one automatically (the service's autoDeploy is off). Do not change the production `soccer-master-27` service.
+- Once the user confirms the temporary service deploy has started or finished, inspect logs and verify ordered migrations/catalog import before any production switch. The previously shared URL was exposed and must not be used; revoke its matching Prisma credential after identifying it by the password suffix in the database where it was generated.
