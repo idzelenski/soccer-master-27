@@ -1070,3 +1070,10 @@
 - The user currently sees named API-created entries `sm27-stage-render-bootstrap` and `sm27-stage-render-bootstrap-2`, plus Console-generated `console-connection-string` (hint ending `wgio`). Do not treat `Prisma Postgres API Key` as a PostgreSQL URL.
 - To obtain a copyable URL, return to the Stage database overview, choose **Connect to your database** → **Generate new connection string**, then immediately copy the **Direct** TCP URL from the result view. Do not expect the masked Connection strings table row to reveal it later. The correct host for SM27's direct connection/advisory-lock migration path is `db.prisma.io` (not `pooled.db.prisma.io`).
 - Until the user adds this direct URL as `DATABASE_URL` on temporary Render service `sm27-stage-bootstrap`, Stage migrations/import have not run. Production Render/Neon remain unchanged.
+
+
+## 2026-12-05 — Prisma credential shared in chat; Stage target not verified
+- The user pasted a credential-shaped PostgreSQL URL in chat. Its structure is a direct Prisma Postgres TCP URL (`postgres://…@db.prisma.io:5432/postgres?sslmode=require`), but it must be treated as compromised and must not be added to Render or reused.
+- The pasted credential's password suffix is `Q6d0`. The current Stage database Connection strings inventory contains only entries with hints `-sqo`, `fwnA`, `VAJU`, and `wgio`; there is no `Q6d0` entry. Therefore the pasted credential cannot be confirmed as belonging to Stage. Do not revoke an unrelated Stage credential based on assumption; locate the credential with matching final four characters in the database where it was generated and delete/revoke it.
+- Generate a fresh credential specifically from Stage DB > Connect to your database > Generate new connection string; immediately copy the **Direct** URL and paste it straight into the temporary Render service `sm27-stage-bootstrap` Environment as `DATABASE_URL`. Do not send database secrets in chat.
+- Stage migrations/import have still not run. Production Render/Neon remain unchanged.
