@@ -19,6 +19,9 @@ CREATE INDEX IF NOT EXISTS idx_fixtures_away_club_id
 CREATE INDEX IF NOT EXISTS idx_match_events_player_id
     ON match_events(player_id);
 
+ALTER TABLE public.match_events
+    ADD COLUMN IF NOT EXISTS related_player_id UUID REFERENCES public.players(id) ON DELETE CASCADE;
+
 CREATE INDEX IF NOT EXISTS idx_match_events_related_player_id
     ON match_events(related_player_id);
 
