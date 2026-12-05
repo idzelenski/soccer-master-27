@@ -994,3 +994,9 @@
 - Подана новая заявка Prisma approval `dl4hfg5ktn4dah0eat2iarvm` на один read-only SQL запрос к `information_schema.tables` в отдельной Stage DB `db_ipsdomxiom26810rbcr6sft1`.
 - Запрос перечисляет пользовательские схемы/таблицы; он не изменяет данные, схему, миграции или настройки БД. Prisma требует явного решения владельца workspace; до статуса approved запрос не выполняется.
 - Neon production, Render production и карьеры пользователей не затрагивались. Следующий шаг после approval — получить и проверить фактический список таблиц, затем оценить bootstrap/restore-путь без догадок.
+
+
+## 2026-12-05 — Prisma Stage user-table inventory completed
+- Prisma approval `dl4hfg5ktn4dah0eat2iarvm` was verified as approved. Its exact read-only query against `information_schema.tables` completed successfully on Stage DB `db_ipsdomxiom26810rbcr6sft1`.
+- Result: the only non-system table returned is `ppg.query_stats`. No SM27 application tables (for example `managers`, `players`, or `game_states`) are currently present. This confirms the Stage database is effectively empty of the application schema; it does not yet contain a career-data copy.
+- Query changed no data or schema. Production Neon, Render, and user careers remain untouched. Do not apply upgrade migrations alone: repository migration chain expects pre-existing core tables. Need a verified bootstrap/schema dump before Stage can be initialized safely.
