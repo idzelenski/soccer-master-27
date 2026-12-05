@@ -34,6 +34,9 @@ ALTER TABLE public.fixtures
 ALTER TABLE public.players
     ADD COLUMN IF NOT EXISTS fatigue SMALLINT NOT NULL DEFAULT 0;
 
+ALTER TABLE public.match_events
+    ADD COLUMN IF NOT EXISTS related_player_id UUID REFERENCES public.players(id) ON DELETE CASCADE;
+
 -- Match reports are stored as JSON objects and merged by the simulation engine.
 -- The first bootstrap draft used TEXT, so normalize it before match-center backfill.
 ALTER TABLE public.fixtures
