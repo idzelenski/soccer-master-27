@@ -945,3 +945,11 @@
 - Создана отдельная бесплатная тестовая Prisma Postgres DB `soccer-master-27-stage`; повторная проверка списка баз workspace подтвердила `status=ready`, регион `eu-central-1` (Frankfurt), project `soccer-master-27-stage`, DB ID `db_ipsdomxiom26810rbcr6sft1`.
 - Создание stage DB не меняло Render `DATABASE_URL`, Neon production или пользовательские карьеры. Схема и данные пока не импортированы; production switch не выполнялся.
 - Следующий безопасный шаг: получить независимый backup/экспорт Neon после восстановления доступа, затем применить миграции и тестовую копию в stage; проверить restore и измерить реальные Prisma operations на симуляции/навигации до решения о production migration. Сохранять лимит Free с запасом 25–30%; не утверждать достаточность квоты без измерения.
+
+
+## 2026-12-05 — подготовка тестовой Prisma DB
+- Повторная проверка workspace подтвердила, что `soccer-master-27-stage` существует и имеет статус `ready`, Frankfurt `eu-central-1`; project ID `proj_hv4v9i2r5esj3u0asnp1860o`, database ID `db_ipsdomxiom26810rbcr6sft1`.
+- Render production и Neon production не изменялись. Тестовая БД пока пустая: schema/data import не запускался, так как Neon Free заблокирован превышением квоты передачи данных и достоверный backup ещё недоступен.
+- Создание отдельной именованной прямой строки подключения Prisma требует approval. Запрос `s7bcy217yhlxxq7nlt0gcv2g` находится в статусе pending; пока нет подтверждённого доступа к строке. Секреты и connection strings не записывать в summary.txt.
+- После получения approval: настроить сбор Query Insights на stage, затем применить схему из репозитория и тестировать без переноса пользовательских данных. Экспорт/restore production-данных проводить только после восстановления доступа к Neon и проверки backup. Не переключать Render до полного тестирования и измерения квоты.
+- Архитектурное решение: собственный PostgreSQL может убрать провайдерский счётчик SQL-операций, но не физические лимиты CPU/RAM/disk/network; ChatGPT следует подключать через ограниченный MCP/API слой, а не прямым доступом к БД. Текущая доступность custom MCP в ChatGPT зависит от плана/настроек аккаунта.
