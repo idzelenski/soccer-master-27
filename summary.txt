@@ -1054,3 +1054,12 @@
 - Для следующего шага (передать credential непосредственно в временную бесплатную Render Cron-задачу `python -m scripts.import_catalog`, ветка `sm27/prisma-bootstrap`) Prisma требует отдельное разрешение. Новый approval `mxb6nhnagvq8toi16b0e4t4d` находится в ожидании решения.
 - Из-за одноразового характера предыдущего approval он не подходит для повторного вызова; новая строка запрошена отдельно. Render Cron job пока не создан, миграции 001–032 и импорт каталога ещё не запускались.
 - Stage bootstrap schema остаётся применённой и проверенной; production Render DATABASE_URL, production Neon и production карьеры не менялись. После approval нужно в одном действии создать строку подключения и временную Free Cron job, запустить её вручную, проверить логи/таблицы/счётчики, затем удалить временную задачу.
+
+
+## 2026-12-05 — временный Render Stage service и ограничение передачи секрета
+- Второй Prisma approval `mxb6nhnagvq8toi16b0e4t4d` подтверждён как approved. Prisma создала именованную Stage connection string; значение секрета не выводилось в сообщения и не записывалось в GitHub.
+- Попытка безопасно передать Prisma secret напрямую в Render через tool orchestration была остановлена safety layer. Поэтому credential нельзя считать добавленным в Render.
+- Render MCP `create_cron_job` с заявленным `plan=free` вернул HTTP 400 `invalid plan: free`, хотя схема инструмента перечисляет free. Обходной вариант: создан временный Web Service `sm27-stage-bootstrap` на Free, Frankfurt, branch `sm27/prisma-bootstrap`, id `srv-dc9u56jrjlhs7387kcm0`, URL `https://sm27-stage-bootstrap.onrender.com`, autoDeploy off. Это дополнительный тестовый сервис, не production.
+- Его первый build установил зависимости, затем ожидаемо завершился ошибкой `DATABASE_URL is required`; ни миграции, ни импорт не запускались. Ошибка подтверждена Render build logs. Нужно вручную добавить Stage direct connection string в Environment этого сервиса, изменить команды: Build `pip install -r requirements.txt`; Start `python -m scripts.import_catalog && uvicorn app.main:app --host 0.0.0.0 --port $PORT`. После сохранения выполнить deploy; проверить, что importer и migrations завершились, затем smoke-test приложения.
+- Production Render service, его DATABASE_URL, Neon production и пользовательские карьеры не менялись. Не переключать production, пока Stage import/startup и API smoke tests не пройдены.
+- Попытка отправить Render feedback о несоответствии схемы create_cron_job завершилась `Feedback limit reached`; отчёт не был принят. Не повторять.
