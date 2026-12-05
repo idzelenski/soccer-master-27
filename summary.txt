@@ -1047,3 +1047,10 @@
 - No existing production rows were changed. The Stage schema is now ready for the app's normal ordered `migrate()` runner, then catalogue import.
 - Requested dedicated Stage connection string `sm27-stage-render-bootstrap`; Prisma approval `ccuujy2h6y4mio4nk9kr0edl` is pending. This credential is intended only for a temporary Free Render bootstrap job, not production. Approval URL in Prisma Console > Settings > Agents > Approvals.
 - PR #24 `sm27/prisma-bootstrap` CI #627 succeeded (compileall, pytest, JS syntax), but the PR is not merged yet. Render production and its DATABASE_URL remain unchanged.
+
+
+## 2026-12-05 — подготовка одноразового Stage bootstrap job
+- Prisma approval `ccuujy2h6y4mio4nk9kr0edl` подтверждён как approved; создание именованной прямой строки подключения к Stage DB прошло успешно. Секреты и URL подключения в summary не сохраняются.
+- Для следующего шага (передать credential непосредственно в временную бесплатную Render Cron-задачу `python -m scripts.import_catalog`, ветка `sm27/prisma-bootstrap`) Prisma требует отдельное разрешение. Новый approval `mxb6nhnagvq8toi16b0e4t4d` находится в ожидании решения.
+- Из-за одноразового характера предыдущего approval он не подходит для повторного вызова; новая строка запрошена отдельно. Render Cron job пока не создан, миграции 001–032 и импорт каталога ещё не запускались.
+- Stage bootstrap schema остаётся применённой и проверенной; production Render DATABASE_URL, production Neon и production карьеры не менялись. После approval нужно в одном действии создать строку подключения и временную Free Cron job, запустить её вручную, проверить логи/таблицы/счётчики, затем удалить временную задачу.
