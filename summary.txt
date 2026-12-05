@@ -1000,3 +1000,10 @@
 - Prisma approval `dl4hfg5ktn4dah0eat2iarvm` was verified as approved. Its exact read-only query against `information_schema.tables` completed successfully on Stage DB `db_ipsdomxiom26810rbcr6sft1`.
 - Result: the only non-system table returned is `ppg.query_stats`. No SM27 application tables (for example `managers`, `players`, or `game_states`) are currently present. This confirms the Stage database is effectively empty of the application schema; it does not yet contain a career-data copy.
 - Query changed no data or schema. Production Neon, Render, and user careers remain untouched. Do not apply upgrade migrations alone: repository migration chain expects pre-existing core tables. Need a verified bootstrap/schema dump before Stage can be initialized safely.
+
+
+## 2026-12-05 — Neon Free transfer quota period confirmed
+- Read-only Neon project metadata checked directly for production project `orange-dawn-68378257` (`soccer-master-27`). Current consumption period is `2026-12-01T00:00:00Z` through `2027-01-01T00:00:00Z`; expected next quota-period boundary is 2027-01-01 00:00 UTC.
+- Project's reported `data_transfer_bytes` is 6,334,308,511 bytes. Neon project owner is on Free (`free_v3`). Previous production SQL requests returned HTTP 402 quota exceeded; the Free transfer allowance was recorded as 5 GB.
+- This points to approximately 27 days remaining from 2026-12-05 until the next monthly period. It is not a guarantee of automatic recovery; recheck Neon API/SQL access after reset. Do not upgrade or exceed Free limits.
+- While waiting, continue code/test work that does not require production DB. Do not run data export, migration, or switch Render until access returns and a verified full backup/restore is completed.
