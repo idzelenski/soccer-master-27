@@ -3,7 +3,7 @@ from psycopg_pool import ConnectionPool
 from app.db import _pool_connection_check
 
 
-def test_prisma_postgres_does_not_run_billable_checkout_ping() -> None:
+def test_prisma_postgres_skips_extra_connection_checkout_ping() -> None:
     assert _pool_connection_check(
         "postgresql://user:password@db.prisma.io:5432/postgres?sslmode=require"
     ) is None
