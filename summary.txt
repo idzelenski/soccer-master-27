@@ -973,3 +973,9 @@
 - В репозитории представлены только upgrade миграции `sql/001...`–`sql/032...`; первые файлы сразу делают ALTER TABLE на ранее существующих базовых таблицах (`managers`, `game_states`, `players`, каталоги и др.). Полного bootstrap schema dump в GitHub нет: README предполагает уже подготовленную Neon DB, а importer сам запускает migrate() и только затем импортирует каталоги. Поэтому нельзя корректно развернуть полную SM27 схему на пустой Prisma DB только этими upgrade migrations.
 - Без действующей Neon SQL connection/schema export и доступа к базе, где есть все базовые таблицы, невозможно получить корректный schema-only dump и backup пользовательских сохранений. Не создавали самодельные таблицы, не импортировали старые неполные данные, не меняли Render DATABASE_URL, не касались production rows.
 - Следующий надёжный этап после восстановления Neon free quota: `pg_dump --schema-only` + полный `pg_dump` backup текущей БД; восстановить backup в stage; проверить миграционный журнал/версии/основные счётчики и тестовый запуск; затем нагрузочный прогон и подсчёт Prisma operations с целевым запасом 25–30%. Бесплатный тариф и лимиты не повышать.
+
+
+## 2026-12-05 — post-merge CI и Prisma stage access approval
+- Для squash merge commit `9492d1eb0659b1234caf7272ae9b79d2fa2a71ad` workflow run #626 завершился `success`; job logs подтверждают `344 passed in 2.00s`, Python compileall и `node --check app/static/app.js` прошли.
+- Выполнить read-only `SELECT current_database(), server_version` на Prisma stage пока не удалось: Prisma запросила отдельное разрешение `orkcnf0ayocws30ui6ovadrj`, проверка вернула status `pending`. Это разрешение только на SQL-доступ к stage; не затрагивает Neon или Render. Approval URL находится в Prisma Console > Settings > Agents > Approvals.
+- Не применять schema SQL, не менять DATABASE_URL и не запускать production deploy до завершённого backup/restore-теста.
