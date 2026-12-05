@@ -502,14 +502,14 @@ def import_rpl_transfermarkt() -> dict:
                       w.position,w.fc27_player_id,w.raw_data
                FROM world_player_catalog w
                JOIN sm27_club_pool c ON c.source_id=w.club_source_id
-               WHERE c.league_code='RUS-L1'"""
+               WHERE c.league_code IN ('RUS-L1','RUS-L1-ALIAS')"""
         ).fetchall()
         baseline_rows = conn.execute(
             """SELECT b.*,fc.source_url AS ea_source_url
                FROM sm27_player_baseline_catalog b
                JOIN sm27_club_pool c ON c.source_id=b.club_source_id
                LEFT JOIN fc27_player_catalog fc ON fc.ea_player_id=b.fc27_player_id
-               WHERE c.league_code='RUS-L1'"""
+               WHERE c.league_code IN ('RUS-L1','RUS-L1-ALIAS')"""
         ).fetchall()
 
     if len(clubs) != 16:
@@ -534,7 +534,7 @@ def import_rpl_transfermarkt() -> dict:
                    ),
                    updated_at=now()
                FROM sm27_club_pool c
-               WHERE c.source_id=w.club_source_id AND c.league_code='RUS-L1'"""
+               WHERE c.source_id=w.club_source_id AND c.league_code IN ('RUS-L1','RUS-L1-ALIAS')"""
         )
         conn.execute(
             """UPDATE sm27_player_baseline_catalog b
@@ -542,7 +542,7 @@ def import_rpl_transfermarkt() -> dict:
                      'rpl_roster_current',false,'rpl_roster_season','2026/27'::text
                    )
                FROM sm27_club_pool c
-               WHERE c.source_id=b.club_source_id AND c.league_code='RUS-L1'"""
+               WHERE c.source_id=b.club_source_id AND c.league_code IN ('RUS-L1','RUS-L1-ALIAS')"""
         )
         with conn.cursor() as cursor:
             cursor.executemany(
