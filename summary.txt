@@ -923,3 +923,10 @@
 - summary.txt синхронизирован так, чтобы PR #23 не включал общий журнал и не создавал append/append conflict с main. После синхронизации GitHub показывает PR #23 mergeable=true.
 - Последний head PR: 10e0ccfb79f2536f0ede70c627532aff1471f0b0. CI run #621 запущен после изменений размера пула и тестов; результат требуется подтвердить. Последний завершённый функциональный CI #619: 338 passed, compileall and JS syntax passed до изменения max_size.
 - Тестовая Prisma approval pdrehx48d2wgtoifrdhvyint истекла без подтверждения; тестовая БД не создана. Не менять production Render/Neon. При необходимости подать новую заявку только когда пользователь сможет подтвердить её сразу в Prisma Console.
+
+## 2026-12-05 — финальная проверка PR #23 и новая заявка Prisma
+- PR #23 (sm27/database-efficiency) открыт, GitHub mergeable=true; последний head `58a4943e13dcdae6250cb9ab026e8ac527ba4ec1`. Изменения остаются вне main и Render production.
+- CI run #622 для SHA `58a4943e13dcdae6250cb9ab026e8ac527ba4ec1`: `python -m compileall -q app scripts` — success; `pytest -q` — 340 passed; `node --check app/static/app.js` — success.
+- Pool для Prisma ограничен тремя прямыми соединениями (`max_size=3`), для Neon и иных провайдеров остаётся четыре. Это консервативно учитывает расхождение официальных Prisma docs: Free hosting page описывает 10 pooled/10 direct (5 reserved), updated pool docs — 500/45. Сохранять запас для резервного экспорта/администрирования.
+- Новая заявка на бесплатную тестовую БД `soccer-master-27-stage` во Frankfurt: approval ID `mlhzi8oaihmnygig4iejkxbi`, status pending, expires 2026-12-05T09:05:14Z. Пока БД не создана.
+- Не утверждать, что месячного лимита точно хватит, пока не запущена тестовая симуляция. После approval создать stage БД, применить SQL миграции, импортировать тестовую копию после получения Neon backup, сбросить Query Insights и измерить операции на полной симуляции/навигации. Планировать не более 140–150k operations/month из 200k Free quota. Настроить внешний pg_dump backup до production switch.
