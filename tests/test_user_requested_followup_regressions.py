@@ -8,7 +8,9 @@ def test_duplicate_simulation_fails_fast_instead_of_waiting_for_a_neon_pool_conn
         block=main.split(route,1)[1].split("@app.",1)[0]
         assert "lock_manager_for_simulation(conn" in block
     assert "FOR UPDATE NOWAIT" in main and "errors.LockNotAvailable" in main
-    assert "timeout=30" in db and "max_waiting=16" in db and "max_size=4" in db
+    assert "timeout=30" in db and "max_waiting=16" in db
+    assert "_pool_max_size(settings.database_url)" in db
+    assert "return 3 if is_prisma else 4" in db
 
 def test_duplicate_rodri_is_excluded_without_deleting_catalog_or_career_rows():
     exclusions=(ROOT/"app"/"catalog_exclusions.py").read_text(encoding="utf-8")

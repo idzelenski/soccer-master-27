@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator
+from urllib.parse import urlparse
 
 import psycopg
 from psycopg.rows import dict_row
@@ -13,6 +14,28 @@ from app.config import settings
 _pool: ConnectionPool | None = None
 
 
+def _pool_connection_check(database_url: str):
+    """Avoid one billable empty-query round trip per Prisma connection checkout.
+
+    Psycopg calls this callback on each checkout. Its built-in
+    check_connection() executes an empty query (conn.execute("")). Prisma
+    counts one operation for each Query or Execute protocol message, so this
+    ping consumes a Free-tier operation even though the SQL text is empty.
+    Broken connections are detected by the first real query and the pool
+    replaces them. Keep the health check for other database providers.
+    """
+    host = (urlparse(database_url).hostname or "").lower()
+    is_prisma = host == "db.prisma.io" or host.endswith(".prisma.io")
+    return None if is_prisma else ConnectionPool.check_connection
+
+
+def _pool_max_size(database_url: str) -> int:
+    """Keep spare direct connections on Prisma Free for backup/admin tools."""
+    host = (urlparse(database_url).hostname or "").lower()
+    is_prisma = host == "db.prisma.io" or host.endswith(".prisma.io")
+    return 3 if is_prisma else 4
+
+
 def pool() -> ConnectionPool:
     global _pool
     if not settings.database_url:
@@ -21,11 +44,11 @@ def pool() -> ConnectionPool:
         _pool = ConnectionPool(
             conninfo=settings.database_url,
             min_size=0,
-            max_size=4,
+            max_size=_pool_max_size(settings.database_url),
             timeout=30,
             max_waiting=16,
             max_idle=60,
-            check=ConnectionPool.check_connection,
+            check=_pool_connection_check(settings.database_url),
             kwargs={"row_factory": dict_row, "connect_timeout": 10, "keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10, "keepalives_count": 3},
             open=True,
         )

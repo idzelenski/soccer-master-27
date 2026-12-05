@@ -25,6 +25,135 @@ document.addEventListener('touchmove', function(event) {
 }, {passive:false});
 const state = { manager: null, save: null, summary: null, clubs: [], leagues: [], tab: 'home', squad: [], fixtures: [], tactics: null, search: '', league: '', clubTotal: 0, clubOffset: 0, calendarMonth: null, calendarRefreshPending: false, selectedCalendarDate: null, calendarSimulation: null, selectedTournamentId: null, selectedOtherTournamentId: null, selectedCupStageByTournament:{}, tacticSlots: [], tacticBench: [], selectedTacticSlot: null, selectedTacticPlayer: null, tacticReserve: [], tacticSettings: {}, tacticFormation: '4-3-3', tabCache: {}, tabLoads: {}, cacheEpoch: 0, preloadStarted: false, creatingSave: false, newsItems: [], marketSearch: '', marketPosition: '', marketFilters: {name:'',nationality:'',club:'',league:'',position:'',contractYear:0,freeAgents:false,ageMin:16,ageMax:50,valueMin:0,valueMax:1000000000,overallMin:40,overallMax:99,potentialMin:40,potentialMax:99}, marketFilterLabels:{}, marketOptions:null, marketSubmitted:false, marketResults:{items:[],total:0} };
 
+const CAREER_API_CACHE_DB = 'sm27-career-api-cache-v1';
+const CAREER_API_CACHE_STORE = 'responses';
+let careerApiCacheDbPromise = null;
+
+function careerApiCacheScope() {
+  const managerId = state.manager?.id;
+  const saveId = state.save?.id;
+  if (managerId === null || managerId === undefined || saveId === null || saveId === undefined) return null;
+  return String(managerId) + ':' + String(saveId);
+}
+
+function careerApiCacheTtl(url) {
+  let parsed;
+  try { parsed = new URL(url, window.location.origin); } catch (_) { return 0; }
+  if (parsed.origin !== window.location.origin) return 0;
+  const path = parsed.pathname;
+  if (path === '/api/dashboard') return 10000;
+  if (path === '/api/squad' || path === '/api/tactics' || path === '/api/fixtures' || path === '/api/tournaments') return 15000;
+  if (/^\/api\/tournaments\/[^/]+$/.test(path)) return 15000;
+  if (path === '/api/news') return 10000;
+  if (path === '/api/season/awards') return 30000;
+  if (path === '/api/market/options') return 3600000;
+  return 0;
+}
+
+function openCareerApiCache() {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (!careerApiCacheDbPromise) {
+    careerApiCacheDbPromise = new Promise(resolve => {
+      let request;
+      try {
+        request = indexedDB.open(CAREER_API_CACHE_DB, 1);
+      } catch (_) {
+        resolve(null);
+        return;
+      }
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(CAREER_API_CACHE_STORE)) {
+          db.createObjectStore(CAREER_API_CACHE_STORE, {keyPath:'key'});
+        }
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+      request.onerror = () => resolve(null);
+      request.onblocked = () => resolve(null);
+    });
+  }
+  return careerApiCacheDbPromise;
+}
+
+async function readCareerApiCache(url, ttlMs) {
+  const scope = careerApiCacheScope();
+  if (!scope) return {hit:false};
+  const db = await openCareerApiCache();
+  if (!db) return {hit:false};
+  const key = scope + '::' + url;
+  return new Promise(resolve => {
+    let request;
+    try {
+      request = db.transaction(CAREER_API_CACHE_STORE, 'readonly')
+        .objectStore(CAREER_API_CACHE_STORE).get(key);
+    } catch (_) {
+      resolve({hit:false});
+      return;
+    }
+    request.onsuccess = () => {
+      const entry = request.result;
+      if (entry && entry.scope === scope && Date.now() - entry.savedAt <= ttlMs) {
+        resolve({hit:true, value:entry.value});
+        return;
+      }
+      resolve({hit:false});
+      if (entry) {
+        try {
+          db.transaction(CAREER_API_CACHE_STORE, 'readwrite')
+            .objectStore(CAREER_API_CACHE_STORE).delete(key);
+        } catch (_) { /* cache cleanup is best-effort */ }
+      }
+    };
+    request.onerror = () => resolve({hit:false});
+  });
+}
+
+async function writeCareerApiCache(url, value) {
+  const scope = careerApiCacheScope();
+  if (!scope) return;
+  const db = await openCareerApiCache();
+  if (!db) return;
+  const key = scope + '::' + url;
+  await new Promise(resolve => {
+    let transaction;
+    try {
+      transaction = db.transaction(CAREER_API_CACHE_STORE, 'readwrite');
+      transaction.objectStore(CAREER_API_CACHE_STORE).put({
+        key, scope, savedAt:Date.now(), value
+      });
+    } catch (_) {
+      resolve();
+      return;
+    }
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => resolve();
+    transaction.onabort = () => resolve();
+  });
+}
+
+async function clearCareerApiCache() {
+  const db = await openCareerApiCache();
+  if (!db) return;
+  await new Promise(resolve => {
+    let transaction;
+    try {
+      transaction = db.transaction(CAREER_API_CACHE_STORE, 'readwrite');
+      transaction.objectStore(CAREER_API_CACHE_STORE).clear();
+    } catch (_) {
+      resolve();
+      return;
+    }
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => resolve();
+    transaction.onabort = () => resolve();
+  });
+}
+
+
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const initials = (value) => String(value || 'SM').split(/[\s-]+/).slice(0,2).map((part) => part[0] || '').join('').toUpperCase();
 const normalizeSearchText = (value) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('ru-RU');
@@ -114,6 +243,14 @@ const toast = (message, error = false) => {
   toastRoot.appendChild(node); setTimeout(() => node.remove(), 3600);
 };
 async function api(url, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  const requestEpoch = state.cacheEpoch;
+  const cacheTtl = method === 'GET' ? careerApiCacheTtl(url) : 0;
+  if (cacheTtl) {
+    const cached = await readCareerApiCache(url, cacheTtl);
+    if (cached.hit && requestEpoch === state.cacheEpoch) return cached.value;
+  }
+
   let response;
   try {
     response = await fetch(url, { credentials: 'same-origin', headers: {'Content-Type':'application/json', ...(options.headers || {})}, ...options });
@@ -131,11 +268,14 @@ async function api(url, options = {}) {
       : (data.detail || `Не удалось выполнить запрос (${response.status}).`);
     throw new Error(message);
   }
-  if ((options.method || 'GET').toUpperCase() !== 'GET') {
+  if (method !== 'GET') {
     state.cacheEpoch += 1;
     state.tabCache = {};
     state.tabLoads = {};
     state.preloadStarted = false;
+    await clearCareerApiCache();
+  } else if (cacheTtl && requestEpoch === state.cacheEpoch) {
+    await writeCareerApiCache(url, data);
   }
   return data;
 }
@@ -159,6 +299,7 @@ function invalidateCareerTabs() {
   state.tabCache = {};
   state.tabLoads = {};
   state.preloadStarted = false;
+  void clearCareerApiCache();
 }
 
 async function preloadCareerTabs() {

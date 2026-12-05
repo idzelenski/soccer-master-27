@@ -73,6 +73,41 @@ def _json_safe_date(value: Any) -> Any:
     return value
 
 
+def _execute_values(
+    conn: Connection,
+    statement_prefix: str,
+    statement_suffix: str,
+    rows: list[tuple[Any, ...]],
+    *,
+    page_size: int = 500,
+    casts: tuple[str, ...] | None = None,
+) -> int:
+    """Execute true multi-row SQL statements in bounded parameter batches.
+
+    Unlike executemany(), each page is one SQL statement/Prisma operation.
+    Keep pages below PostgreSQL's bind-parameter limit.
+    """
+    if not rows:
+        return 0
+    if page_size < 1:
+        raise ValueError("page_size must be positive")
+    column_count = len(rows[0])
+    if column_count < 1 or any(len(row) != column_count for row in rows):
+        raise ValueError("all bulk rows must have the same non-zero column count")
+    row_casts = casts or tuple("" for _ in range(column_count))
+    if len(row_casts) != column_count:
+        raise ValueError("casts must contain one entry per column")
+    row_placeholder = "(" + ",".join(
+        f"%s{row_casts[index]}" for index in range(column_count)
+    ) + ")"
+    for offset in range(0, len(rows), page_size):
+        page = rows[offset:offset + page_size]
+        placeholders = ", ".join(row_placeholder for _ in page)
+        params = tuple(value for row in page for value in row)
+        conn.execute(statement_prefix + placeholders + statement_suffix, params)
+    return len(rows)
+
+
 def _round_kickoff(anchor: date, game_index: int) -> datetime:
     """Spread fixtures across Fri/Sat/Sun, or Tue/Wed/Thu for a midweek round."""
     slot = game_index % 3
@@ -6825,14 +6860,21 @@ def advance_individual_training(
         ))
 
     if updates:
-        with conn.cursor() as cursor:
-            cursor.executemany(
-                """UPDATE players SET training_focus=%s,attributes=%s,overall=%s,market_value=%s,
-                          secondary_positions=%s,training_progress=%s,training_last_date=%s,
-                          original_data=%s,updated_at=now()
-                   WHERE id=%s AND game_state_id=%s""",
-                updates,
-            )
+        _execute_values(
+            conn,
+            """UPDATE players p
+               SET training_focus=v.training_focus,attributes=v.attributes,overall=v.overall,
+                   market_value=v.market_value,secondary_positions=v.secondary_positions,
+                   training_progress=v.training_progress,training_last_date=v.training_last_date,
+                   original_data=v.original_data,updated_at=now()
+               FROM (VALUES """,
+            """) AS v(training_focus,attributes,overall,market_value,secondary_positions,
+                      training_progress,training_last_date,original_data,player_id,game_state_id)
+               WHERE p.id=v.player_id::uuid AND p.game_state_id=v.game_state_id::uuid""",
+            updates,
+            page_size=500,
+            casts=("", "::jsonb", "", "", "", "", "", "::jsonb", "", ""),
+        )
     return len(updates)
 
 
@@ -7069,15 +7111,20 @@ def update_player_season_development(
         overall_change_total += overall_delta
 
     if updates:
-        with conn.cursor() as cursor:
-            cursor.executemany(
-                """UPDATE players
-                   SET age=%s,potential=%s,overall=%s,attributes=%s,
-                       market_value=%s,market_value_source=%s,growth_progress=%s,
-                       original_data=%s,updated_at=now()
-                   WHERE id=%s AND game_state_id=%s""",
-                updates,
-            )
+        _execute_values(
+            conn,
+            """UPDATE players p
+               SET age=v.age,potential=v.potential,overall=v.overall,attributes=v.attributes,
+                   market_value=v.market_value,market_value_source=v.market_value_source,
+                   growth_progress=v.growth_progress,original_data=v.original_data,updated_at=now()
+               FROM (VALUES """,
+            """) AS v(age,potential,overall,attributes,market_value,market_value_source,
+                      growth_progress,original_data,player_id,game_state_id)
+               WHERE p.id=v.player_id::uuid AND p.game_state_id=v.game_state_id::uuid""",
+            updates,
+            page_size=500,
+            casts=("", "", "", "::jsonb", "", "", "", "::jsonb", "", ""),
+        )
     return {
         "players": len(updates),
         "overall_change": overall_change_total,
@@ -8143,14 +8190,18 @@ def update_players_after_matchday(
         total_overall_change += new_overall - overall
 
     if updates:
-        with conn.cursor() as cursor:
-            cursor.executemany(
-                """UPDATE players
-                   SET overall=%s,attributes=%s,market_value=%s,market_value_source=%s,
-                       original_data=%s,updated_at=now()
-                   WHERE id=%s AND game_state_id=%s""",
-                updates,
-            )
+        _execute_values(
+            conn,
+            """UPDATE players p
+               SET overall=v.overall,attributes=v.attributes,market_value=v.market_value,
+                   market_value_source=v.market_value_source,original_data=v.original_data,updated_at=now()
+               FROM (VALUES """,
+            """) AS v(overall,attributes,market_value,market_value_source,original_data,player_id,game_state_id)
+               WHERE p.id=v.player_id::uuid AND p.game_state_id=v.game_state_id::uuid""",
+            updates,
+            page_size=500,
+            casts=("", "::jsonb", "", "", "::jsonb", "::uuid", "::uuid"),
+        )
     bonus_rows = conn.execute(
         """SELECT p.club_id,
                   sum(CASE WHEN p.appearance_bonus_threshold=0 AND s.minutes_played>0 THEN p.appearance_bonus ELSE 0 END
@@ -9820,39 +9871,50 @@ def simulate_matchday(
     persist_started = time.perf_counter()
     if completed:
         if detail_write_batch["injuries"]:
-            with conn.cursor() as cursor:
-                cursor.executemany(
-                    """UPDATE players SET injury_type=%s,injury_until=%s,updated_at=now()
-                       WHERE id=%s AND (injury_until IS NULL OR injury_until<=%s)""",
-                    detail_write_batch["injuries"],
-                )
+            _execute_values(
+                conn,
+                """UPDATE players p
+                   SET injury_type=v.injury_type,injury_until=v.injury_until,updated_at=now()
+                   FROM (VALUES """,
+                """) AS v(injury_type,injury_until,player_id,match_date)
+                   WHERE p.id=v.player_id::uuid
+                     AND (p.injury_until IS NULL OR p.injury_until<=v.match_date)""",
+                detail_write_batch["injuries"],
+                page_size=500,
+                casts=("", "", "::uuid", ""),
+            )
         if detail_write_batch["player_stats"]:
-            with conn.cursor() as cursor:
-                cursor.executemany(
-                    """INSERT INTO fixture_player_stats (
-                           game_state_id,fixture_id,tournament_id,club_id,player_id,minutes_played,rating,
-                           goals,assists,shots,shots_on_target,passes,accurate_passes,tackles,interceptions,
-                           key_passes,yellow_cards,red_cards,saves,clean_sheet,is_mvp,is_estimate
-                       ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                       ON CONFLICT (fixture_id,player_id) DO UPDATE SET
-                           minutes_played=EXCLUDED.minutes_played,rating=EXCLUDED.rating,
-                           goals=EXCLUDED.goals,assists=EXCLUDED.assists,shots=EXCLUDED.shots,
-                           shots_on_target=EXCLUDED.shots_on_target,passes=EXCLUDED.passes,
-                           accurate_passes=EXCLUDED.accurate_passes,tackles=EXCLUDED.tackles,
-                           interceptions=EXCLUDED.interceptions,key_passes=EXCLUDED.key_passes,
-                           yellow_cards=EXCLUDED.yellow_cards,red_cards=EXCLUDED.red_cards,
-                           saves=EXCLUDED.saves,clean_sheet=EXCLUDED.clean_sheet,is_mvp=EXCLUDED.is_mvp,
-                           is_estimate=false""",
-                    detail_write_batch["player_stats"],
-                )
+            _execute_values(
+                conn,
+                """INSERT INTO fixture_player_stats (
+                       game_state_id,fixture_id,tournament_id,club_id,player_id,minutes_played,rating,
+                       goals,assists,shots,shots_on_target,passes,accurate_passes,tackles,interceptions,
+                       key_passes,yellow_cards,red_cards,saves,clean_sheet,is_mvp,is_estimate
+                   ) VALUES """,
+                """ ON CONFLICT (fixture_id,player_id) DO UPDATE SET
+                       minutes_played=EXCLUDED.minutes_played,rating=EXCLUDED.rating,
+                       goals=EXCLUDED.goals,assists=EXCLUDED.assists,shots=EXCLUDED.shots,
+                       shots_on_target=EXCLUDED.shots_on_target,passes=EXCLUDED.passes,
+                       accurate_passes=EXCLUDED.accurate_passes,tackles=EXCLUDED.tackles,
+                       interceptions=EXCLUDED.interceptions,key_passes=EXCLUDED.key_passes,
+                       yellow_cards=EXCLUDED.yellow_cards,red_cards=EXCLUDED.red_cards,
+                       saves=EXCLUDED.saves,clean_sheet=EXCLUDED.clean_sheet,is_mvp=EXCLUDED.is_mvp,
+                       is_estimate=false""",
+                detail_write_batch["player_stats"],
+                page_size=500,
+                casts=("::uuid", "::uuid", "::uuid", "::uuid", "::uuid") + tuple("" for _ in range(17)),
+            )
         if detail_write_batch["events"]:
-            with conn.cursor() as cursor:
-                cursor.executemany(
-                    """INSERT INTO match_events
-                           (fixture_id,minute,event_type,club_id,player_id,assist_player_id,detail)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-                    detail_write_batch["events"],
-                )
+            _execute_values(
+                conn,
+                """INSERT INTO match_events
+                       (fixture_id,minute,event_type,club_id,player_id,assist_player_id,detail)
+                   VALUES """,
+                "",
+                detail_write_batch["events"],
+                page_size=500,
+                casts=("::uuid", "", "", "::uuid", "::uuid", "::uuid", "::jsonb"),
+            )
         # Persist scores in one SQL statement for the complete batch.
         placeholders=", ".join(["(%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)"]*len(fixture_updates))
         fixture_params=[value for row in fixture_updates for value in row]

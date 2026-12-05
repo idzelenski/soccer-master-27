@@ -165,7 +165,7 @@ def test_individual_training_has_monthly_progress_and_role_specific_attributes()
     assert "attributes[secondary] = min(99" in training
     assert "rng.random() < 0.06" in training
     assert "rng.random() < 0.005" in training
-    assert "cursor.executemany(" in training
+    assert "_execute_values(" in training
     assert "training_last_date<=%s::date-interval '28 days'" in training
     assert "training_focus IS NULL" in training
     assert "save-individual-training" in js
@@ -326,8 +326,9 @@ def test_world_domestic_leagues_and_uefa_match_dates_are_complete():
     )[0]
     assert "club_id<>%s::uuid" in training
     assert 'keeper_focuses = ("diving","handling","kicking","reflexes","positioning")' in training
-    assert 'UPDATE players SET training_focus=%s,attributes=%s,overall=%s' in training
-    assert "cursor.executemany(" in training
+    assert 'SET training_focus=v.training_focus,attributes=v.attributes,overall=v.overall' in training
+    assert 'FROM (VALUES ' in training
+    assert "_execute_values(" in training
 
 
 
