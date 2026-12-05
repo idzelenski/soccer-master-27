@@ -988,3 +988,9 @@
 - No migration SQL applied to the new Prisma DB; existing Neon remains inaccessible (402 quota exceeded). Historical Neon branch `main_old_2026-11-30T16:52:00Z` has no endpoint (404 endpoint not found) and cannot serve as a current backup through MCP.
 - Production remains unchanged on Render's last confirmed live deploy `d4a88be...`; Render autoDeploy is enabled, but latest deployment list still shows the previous failed update due Neon quota and does not show a live deployment of merge commit.
 - Continue only after a full Neon pg_dump/backup is possible; do not reconstruct an assumed base schema or move live careers without a verified dump/restore.
+
+
+## 2026-12-05 — Prisma Stage table inventory approval pending
+- Подана новая заявка Prisma approval `dl4hfg5ktn4dah0eat2iarvm` на один read-only SQL запрос к `information_schema.tables` в отдельной Stage DB `db_ipsdomxiom26810rbcr6sft1`.
+- Запрос перечисляет пользовательские схемы/таблицы; он не изменяет данные, схему, миграции или настройки БД. Prisma требует явного решения владельца workspace; до статуса approved запрос не выполняется.
+- Neon production, Render production и карьеры пользователей не затрагивались. Следующий шаг после approval — получить и проверить фактический список таблиц, затем оценить bootstrap/restore-путь без догадок.
