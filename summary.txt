@@ -1034,3 +1034,8 @@
 - GitHub Actions run #627 for the PR commit `1f1e564e07dfd2bd50f2c7396ea3c6ec369ea28d` was in progress at last check; wait for success before merge.
 - Requested Prisma schema-change approval `gsc6g0b5hcu043ocuyufmc69` to apply this bootstrap SQL to the isolated, empty Stage DB `db_ipsdomxiom26810rbcr6sft1` / project `proj_hv4v9i2r5esj3u0asnp1860o`. Approval is pending; URL is Prisma Console > Settings > Agents > Approvals. No DDL has been applied yet.
 - Production Neon, Render environment, and production careers have not been changed. After Stage approval, validate the bootstrap by applying migrations, running the catalog import, starting the app against Stage, and checking core endpoints before any Render switch. Since careers can reset, create a fresh manager/career only after the clean DB is verified.
+
+
+## 2026-12-05 — clean-install bootstrap CI passed
+- PR #24 branch `sm27/prisma-bootstrap`, commit `1f1e564e07dfd2bd50f2c7396ea3c6ec369ea28d`: GitHub Actions run #627 completed successfully. Steps passed: Python compileall, `pytest -q`, and `node --check app/static/app.js`.
+- Passing unit/compile CI does not yet verify SQL against a live database. The requested Prisma schema-update approval `gsc6g0b5hcu043ocuyufmc69` remains pending; no Stage DDL has been applied. Do not merge or switch Render until Stage SQL succeeds and app/catalog smoke tests pass.
