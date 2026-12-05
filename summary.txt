@@ -938,3 +938,10 @@
 - Добавлены `tests/test_indexeddb_career_cache.py`: scope manager/save, allowlist, отсутствие опасных endpoint, invalidation; CI run #625 для SHA `386597407364600e715262f98a5c4bf8705f2939`: compileall success, `pytest -q` 344 passed, node JS syntax check success.
 - PR #23 остаётся open, GitHub `mergeable=true`; latest head `386597407364600e715262f98a5c4bf8705f2939`. В main изменения приложения не перенесены, Render production не деплоился.
 - Текущая Prisma approval request `mlhzi8oaihmnygig4iejkxbi` pending, тестовая DB не создана. Не менять production до тестовой БД, backup Neon, измерения Queries/Operations и подтверждённого restore.
+
+
+## 2026-12-05 — Prisma approval и создание stage DB
+- Пользователь подтвердил запрос Prisma approval `mlhzi8oaihmnygig4iejkxbi`; статус проверен через Prisma API: `approved`, решение принято 2026-12-05T09:10:18Z.
+- Создана отдельная бесплатная тестовая Prisma Postgres DB `soccer-master-27-stage`; повторная проверка списка баз workspace подтвердила `status=ready`, регион `eu-central-1` (Frankfurt), project `soccer-master-27-stage`, DB ID `db_ipsdomxiom26810rbcr6sft1`.
+- Создание stage DB не меняло Render `DATABASE_URL`, Neon production или пользовательские карьеры. Схема и данные пока не импортированы; production switch не выполнялся.
+- Следующий безопасный шаг: получить независимый backup/экспорт Neon после восстановления доступа, затем применить миграции и тестовую копию в stage; проверить restore и измерить реальные Prisma operations на симуляции/навигации до решения о production migration. Сохранять лимит Free с запасом 25–30%; не утверждать достаточность квоты без измерения.
