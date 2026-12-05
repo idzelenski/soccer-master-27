@@ -299,7 +299,11 @@ async def lifespan(_: FastAPI):
                        FROM sm27_rpl_transfermarkt_import_state
                        WHERE import_key='rpl-2026-27'"""
                 ).fetchone()
-                if not rpl_state or (rpl_state["status"] != "succeeded" and rpl_state["retryable"]):
+                if (
+                    not rpl_state
+                    or rpl_state["status"] == "failed"
+                    or (rpl_state["status"] != "succeeded" and rpl_state["retryable"])
+                ):
                     conn.execute(
                         """INSERT INTO sm27_rpl_transfermarkt_import_state
                                (import_key,status,attempted_at,finished_at,error_message)
