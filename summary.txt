@@ -1063,3 +1063,10 @@
 - Его первый build установил зависимости, затем ожидаемо завершился ошибкой `DATABASE_URL is required`; ни миграции, ни импорт не запускались. Ошибка подтверждена Render build logs. Нужно вручную добавить Stage direct connection string в Environment этого сервиса, изменить команды: Build `pip install -r requirements.txt`; Start `python -m scripts.import_catalog && uvicorn app.main:app --host 0.0.0.0 --port $PORT`. После сохранения выполнить deploy; проверить, что importer и migrations завершились, затем smoke-test приложения.
 - Production Render service, его DATABASE_URL, Neon production и пользовательские карьеры не менялись. Не переключать production, пока Stage import/startup и API smoke tests не пройдены.
 - Попытка отправить Render feedback о несоответствии схемы create_cron_job завершилась `Feedback limit reached`; отчёт не был принят. Не повторять.
+
+
+## 2026-12-05 — Prisma Console connection-string retrieval clarification
+- Prisma's official Postgres docs confirm that the Console names credentials it generates `console-connection-string`; the Connection strings table only identifies each credential by its masked value/last four characters. The credential value is shown in the generation flow, not by opening a table row.
+- The user currently sees named API-created entries `sm27-stage-render-bootstrap` and `sm27-stage-render-bootstrap-2`, plus Console-generated `console-connection-string` (hint ending `wgio`). Do not treat `Prisma Postgres API Key` as a PostgreSQL URL.
+- To obtain a copyable URL, return to the Stage database overview, choose **Connect to your database** → **Generate new connection string**, then immediately copy the **Direct** TCP URL from the result view. Do not expect the masked Connection strings table row to reveal it later. The correct host for SM27's direct connection/advisory-lock migration path is `db.prisma.io` (not `pooled.db.prisma.io`).
+- Until the user adds this direct URL as `DATABASE_URL` on temporary Render service `sm27-stage-bootstrap`, Stage migrations/import have not run. Production Render/Neon remain unchanged.
