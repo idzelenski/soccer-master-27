@@ -876,3 +876,11 @@
 - Updated both `app/static/app.js` and `app/static/app.css` cache-busting query strings in `app/static/index.html` with `fix7=sm27-season-calendar-registration-transfer-20261203`, ensuring returning browsers request the changed assets instead of reusing stale cached JavaScript/CSS.
 - Final Render deploy `dep-dc8tlt3rjlhs739aevng` for commit `d4a88be0676c4d27eae868144e7fce218c024184` reached `live` at 2026-12-03 21:12:12 UTC. Application startup completed, Uvicorn listened on `0.0.0.0:10000`, the platform smoke test returned `GET /` → `200 OK`, and no error-level logs appeared in the deployment window.
 - Final app code remains covered by successful CI run `47203187850` (325 pytest tests, Python compileall, Node syntax check). The final commit after that run only changed static asset query strings and was deployed successfully.
+
+
+## 2026-12-05 — регистрация, трансферы, календарь и награды
+- Исправления Soccer Master 27: регистрация тренера использует полный каталог национальностей FIFA + ISO/pycountry, включая Англию, Шотландию, Уэльс и Северную Ирландию; новое денежное предложение начинается с 0, автоматическая подсказка о требуемой сумме удаляется; входящие предложения ИИ исключают игроков, перешедших менее шести месяцев назад.
+- Исправляется сопоставление EA FC 27: совпадение по имени/позиции без подтверждения клуба запрещено, каждый EA player ID назначается не более чем одной записи каталога. Это предотвращает повторное появление одинаковых рейтингов у тёзок при следующем импорте.
+- Сезонный rollover ограничивает старые матчи фактической датой окончания сезона; остаточные матчи старого сезона после 30 июня не блокируют переход; уже созданное расписание нового сезона считается существующим, а не причиной ошибки.
+- Ежегодные игровые награды сохраняются в таблице наград и новостях: «Золотой мяч» 26 октября (Копа, Яшин, Герд Мюллер, лучший плеймейкер и вратарь при наличии кандидатов), «Золотая бутса» 1 января за предыдущий календарный год.
+- Проверка Neon пока недоступна: проект `orange-dawn-68378257`, база `soccery27` вернула HTTP 402 (превышена квота). Поэтому существующие строки уже открытых карьер и каталога напрямую не проверены и не очищены; исправление импорта предотвращает повторное назначение общего FC 27 ID. CI и Render deploy требуется подтвердить после коммита.

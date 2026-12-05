@@ -3102,6 +3102,25 @@ def health() -> dict | JSONResponse:
         )
 
 
+@app.get("/api/catalog/nationalities")
+def catalog_nationalities() -> dict:
+    """Return all English country names and football-specific national teams."""
+    names = {str(value).strip() for value in FIFA_NATIONALITY_CODE_NAMES.values() if str(value).strip()}
+    names.update(str(value).strip() for value in NATIONALITY_FLAG_NAMES.values() if str(value).strip())
+    try:
+        import pycountry
+        for country in pycountry.countries:
+            names.add(canonical_nationality_name(country.alpha_2) or country.name)
+    except ImportError:
+        pass
+    names.update({
+        "England", "Scotland", "Wales", "Northern Ireland", "Kosovo",
+        "Curaçao", "Faroe Islands", "Hong Kong", "Macao", "Taiwan",
+        "Palestine", "Puerto Rico", "New Caledonia", "French Guiana", "Martinique",
+    })
+    return {"items": sorted((name for name in names if name), key=str.casefold)}
+
+
 @app.post("/api/auth/register")
 def register(body: RegisterIn, response: Response, conn: Connection = Depends(db_dep)) -> dict:
     if len(body.password) < 8 or not re.search(r"[A-Za-zА-Яа-я]", body.password) or not re.search(r"\d", body.password):
@@ -9502,6 +9521,7 @@ def process_career_transfer_market(
                LEFT JOIN sm27_club_pool pool ON pool.source_id=c.external_id
                WHERE p.game_state_id=%s AND p.club_id=%s
                  AND p.market_value>=250000
+                 AND (p.last_transfer_date IS NULL OR p.last_transfer_date<=%s-interval '6 months')
                  AND (SELECT count(*) FROM players x
                       WHERE x.game_state_id=p.game_state_id AND x.club_id=p.club_id)>16
                  AND NOT EXISTS (
@@ -9514,7 +9534,7 @@ def process_career_transfer_market(
                    + GREATEST(0,p.potential-p.overall)*0.9
                    + p.overall*0.12 + random()*12
                ) DESC LIMIT 30""",
-            (game_state_id, managed_club_id),
+            (game_state_id, managed_club_id, game_date),
         ).fetchall()
         random.shuffle(managed_players)
         bidder_created = False
@@ -9989,47 +10009,141 @@ def simulate_matchday(
     return completed,manager_results
 
 
+def _record_calendar_player_awards(
+    conn: Connection, game_state_id: str, award_date: date,
+    period_start: date, award_type: str,
+) -> list[dict]:
+    """Record annual player awards from completed matches before the ceremony date."""
+    rows=conn.execute(
+        """SELECT p.id,p.external_id,p.name,p.position,max(p.age)::int AS age,
+                  (array_agg(s.club_id ORDER BY f.match_date DESC,f.id DESC))[1] AS club_id,
+                  coalesce(sum(s.minutes_played),0)::int AS minutes_played,
+                  coalesce(sum(s.goals),0)::int AS goals,
+                  coalesce(sum(s.assists),0)::int AS assists,
+                  coalesce(sum(s.saves),0)::int AS saves,
+                  count(*) FILTER (WHERE s.clean_sheet AND s.minutes_played>0)::int AS clean_sheets,
+                  avg(s.rating)::float AS average_rating
+           FROM fixture_player_stats s
+           JOIN fixtures f ON f.id=s.fixture_id AND f.game_state_id=s.game_state_id
+           JOIN players p ON p.id=s.player_id AND p.game_state_id=s.game_state_id
+           WHERE s.game_state_id=%s AND f.status='completed'
+             AND f.match_date::date>=%s AND f.match_date::date<=%s
+             AND s.minutes_played>0
+           GROUP BY p.id,p.external_id,p.name,p.position""",
+        (game_state_id,period_start,award_date),
+    ).fetchall()
+    players=[dict(row) for row in rows]
+    if not players:
+        return []
+    played=[p for p in players if int(p.get("minutes_played") or 0)>=450 and p.get("average_rating") is not None]
+    scorers=[p for p in players if int(p.get("goals") or 0)>0]
+    playmakers=[p for p in players if int(p.get("assists") or 0)>0]
+    keepers=[p for p in played if str(p.get("position") or "").upper()=="GK"]
+    young=[p for p in played if int(p.get("age") or 99)<=21 and int(p.get("minutes_played") or 0)>=900]
+
+    def form_score(p: dict) -> float:
+        return (
+            float(p.get("average_rating") or 0)*10
+            +int(p.get("goals") or 0)*0.28
+            +int(p.get("assists") or 0)*0.18
+            +min(1.5,int(p.get("minutes_played") or 0)/6000)
+        )
+
+    def keeper_score(p: dict) -> float:
+        return (
+            float(p.get("average_rating") or 0)*10
+            +int(p.get("clean_sheets") or 0)*0.35
+            +int(p.get("saves") or 0)*0.025
+        )
+
+    awards: list[tuple[str,str,dict,float]]=[]
+    if award_type=="golden_boot":
+        if scorers:
+            winner=max(scorers,key=lambda p:(int(p["goals"]),float(p.get("average_rating") or 0),int(p["minutes_played"])))
+            awards.append(("golden_boot","Золотая бутса",winner,float(winner["goals"])))
+    else:
+        if played:
+            winner=max(played,key=lambda p:(form_score(p),int(p["minutes_played"])))
+            awards.append(("ballon_dor","Золотой мяч",winner,form_score(winner)))
+        if young:
+            winner=max(young,key=lambda p:(form_score(p),int(p["minutes_played"])))
+            awards.append(("kopa_trophy","Трофей Копа",winner,form_score(winner)))
+        if keepers:
+            winner=max(keepers,key=lambda p:(keeper_score(p),int(p["minutes_played"])))
+            awards.append(("yashin_trophy","Трофей Яшина",winner,keeper_score(winner)))
+        if scorers:
+            winner=max(scorers,key=lambda p:(int(p["goals"]),float(p.get("average_rating") or 0),int(p["minutes_played"])))
+            awards.append(("gerd_muller_trophy","Трофей Герда Мюллера",winner,float(winner["goals"])))
+        if playmakers:
+            winner=max(playmakers,key=lambda p:(int(p["assists"]),float(p.get("average_rating") or 0),int(p["minutes_played"])))
+            awards.append(("playmaker_of_the_year","Лучший плеймейкер",winner,float(winner["assists"])))
+        if keepers:
+            winner=max(keepers,key=lambda p:(keeper_score(p),int(p["minutes_played"])))
+            awards.append(("goalkeeper_of_the_year","Лучший вратарь",winner,keeper_score(winner)))
+
+    saved=[]
+    for code,label,winner,score in awards:
+        details={
+            "award":label,"award_title":label,"ceremony_date":award_date.isoformat(),
+            "average_rating":round(float(winner.get("average_rating") or 0),2),
+            "minutes_played":int(winner.get("minutes_played") or 0),
+            "goals":int(winner.get("goals") or 0),"assists":int(winner.get("assists") or 0),
+            "saves":int(winner.get("saves") or 0),"clean_sheets":int(winner.get("clean_sheets") or 0),
+        }
+        inserted=conn.execute(
+            """INSERT INTO sm27_season_awards
+               (game_state_id,season,player_id,club_id,award_code,score,details)
+               VALUES (%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (game_state_id,season,award_code) DO NOTHING
+               RETURNING id""",
+            (game_state_id,str(award_date.year),winner["id"],winner.get("club_id"),code,score,Jsonb(details)),
+        ).fetchone()
+        if not inserted:
+            continue
+        conn.execute(
+            """INSERT INTO sm27_news_items
+               (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
+               VALUES (%s,%s,'tournament',%s,%s,%s,%s)
+               ON CONFLICT (game_state_id,event_key) DO NOTHING""",
+            (game_state_id,f"calendar-award:{award_date.isoformat()}:{code}",
+             winner["name"]+" — "+label+"!",
+             f"{winner['name']} получил(а) награду «{label}». Церемония состоялась {award_date.strftime('%d.%m.%Y')}.",
+             award_date,winner.get("external_id")),
+        )
+        saved.append({"award_code":code,"award_title":label,"name":winner["name"]})
+    return saved
+
+
 def publish_2026_ballondor_news(
     conn: Connection, game_state_id: str, game_date: date, season: str,
 ) -> int:
-    """Publish all official 2026 Ballon d'Or ceremony awards on 30 October in-game."""
-    ceremony_date=date(2026,10,30)
-    event_date=ceremony_date
-    if str(season)!="2026/27" or game_date<ceremony_date:
-        return 0
-    winners = [
-        ("ballon-dor-men","Мужской «Золотой мяч»","Harry Kane","FC Bayern München"),
-        ("ballon-dor-women","Женский «Золотой мяч»","Alexia Putellas","FC Barcelona / London City Lionesses"),
-        ("kopa-men","Трофей Копа (мужчины)","Lamine Yamal","FC Barcelona"),
-        ("kopa-women","Трофей Копа (женщины)","Vicky López","FC Barcelona"),
-        ("yashin-men","Трофей Яшина (мужчины)","Unai Simón","Athletic Club"),
-        ("yashin-women","Трофей Яшина (женщины)","Cata Coll","FC Barcelona"),
-        ("cruyff-men","Трофей Жоана Кройфа (мужчины)","Luis de la Fuente","Сборная Испании"),
-        ("cruyff-women","Трофей Жоана Кройфа (женщины)","Pere Romeu","FC Barcelona"),
-        ("club-men","Лучший мужской клуб года","Paris Saint-Germain","France"),
-        ("club-women","Лучший женский клуб года","FC Barcelona","Spain"),
-        ("gerd-muller-men","Трофей Герда Мюллера (мужчины)","Harry Kane","FC Bayern München"),
-        ("gerd-muller-women","Трофей Герда Мюллера (женщины)","Charlyn Corral","CF Pachuca"),
-        ("socrates","Премия Сократеса","Bukayo Saka","Arsenal FC"),
-    ]
-    rows=[
-        (
-            game_state_id,"ballondor-2026:"+code,"tournament",
-            f"Ballon d'Or 2026 — {label}: {winner}",
-            f"{label}: {winner} ({club}). Награда вручена на церемонии 26 октября 2026 года.",
-            event_date,None,
-        )
-        for code,label,winner,club in winners
-    ]
-    with conn.cursor() as cursor:
-        cursor.executemany(
-            """INSERT INTO sm27_news_items
-               (game_state_id,event_key,category,headline,body,occurred_on,player_source_id)
-               VALUES (%s,%s,%s,%s,%s,%s,%s)
-               ON CONFLICT (game_state_id,event_key) DO NOTHING""",
-            rows,
-        )
-    return len(rows)
+    """Publish Ballon d'Or awards on 26 October and the Golden Boot on 1 January."""
+    start_year=int(str(season or game_date.year)[:4])
+    published=0
+    for year in range(start_year,game_date.year+1):
+        boot_date=date(year,1,1)
+        if year>start_year and boot_date<=game_date:
+            exists=conn.execute(
+                """SELECT 1 FROM sm27_season_awards
+                   WHERE game_state_id=%s AND season=%s AND award_code='golden_boot' LIMIT 1""",
+                (game_state_id,str(year)),
+            ).fetchone()
+            if not exists:
+                published+=len(_record_calendar_player_awards(
+                    conn,game_state_id,boot_date,date(year-1,1,1),"golden_boot"
+                ))
+        ceremony_date=date(year,10,26)
+        if ceremony_date<=game_date:
+            exists=conn.execute(
+                """SELECT 1 FROM sm27_season_awards
+                   WHERE game_state_id=%s AND season=%s AND award_code='ballon_dor' LIMIT 1""",
+                (game_state_id,str(year)),
+            ).fetchone()
+            if not exists:
+                published+=len(_record_calendar_player_awards(
+                    conn,game_state_id,ceremony_date,ceremony_date-timedelta(days=365),"ballon_dor"
+                ))
+    return published
 
 
 def finalize_season_awards(conn: Connection, game_state_id: str, season: str) -> list[dict]:
@@ -10066,28 +10180,20 @@ def finalize_season_awards(conn: Connection, game_state_id: str, season: str) ->
             int(p["minutes_played"] or 0),
         ),
     )
-    scorers = [p for p in candidates if int(p.get("goals") or 0)>0]
     playmakers = [p for p in candidates if int(p.get("assists") or 0)>0]
     keepers = [
         p for p in played
         if str(p.get("position") or "").upper()=="GK"
     ]
-    ballon_score=(
+    season_player_score=(
         float(player_of_season["average_rating"])*10
         +int(player_of_season["goals"] or 0)*0.28
         +int(player_of_season["assists"] or 0)*0.18
         +min(1.5,int(player_of_season["minutes_played"] or 0)/6000)
     )
     awards = [
-        ("player_of_the_season","Игрок сезона",player_of_season,ballon_score),
+        ("player_of_the_season","Игрок сезона",player_of_season,season_player_score),
     ]
-    # The 2026 Ballon d'Or ceremony has fixed real-world winners, published as news.
-    # Only seasons from 2027/28 onward use the save's simulated award calculation.
-    if str(season)!="2026/27":
-        awards.insert(0,("ballon_dor","Золотой мяч",player_of_season,ballon_score))
-    if scorers:
-        winner=max(scorers,key=lambda p:(int(p["goals"]),float(p.get("average_rating") or 0),int(p["minutes_played"])))
-        awards.append(("golden_boot","Лучший бомбардир",winner,float(winner["goals"])))
     if playmakers:
         winner=max(playmakers,key=lambda p:(int(p["assists"]),float(p.get("average_rating") or 0),int(p["minutes_played"])))
         awards.append(("playmaker_of_the_season","Лучший ассистент",winner,float(winner["assists"])))
@@ -10472,6 +10578,12 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
     lock_manager_for_simulation(conn, str(manager["id"]))
     save = require_save(conn, str(manager["id"]))
     current_date = save["game_date"].date() if isinstance(save["game_date"],datetime) else save["game_date"]
+    calendar_year_season=bool((save.get("game_settings") or {}).get("calendar_year_season"))
+    season_start_year=int(str(save.get("season") or "2026/27")[:4])
+    season_end_date=(
+        date(season_start_year,12,31) if calendar_year_season
+        else date(season_start_year+1,6,30)
+    )
     publish_2026_ballondor_news(
         conn,str(save["id"]),current_date,str(save.get("season") or "")
     )
@@ -10489,19 +10601,46 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
                  (SELECT min(f.match_date::date) FROM fixtures f
                   WHERE f.game_state_id=%s AND f.season=%s AND f.status='scheduled'
                     AND f.match_date>=%s::date
+                    AND f.match_date::date<=%s::date
                     AND (f.home_club_id=%s OR f.away_club_id=%s)),
                  (SELECT min(f.match_date::date) FROM fixtures f
                   WHERE f.game_state_id=%s AND f.season=%s AND f.status='scheduled'
-                    AND f.match_date>=%s::date)
+                    AND f.match_date>=%s::date AND f.match_date::date<=%s::date)
                ) AS match_date""",
         (
-            save["id"],save.get("season"),current_date,save["managed_club_id"],save["managed_club_id"],
-            save["id"],save.get("season"),current_date,
+            save["id"],save.get("season"),current_date,season_end_date,
+            save["managed_club_id"],save["managed_club_id"],
+            save["id"],save.get("season"),current_date,season_end_date,
         ),
     ).fetchone()
+    upcoming_award_date=min(
+        (
+            candidate
+            for year in (current_date.year,current_date.year+1)
+            for candidate in (date(year,1,1),date(year,10,26))
+            if candidate>current_date and candidate<=season_end_date
+        ),
+        default=None,
+    )
+    if upcoming_award_date and (
+        not next_round or upcoming_award_date<next_round["match_date"]
+    ):
+        conn.execute(
+            """UPDATE game_states SET game_date=%s,simulation_cursor=%s,
+                      last_autosave_at=now(),updated_at=now() WHERE id=%s""",
+            (upcoming_award_date,upcoming_award_date,save["id"]),
+        )
+        award_count=publish_2026_ballondor_news(
+            conn,str(save["id"]),upcoming_award_date,str(save.get("season") or "")
+        )
+        return {
+            "ok":True,"award_date":upcoming_award_date.isoformat(),
+            "awards_published":True,"awards_count":award_count,
+            "matches_simulated":0,"results":[],"manager_result":None,
+        }
+
     if not next_round:
-        calendar_year_season=bool((save.get("game_settings") or {}).get("calendar_year_season"))
-        current_year=int(str(save.get("season") or "2026/27")[:4])
+        current_year=season_start_year
         next_year=current_year+1
         current_season=str(save.get("season") or "2026/27")
         next_season=str(next_year) if calendar_year_season else f"{next_year}/{(next_year+1)%100:02d}"
@@ -10549,6 +10688,7 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
             (save["id"],next_season),
         ).fetchall()
         created_competitions=0
+        scheduled_competitions=0
         for competition in next_competitions:
             competition_type=str(competition.get("tournament_type") or "").lower()
             if competition_type!="league":
@@ -10560,6 +10700,16 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
                     first_day,int(comp_format.get("matches_per_team") or 8),
                 )
                 created_competitions+=1 if created else 0
+                if created:
+                    scheduled_competitions+=1
+                else:
+                    existing_phase=conn.execute(
+                        """SELECT count(*)::int AS n FROM fixtures
+                           WHERE game_state_id=%s AND tournament_id=%s AND season=%s""",
+                        (save["id"],competition["tournament_id"],next_season),
+                    ).fetchone()
+                    if int(existing_phase["n"] or 0)>0:
+                        scheduled_competitions+=1
                 continue
             existing_fixtures=conn.execute(
                 """SELECT count(*)::int AS n FROM fixtures
@@ -10567,6 +10717,7 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
                 (save["id"],competition["tournament_id"],next_season),
             ).fetchone()
             if int(existing_fixtures["n"] or 0)>0:
+                scheduled_competitions+=1
                 continue
             clubs=conn.execute(
                 """SELECT c.id,c.name,c.reputation
@@ -10583,7 +10734,8 @@ def advance_game(manager: dict = Depends(manager_dep), conn: Connection = Depend
                 [dict(club) for club in clubs],season=next_season,start_date=first_day,
             )
             created_competitions+=1
-        if created_competitions==0:
+            scheduled_competitions+=1
+        if scheduled_competitions==0:
             raise HTTPException(status_code=409,detail="Не удалось создать расписание ни для одной лиги следующего сезона")
         reschedule_fixtures_with_rest(conn,str(save["id"]),first_day,next_season)
         conn.execute(
@@ -10675,8 +10827,9 @@ def advance_game_to_date(
 
         remaining=conn.execute(
             """SELECT count(*)::int AS n FROM fixtures
-               WHERE game_state_id=%s AND season=%s AND status='scheduled'""",
-            (save["id"],save["season"]),
+               WHERE game_state_id=%s AND season=%s AND status='scheduled'
+                 AND match_date::date<=%s""",
+            (save["id"],save["season"],season_end),
         ).fetchone()
         if int(remaining["n"] or 0):
             raise HTTPException(status_code=409,detail="В текущем сезоне ещё остались матчи после 30 июня. Сначала заверши все соревнования.")

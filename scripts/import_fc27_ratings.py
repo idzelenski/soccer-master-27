@@ -420,7 +420,7 @@ def choose_match(name, nationality, club_name, position, index):
         if nation and candidate_nation and nation != candidate_nation:
             continue
         club_score = club_match_score(club_name, candidate["club_name"])
-        if club_score < 3 and len(candidates) > 1:
+        if club_score < 3:
             continue
         # Unknown nationality is acceptable only when the club confirms identity.
         if (not nation or not candidate_nation) and club_score < 3:
@@ -463,11 +463,25 @@ def update_world_player_matches(conn: psycopg.Connection, index) -> int:
         LEFT JOIN world_club_catalog wc ON wc.source_id=wp.club_source_id
     """).fetchall()
     conn.execute("UPDATE world_player_catalog SET fc27_player_id=NULL")
-    updates = []
+    ranked_matches = []
     for row in rows:
         match = choose_match(row["name"],row["nationality"],row["club_name"],row["position"],index)
         if match:
-            updates.append((match["ea_player_id"],row["source_id"]))
+            ranked_matches.append((
+                club_match_score(row["club_name"],match["club_name"]),
+                int(match["overall"] or 0),
+                str(row["source_id"]),
+                int(match["ea_player_id"]),
+            ))
+    # Resolve accidental namesake collisions deterministically; the best club match wins.
+    ranked_matches.sort(key=lambda item:(item[0],item[1],item[2]),reverse=True)
+    claimed_ea_ids = set()
+    updates = []
+    for _, _, source_id, ea_player_id in ranked_matches:
+        if ea_player_id in claimed_ea_ids:
+            continue
+        claimed_ea_ids.add(ea_player_id)
+        updates.append((ea_player_id,source_id))
     with conn.cursor() as cursor:
         cursor.executemany("UPDATE world_player_catalog SET fc27_player_id=%s WHERE source_id=%s",updates)
     print(f"Matched {len(updates)} source catalog players to EA FC 27")

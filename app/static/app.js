@@ -423,7 +423,15 @@ async function selectClub(sourceId) {
     state.creatingSave = false;
   }
 }
-function openCareerRegistrationModal() {
+async function openCareerRegistrationModal() {
+  let nationalities=[];
+  try {
+    const catalogue=await api('/api/catalog/nationalities');
+    nationalities=Array.isArray(catalogue.items)?catalogue.items:[];
+  } catch (error) {
+    toast('Не удалось загрузить список национальностей: '+error.message,true);
+    return null;
+  }
   return new Promise(resolve=>{
     document.getElementById('career-registration-modal')?.remove();
     const backdrop=document.createElement('div');
@@ -443,7 +451,10 @@ function openCareerRegistrationModal() {
             <input id="career-coach-age" class="search-input" type="number" min="18" max="90" value="40" required>
           </label>
           <label class="negotiation-field">Национальность
-            <input id="career-coach-nationality" class="search-input" type="text" minlength="2" maxlength="64" required>
+            <select id="career-coach-nationality" class="select-input" required>
+              <option value="">Выбери национальность</option>
+              ${nationalities.map(name=>'<option value="'+esc(name)+'">'+esc(name)+'</option>').join('')}
+            </select>
           </label>
         </div>
         <label class="negotiation-field">Дополнительный бюджет ($)
@@ -2513,7 +2524,7 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
       <div class="negotiation-club-card negotiation-user-club"><small>ТВОЙ КЛУБ</small><strong>${esc(state.save?.club_name || 'Твой клуб')}</strong><span>Бюджет: ${money(player.club_budget || 0)}</span></div>
     </div>
     <label class="negotiation-field">Трансферное предложение ($)
-      <input id="negotiation-transfer-fee" class="search-input" type="number" min="0" max="1000000000 step="100000" value="${player.is_free_agent ? 0 : Number(player.minimum_acceptable_offer || 0)}">
+      <input id="negotiation-transfer-fee" class="search-input" type="number" min="0" max="1000000000 step="100000" value="0">
     </label>
     <label class="negotiation-field">Игроки в обмен (до 5)
       <div id="negotiation-exchange-players" class="negotiation-exchange-list">${exchangeOptions || '<small>Нет игроков, доступных для обмена.</small>'}</div>
@@ -2522,7 +2533,6 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
     <label class="negotiation-field" id="negotiation-exchange-cash-field" hidden>Доплата с их стороны ($)
       <input id="negotiation-exchange-seller-cash" class="search-input" type="number" min="0" max="1000000000 step="100000" value="0">
     </label>
-    <div class="negotiation-acceptance" id="negotiation-acceptance" role="status"></div>
     <label class="negotiation-field">Количество платежей
       <select id="negotiation-installments" class="select-input">
         <option value="1">Одним платежом</option><option value="2">2 платежа</option><option value="3">3 платежа</option>
@@ -2563,25 +2573,12 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
   const exchangeSelect=modal.querySelector('#negotiation-exchange-players');
   const exchangeCashField=modal.querySelector('#negotiation-exchange-cash-field');
   const exchangeCashInput=modal.querySelector('#negotiation-exchange-seller-cash');
-  const acceptanceHint=modal.querySelector('#negotiation-acceptance');
   const selectedExchange=()=>Array.from(exchangeSelect?.querySelectorAll('[data-exchange-player]:checked')||[]);
   const updateExchangeFields=()=>{
     const selectedCount=selectedExchange().length;
     if(exchangeCashField)exchangeCashField.hidden=selectedCount===0;
     if(!selectedCount&&exchangeCashInput)exchangeCashInput.value='0';
   };
-  const updateAcceptanceHint=()=>{
-    if(!acceptanceHint||personalStage)return;
-    if(payReleaseClause){acceptanceHint.textContent='Уплата отступных '+money(player.release_clause||0)+' обязывает клуб принять предложение. Обмен не добавляется.';return;}
-    const selected=selectedExchange();
-    const exchangeValue=selected.reduce((total,option)=>total+Math.max(0,Number(option.dataset.marketValue||0)),0);
-    const sellerCash=selected.length?Math.max(0,Number(exchangeCashInput?.value||0)):0;
-    const requiredCash=Math.max(0,Number(player.minimum_acceptable_offer||0)-exchangeValue+sellerCash);
-    const cash=Math.max(0,Number(feeInput?.value||0));
-    acceptanceHint.textContent='Для согласия клуба нужно от тебя: '+money(requiredCash)+'. Игроки в обмен: '+money(exchangeValue)+'. Доплата с их стороны: '+money(sellerCash)+'. Итоговая стоимость предложения: '+money(cash+exchangeValue-sellerCash)+'.';
-  };
-  feeInput?.addEventListener('input',updateAcceptanceHint);
-  exchangeCashInput?.addEventListener('input',updateAcceptanceHint);
   exchangeSelect?.addEventListener('change',()=>{
     const selected=selectedExchange();
     if(selected.length>5){
@@ -2590,10 +2587,10 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
     }
     if(selected.length)payReleaseClause=false;
     updateExchangeFields();
-    updateAcceptanceHint();
+
   });
   updateExchangeFields();
-  updateAcceptanceHint();
+
   const showNegotiationResponse=(message,isError=false)=>{
     let notice=modal.querySelector('#negotiation-response');
     if(!notice){notice=document.createElement('div');notice.id='negotiation-response';notice.className='negotiation-response';modal.querySelector('.negotiation-actions')?.before(notice);}
@@ -2607,7 +2604,7 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
     if(exchangeSelect)exchangeSelect.querySelectorAll('[data-exchange-player]').forEach(option=>{option.checked=false;});
     if(exchangeCashInput)exchangeCashInput.value='0';
     updateExchangeFields();
-    updateAcceptanceHint();
+
     toast('Предложена выплата отступных.');
   });
   document.getElementById('negotiation-submit').addEventListener('click',async()=>{
@@ -2642,7 +2639,7 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
       const result=await api('/api/market/players/'+encodeURIComponent(player.source_id)+'/negotiations',{method:'POST',body:JSON.stringify(payload)});
       if(result.stage==='club'){
         if(result.counter_offer!=null&&feeInput)feeInput.value=String(Math.max(0,Number(result.counter_offer)||0));
-        updateAcceptanceHint();
+
         showNegotiationResponse(result.message||('Клуб просит '+money(result.counter_offer||0)+' доплаты.'));
         button.disabled=false;button.textContent='Отправить новое предложение';
         if(typeof refreshProfile==='function') await refreshProfile();
@@ -3142,7 +3139,7 @@ function renderOffice(data) {
 }
 
 function renderAwards(items) {
-  const labels = {
+  const labels = { ballon_dor:'Золотой мяч', golden_boot:'Золотая бутса', kopa_trophy:'Трофей Копа', yashin_trophy:'Трофей Яшина', gerd_muller_trophy:'Трофей Герда Мюллера', playmaker_of_the_year:'Лучший плеймейкер', goalkeeper_of_the_year:'Лучший вратарь',
     player_of_the_season:'Игрок сезона',
     golden_boot:'Золотая бутса',
     playmaker_of_the_season:'Лучший ассистент',
@@ -3383,6 +3380,7 @@ async function advanceGame() {
     const ownMatch = result.manager_result || (result.results || [])[0];
     if (ownMatch) toast(ownMatch.home + ' ' + ownMatch.home_score + ':' + ownMatch.away_score + ' ' + ownMatch.away);
     else if (result.new_season) toast('Начался новый сезон ' + result.new_season);
+    else if (result.awards_published) toast('Вручены ежегодные награды ('+Number(result.awards_count||0)+').');
     else toast('Тур сыгран. Твой клуб в этом туре не играл.');
     invalidateCareerTabs();
     state.tab='home'; await renderCurrent();
