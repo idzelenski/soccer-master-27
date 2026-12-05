@@ -15,13 +15,13 @@ _pool: ConnectionPool | None = None
 
 
 def _pool_connection_check(database_url: str):
-    """Avoid a billable SELECT 1 on every checkout for Prisma Postgres.
+    """Avoid an extra empty-query health-check round trip on Prisma Postgres.
 
-    Psycopg's pool check callback runs on every connection checkout. Prisma
-    counts each SQL statement as a monthly operation, so the extra ping can
-    consume a material part of the Free quota under normal UI traffic.
-    Broken connections are still detected by the first real query and the
-    pool will discard/reconnect them. Keep the health check for other hosts.
+    Psycopg invokes this callback on every connection checkout. Its built-in
+    check_connection() sends an empty query (not SELECT 1), which adds a
+    network round trip; whether Prisma meters an empty query as an operation
+    is not assumed here. Broken connections are detected by the first real
+    query and the pool replaces them. Keep the health check for other hosts.
     """
     host = (urlparse(database_url).hostname or "").lower()
     is_prisma = host == "db.prisma.io" or host.endswith(".prisma.io")
