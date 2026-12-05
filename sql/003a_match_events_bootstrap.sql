@@ -30,3 +30,17 @@ ALTER TABLE public.fixtures
     ADD COLUMN IF NOT EXISTS home_shots_on_target SMALLINT,
     ADD COLUMN IF NOT EXISTS away_shots_on_target SMALLINT,
     ADD COLUMN IF NOT EXISTS simulated_at TIMESTAMPTZ;
+
+-- Match reports are stored as JSON objects and merged by the simulation engine.
+-- The first bootstrap draft used TEXT, so normalize it before match-center backfill.
+ALTER TABLE public.fixtures
+    ALTER COLUMN notes TYPE JSONB
+    USING CASE
+        WHEN notes IS NULL OR btrim(notes::text) = '' THEN '{}'::jsonb
+        WHEN left(btrim(notes::text), 1) IN ('{', '[') THEN btrim(notes::text)::jsonb
+        ELSE jsonb_build_object('legacy_text', notes::text)
+    END;
+
+ALTER TABLE public.fixtures
+    ALTER COLUMN notes SET DEFAULT '{}'::jsonb,
+    ALTER COLUMN notes SET NOT NULL;
