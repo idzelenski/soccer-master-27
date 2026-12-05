@@ -214,6 +214,7 @@ CREATE TABLE IF NOT EXISTS match_events (
     club_id UUID NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
     player_id UUID NOT NULL REFERENCES players(id) ON DELETE CASCADE,
     assist_player_id UUID REFERENCES players(id) ON DELETE SET NULL,
+    related_player_id UUID REFERENCES players(id) ON DELETE CASCADE,
     detail JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
