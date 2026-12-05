@@ -17,12 +17,15 @@ def test_duplicate_rodri_is_excluded_without_deleting_catalog_or_career_rows():
     market=main.split("def market_players(",1)[1].split('@app.get("/api/market/players/{source_id}")',1)[0]
     assert "NOT (w.source_id = ANY(%s))" in market and "INVALID_DUPLICATE_WORLD_PLAYER_SOURCE_IDS" in main
 
-def test_multi_player_exchange_and_guaranteed_acceptance_cash_are_visible():
+def test_multi_player_exchange_remains_visible_and_transfer_offer_starts_at_zero():
     js=(ROOT/"app"/"static"/"app.js").read_text(encoding="utf-8")
     main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
     assert 'id="negotiation-exchange-players"' in js and "selectedExchange().map(option=>option.value).slice(0,5)" in js
-    assert 'value="0">' in js and "minimum_acceptable_offer" in js
-    assert "data-market-value" in js and "Для согласия клуба нужно от тебя" in js
+    assert 'id="negotiation-transfer-fee"' in js and 'value="0">' in js
+    assert "data-market-value" in js
+    assert "Для согласия клуба нужно от тебя" not in js
+    assert "Итоговая стоимость предложения" not in js
+    assert 'id="negotiation-acceptance"' not in js
     assert "minimum_acceptable_offer" in main
     assert "minimum_ratio = max(" in main and "max(0.78, 0.72 +" in main
     assert "exchange_cash_from_seller" in main

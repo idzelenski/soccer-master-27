@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from scripts.import_fc27_ratings import choose_match
+from scripts.import_fc27_ratings import choose_match, unique_fc27_assignments
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +29,7 @@ def test_transfer_offer_starts_at_zero_and_hides_internal_acceptance_calculation
     assert 'value="0">' in modal
     assert "Для согласия клуба нужно от тебя:" not in modal
     assert "Итоговая стоимость предложения:" not in modal
-    assert "negotiation-acceptance" not in modal
+    assert 'id="negotiation-acceptance"' not in js
 
 
 def test_incoming_offers_respect_the_six_month_transfer_cooldown():
@@ -41,7 +41,7 @@ def test_incoming_offers_respect_the_six_month_transfer_cooldown():
     assert "(game_state_id, managed_club_id, game_date)" in market
 
 
-def test_fc27_match_requires_same_club_to_prevent_same_name_rating_reuse():
+def test_fc27_identity_is_assigned_once_to_the_best_club_match():
     candidate = {
         "ea_player_id": 239085,
         "nationality_code": "COL",
@@ -50,10 +50,13 @@ def test_fc27_match_requires_same_club_to_prevent_same_name_rating_reuse():
         "overall": 87,
         "alternate_positions": ["LM"],
     }
-    assert choose_match(
-        "Luis Díaz", "Colombia", "Liverpool FC", "LW",
-        {"luisdiaz": [candidate]},
-    ) is None
+    # The Bayern source row must beat a namesake in another club.
+    assignments = unique_fc27_assignments([
+        (5,87,"bayern-player",239085),
+        (1,87,"other-club-namesake",239085),
+        (5,82,"another-player",279806),
+    ])
+    assert assignments == [(239085,"bayern-player"),(279806,"another-player")]
     assert choose_match(
         "Luis Díaz", "Colombia", "FC Bayern München", "LW",
         {"luisdiaz": [candidate]},
@@ -75,7 +78,7 @@ def test_next_season_rollover_ignores_out_of_season_fixtures_and_counts_existing
 
 def test_calendar_awards_are_saved_for_october_26_and_january_1():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
-    awards = main.split("def publish_2026_ballondor_news(", 1)[1].split(
+    awards = main.split("def _record_calendar_player_awards(", 1)[1].split(
         "def finalize_season_awards(", 1
     )[0]
     assert "date(year,10,26)" in awards

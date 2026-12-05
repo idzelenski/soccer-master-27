@@ -362,22 +362,21 @@ def test_rest_rescheduler_enforces_two_clear_days_and_repairs_overdue_fixtures()
     assert "cursor.executemany(" in rescheduler
 
 
-def test_2026_ballon_dor_fixed_winners_and_future_seasons_simulated():
+def test_calendar_ballondor_and_golden_boot_use_fixed_annual_dates():
     main=(ROOT/"app"/"main.py").read_text(encoding="utf-8")
-    fixed=main.split("def publish_2026_ballondor_news(",1)[1].split(
+    calendar=main.split("def _record_calendar_player_awards(",1)[1].split(
         "def finalize_season_awards(",1
     )[0]
-    assert "date(2026,10,30)" in fixed
-    assert "event_date=ceremony_date" in fixed
-    assert "26 октября 2026 года" in fixed
-    assert '"Harry Kane"' in fixed
-    assert '"Alexia Putellas"' in fixed
-    assert '"Lamine Yamal"' in fixed
-    assert '"Vicky López"' in fixed
-    assert "ON CONFLICT (game_state_id,event_key) DO NOTHING" in fixed
+    assert "date(year,10,26)" in calendar
+    assert "date(year,1,1)" in calendar
+    assert '("ballon_dor","Золотой мяч"' in calendar
+    assert '("golden_boot","Золотая бутса"' in calendar
+    assert "calendar-award:" in calendar
+    assert "ON CONFLICT (game_state_id,event_key) DO NOTHING" in calendar
+    assert "ON CONFLICT (game_state_id,season,award_code) DO NOTHING" in calendar
     final=main.split("def finalize_season_awards(",1)[1].split("def advance_game(",1)[0]
-    assert 'if str(season)!="2026/27":' in final
-    assert 'awards.insert(0,("ballon_dor","Золотой мяч",player_of_season,ballon_score))' in final
+    assert '("golden_boot",' not in final
+    assert '("ballon_dor",' not in final
     advance=main.split('@app.post("/api/game/advance")',1)[1].split(
         '@app.post("/api/game/advance-to-date")',1
     )[0]

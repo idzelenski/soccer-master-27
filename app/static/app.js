@@ -2524,14 +2524,14 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
       <div class="negotiation-club-card negotiation-user-club"><small>ТВОЙ КЛУБ</small><strong>${esc(state.save?.club_name || 'Твой клуб')}</strong><span>Бюджет: ${money(player.club_budget || 0)}</span></div>
     </div>
     <label class="negotiation-field">Трансферное предложение ($)
-      <input id="negotiation-transfer-fee" class="search-input" type="number" min="0" max="1000000000 step="100000" value="0">
+      <input id="negotiation-transfer-fee" class="search-input" type="number" min="0" max="1000000000" step="100000" value="0">
     </label>
     <label class="negotiation-field">Игроки в обмен (до 5)
       <div id="negotiation-exchange-players" class="negotiation-exchange-list">${exchangeOptions || '<small>Нет игроков, доступных для обмена.</small>'}</div>
       <small>Нажми на игрока, чтобы добавить его. Повторное нажатие убирает его из обмена.</small>
     </label>
     <label class="negotiation-field" id="negotiation-exchange-cash-field" hidden>Доплата с их стороны ($)
-      <input id="negotiation-exchange-seller-cash" class="search-input" type="number" min="0" max="1000000000 step="100000" value="0">
+      <input id="negotiation-exchange-seller-cash" class="search-input" type="number" min="0" max="1000000000" step="100000" value="0">
     </label>
     <label class="negotiation-field">Количество платежей
       <select id="negotiation-installments" class="select-input">
@@ -2545,14 +2545,14 @@ async function openMarketNegotiationScreen(player, refreshProfile) {
     <div class="negotiation-step"><span>ЭТАП 2 ИЗ 2</span><b>Личные условия контракта</b></div>
     <div class="negotiation-player-summary"><b>${esc(player.name)}</b><span>${esc(player.club_name || '')} · OVR ${Number(player.overall || 0)}</span></div>
     <div class="negotiation-fields-grid">
-      <label class="negotiation-field">Зарплата в неделю ($)<input id="negotiation-weekly-wage" class="search-input" type="number" min="0" max="1000000000 step="100" value="0"></label>
+      <label class="negotiation-field">Зарплата в неделю ($)<input id="negotiation-weekly-wage" class="search-input" type="number" min="0" max="1000000000" step="100" value="0"></label>
       <label class="negotiation-field">Срок контракта<select id="negotiation-years" class="select-input">${[1,2,3,4,5].filter(years=>years<=maxContractYears).map(years=>'<option value="'+years+'" '+(years===defaultContractYears?'selected':'')+'>'+years+' '+(years===1?'год':years<5?'года':'лет')+'</option>').join('')}</select></label>
       <label class="contract-extension-option"><input id="negotiation-contract-extension" type="checkbox" ${playerAge>=33?'disabled':''}>Опция продления на 1 год</label>
       <label class="negotiation-field">Подписной бонус ($)<input id="negotiation-signing-bonus" class="search-input" type="number" min="0" max="1000000000 step="1000" value="0"></label>
-      <label class="negotiation-field">Бонус за матч ($)<input id="negotiation-appearance-bonus" class="search-input" type="number" min="0" max="1000000000 step="100" value="0"></label>
+      <label class="negotiation-field">Бонус за матч ($)<input id="negotiation-appearance-bonus" class="search-input" type="number" min="0" max="1000000000" step="100" value="0"></label>
       <label class="negotiation-field">Порог матчей<input id="negotiation-appearance-threshold" class="search-input" type="number" min="0" step="1" value="0"></label>
-      ${goalkeeper ? '<label class="negotiation-field">Бонус за сухой матч ($)<input id="negotiation-clean-sheet-bonus" class="search-input" type="number" min="0" max="1000000000 step="100" value="0"></label><label class="negotiation-field">Порог сухих матчей<input id="negotiation-clean-sheet-threshold" class="search-input" type="number" min="0" step="1" value="0"></label>' : '<label class="negotiation-field">Бонус за гол ($)<input id="negotiation-goal-bonus" class="search-input" type="number" min="0" max="1000000000 step="100" value="0"></label><label class="negotiation-field">Порог голов<input id="negotiation-goal-threshold" class="search-input" type="number" min="0" step="1" value="0"></label>'}
-      <label class="negotiation-field">Отступные ($)<input id="negotiation-release-clause" class="search-input" type="number" min="0" max="1000000000 step="100000" value="0"></label>
+      ${goalkeeper ? '<label class="negotiation-field">Бонус за сухой матч ($)<input id="negotiation-clean-sheet-bonus" class="search-input" type="number" min="0" max="1000000000" step="100" value="0"></label><label class="negotiation-field">Порог сухих матчей<input id="negotiation-clean-sheet-threshold" class="search-input" type="number" min="0" step="1" value="0"></label>' : '<label class="negotiation-field">Бонус за гол ($)<input id="negotiation-goal-bonus" class="search-input" type="number" min="0" max="1000000000" step="100" value="0"></label><label class="negotiation-field">Порог голов<input id="negotiation-goal-threshold" class="search-input" type="number" min="0" step="1" value="0"></label>'}
+      <label class="negotiation-field">Отступные ($)<input id="negotiation-release-clause" class="search-input" type="number" min="0" max="1000000000" step="100000" value="0"></label>
     </div>
     <p class="negotiation-note">Подписной бонус будет списан при подтверждении. Остальные бонусы входят в условия контракта.</p>`;
   modal.innerHTML = `
@@ -2707,7 +2707,7 @@ function openMarketLoanNegotiation(player, refreshProfile) {
       <div class="negotiation-fields-grid">
         <label class="negotiation-field">Срок аренды<select id="market-loan-months" class="select-input"><option value="6">6 месяцев</option><option value="12" selected>12 месяцев</option><option value="18">18 месяцев</option><option value="24">24 месяца</option></select></label>
         <label class="negotiation-field">Плата за аренду ($)<input id="market-loan-fee" class="search-input" type="number" min="0" max="1000000000 step="50000" value="${suggestedFee}"></label>
-        <label class="negotiation-field">Недельная зарплата ($)<input id="market-loan-wage" class="search-input" type="number" min="0" max="1000000000 step="100" value="${suggestedWage}"></label>
+        <label class="negotiation-field">Недельная зарплата ($)<input id="market-loan-wage" class="search-input" type="number" min="0" max="1000000000" step="100" value="${suggestedWage}"></label>
       </div>
       <div class="negotiation-acceptance" id="market-loan-guidance">Рекомендуемая плата: ${money(suggestedFee)}. Зарплата предложена в размере текущей недельной ставки игрока.</div>
       <p class="negotiation-note">Аренда возможна только в трансферное окно. Клуб должен сохранить минимум 16 игроков, а твой состав — не превышать 32 футболиста.</p>

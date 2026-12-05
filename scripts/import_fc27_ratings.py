@@ -420,7 +420,7 @@ def choose_match(name, nationality, club_name, position, index):
         if nation and candidate_nation and nation != candidate_nation:
             continue
         club_score = club_match_score(club_name, candidate["club_name"])
-        if club_score < 3:
+        if club_score < 3 and len(candidates) > 1:
             continue
         # Unknown nationality is acceptable only when the club confirms identity.
         if (not nation or not candidate_nation) and club_score < 3:
@@ -456,6 +456,22 @@ def choose_match(name, nationality, club_name, position, index):
     return ranked[0][2]
 
 
+def unique_fc27_assignments(ranked_matches: list[tuple[int,int,str,int]]) -> list[tuple[int,str]]:
+    """Assign each EA FC 27 identity to one source player, preferring the closest club."""
+    claimed_ea_ids = set()
+    updates = []
+    for _, _, source_id, ea_player_id in sorted(
+        ranked_matches,
+        key=lambda item:(item[0],item[1],item[2]),
+        reverse=True,
+    ):
+        if ea_player_id in claimed_ea_ids:
+            continue
+        claimed_ea_ids.add(ea_player_id)
+        updates.append((ea_player_id,source_id))
+    return updates
+
+
 def update_world_player_matches(conn: psycopg.Connection, index) -> int:
     rows = conn.execute("""
         SELECT wp.source_id,wp.name,wp.nationality,wp.position,wc.name AS club_name
@@ -473,15 +489,7 @@ def update_world_player_matches(conn: psycopg.Connection, index) -> int:
                 str(row["source_id"]),
                 int(match["ea_player_id"]),
             ))
-    # Resolve accidental namesake collisions deterministically; the best club match wins.
-    ranked_matches.sort(key=lambda item:(item[0],item[1],item[2]),reverse=True)
-    claimed_ea_ids = set()
-    updates = []
-    for _, _, source_id, ea_player_id in ranked_matches:
-        if ea_player_id in claimed_ea_ids:
-            continue
-        claimed_ea_ids.add(ea_player_id)
-        updates.append((ea_player_id,source_id))
+    updates = unique_fc27_assignments(ranked_matches)
     with conn.cursor() as cursor:
         cursor.executemany("UPDATE world_player_catalog SET fc27_player_id=%s WHERE source_id=%s",updates)
     print(f"Matched {len(updates)} source catalog players to EA FC 27")
