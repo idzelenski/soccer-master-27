@@ -1077,3 +1077,10 @@
 - The pasted credential's password suffix is `Q6d0`. The current Stage database Connection strings inventory contains only entries with hints `-sqo`, `fwnA`, `VAJU`, and `wgio`; there is no `Q6d0` entry. Therefore the pasted credential cannot be confirmed as belonging to Stage. Do not revoke an unrelated Stage credential based on assumption; locate the credential with matching final four characters in the database where it was generated and delete/revoke it.
 - Generate a fresh credential specifically from Stage DB > Connect to your database > Generate new connection string; immediately copy the **Direct** URL and paste it straight into the temporary Render service `sm27-stage-bootstrap` Environment as `DATABASE_URL`. Do not send database secrets in chat.
 - Stage migrations/import have still not run. Production Render/Neon remain unchanged.
+
+
+## 2026-12-05 — Prisma Console UI wording correction
+- User's current Prisma Console UI exposes **Create connection string** on the Connection strings page; previous instructions referring to a separate **Connect to your database** button do not match this UI and caused confusion.
+- Use the visible **Create connection string** action to generate a fresh credential. Name it `sm27-render-stage-fresh` (or similar), and copy the **Direct** PostgreSQL URL from the creation result immediately. For SM27's migration runner use the direct host `db.prisma.io`; do not use pooled or Accelerate/API-key URLs.
+- Save the copied direct URL only in Render temporary service `sm27-stage-bootstrap` Environment as `DATABASE_URL`; do not paste it into chat. The previously shared URL was credential-shaped but its password suffix did not match the listed Stage credential hints, so its target database was not verified. Treat it as compromised and delete the matching credential in the database where it was created.
+- No Stage import/migration or production switch has occurred; production Render and Neon remain unchanged.
