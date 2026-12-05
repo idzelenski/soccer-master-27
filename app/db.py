@@ -29,6 +29,13 @@ def _pool_connection_check(database_url: str):
     return None if is_prisma else ConnectionPool.check_connection
 
 
+def _pool_max_size(database_url: str) -> int:
+    """Keep spare direct connections on Prisma Free for backup/admin tools."""
+    host = (urlparse(database_url).hostname or "").lower()
+    is_prisma = host == "db.prisma.io" or host.endswith(".prisma.io")
+    return 3 if is_prisma else 4
+
+
 def pool() -> ConnectionPool:
     global _pool
     if not settings.database_url:
@@ -37,7 +44,7 @@ def pool() -> ConnectionPool:
         _pool = ConnectionPool(
             conninfo=settings.database_url,
             min_size=0,
-            max_size=4,
+            max_size=_pool_max_size(settings.database_url),
             timeout=30,
             max_waiting=16,
             max_idle=60,
