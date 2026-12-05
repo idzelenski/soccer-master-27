@@ -31,6 +31,9 @@ ALTER TABLE public.fixtures
     ADD COLUMN IF NOT EXISTS away_shots_on_target SMALLINT,
     ADD COLUMN IF NOT EXISTS simulated_at TIMESTAMPTZ;
 
+ALTER TABLE public.players
+    ADD COLUMN IF NOT EXISTS fatigue SMALLINT NOT NULL DEFAULT 0;
+
 -- Match reports are stored as JSON objects and merged by the simulation engine.
 -- The first bootstrap draft used TEXT, so normalize it before match-center backfill.
 ALTER TABLE public.fixtures
