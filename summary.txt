@@ -1007,3 +1007,10 @@
 - Project's reported `data_transfer_bytes` is 6,334,308,511 bytes. Neon project owner is on Free (`free_v3`). Previous production SQL requests returned HTTP 402 quota exceeded; the Free transfer allowance was recorded as 5 GB.
 - This points to approximately 27 days remaining from 2026-12-05 until the next monthly period. It is not a guarantee of automatic recovery; recheck Neon API/SQL access after reset. Do not upgrade or exceed Free limits.
 - While waiting, continue code/test work that does not require production DB. Do not run data export, migration, or switch Render until access returns and a verified full backup/restore is completed.
+
+
+## 2026-12-05 — verified alternative to waiting for Neon Free reset
+- Official Neon Free FAQ (last updated 2026-12-03) confirms allowances are per project: 5 GB public network transfer/project/month, 100 CU-hours/project/month, 1 GB Postgres storage/project, and a 20 GB storage cap across all projects. Hitting a project's network quota suspends only that project's compute until its next billing period; other projects remain available on their own quota.
+- Read-only `list_projects` for organization `org-small-bird-03666025` returned one existing Neon project: production `soccer-master-27`. There is capacity under the Free plan's project allowance; no new project was created.
+- An additional Neon Free project can be used as an isolated development/staging DB now, with its own transfer allowance. It does NOT unsuspend or grant export access to the existing over-quota production DB, and it cannot contain existing career saves until those can be exported after the current project's quota resets. Do not switch production Render or imply career preservation from a blank replacement.
+- Docs: https://neon.com/faqs/free-plan-limits-and-quotas and https://neon.com/faqs/how-many-free-projects-neon-vs-supabase
