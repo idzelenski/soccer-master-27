@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator
+from urllib.parse import urlparse
 
 import psycopg
 from psycopg.rows import dict_row
@@ -11,6 +12,20 @@ from psycopg_pool import ConnectionPool
 from app.config import settings
 
 _pool: ConnectionPool | None = None
+
+
+def _pool_connection_check(database_url: str):
+    """Avoid a billable SELECT 1 on every checkout for Prisma Postgres.
+
+    Psycopg's pool check callback runs on every connection checkout. Prisma
+    counts each SQL statement as a monthly operation, so the extra ping can
+    consume a material part of the Free quota under normal UI traffic.
+    Broken connections are still detected by the first real query and the
+    pool will discard/reconnect them. Keep the health check for other hosts.
+    """
+    host = (urlparse(database_url).hostname or "").lower()
+    is_prisma = host == "db.prisma.io" or host.endswith(".prisma.io")
+    return None if is_prisma else ConnectionPool.check_connection
 
 
 def pool() -> ConnectionPool:
@@ -25,7 +40,7 @@ def pool() -> ConnectionPool:
             timeout=30,
             max_waiting=16,
             max_idle=60,
-            check=ConnectionPool.check_connection,
+            check=_pool_connection_check(settings.database_url),
             kwargs={"row_factory": dict_row, "connect_timeout": 10, "keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10, "keepalives_count": 3},
             open=True,
         )
