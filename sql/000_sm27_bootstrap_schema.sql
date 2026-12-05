@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS players (
     secondary_positions TEXT[] NOT NULL DEFAULT ARRAY[]::text[],
     overall SMALLINT NOT NULL DEFAULT 40 CHECK (overall BETWEEN 1 AND 100),
     potential SMALLINT NOT NULL DEFAULT 40 CHECK (potential BETWEEN 1 AND 100),
+    fatigue SMALLINT NOT NULL DEFAULT 0 CHECK (fatigue BETWEEN 0 AND 100),
     market_value BIGINT NOT NULL DEFAULT 0 CHECK (market_value >= 0),
     weekly_wage BIGINT NOT NULL DEFAULT 0 CHECK (weekly_wage >= 0),
     contract_end DATE,
